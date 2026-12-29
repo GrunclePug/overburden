@@ -8,5 +8,6 @@ mod camp;
 pub mod game;
 mod grass;
 pub mod items;
+pub mod lift;
 pub mod map;
 pub mod world;

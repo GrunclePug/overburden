@@ -19,7 +19,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::base::{Base, IMPACT, LANDING, Machine};
 use crate::grass::Grass;
-use crate::items::{self, Items, Plan, Recipe};
+use crate::items::{self, Items, Length, Plan, Recipe};
 use crate::map::Seen;
 use crate::world::{self, SURFACE, Stratum, WIDTH};
 
@@ -62,15 +62,17 @@ const CELL: f64 = 0.1;
 
 /// The sound of the jets, which goes on for as long as they burn. It and the
 /// next follow those of [`Noise`] in the sound bank.
-pub const BURN: SoundId = SoundId(17);
+pub const BURN: SoundId = SoundId(19);
 /// The sound of the treads on a wall.
-pub const TREADS: SoundId = SoundId(18);
+pub const TREADS: SoundId = SoundId(20);
 /// The sound of a furnace at work.
-pub const FIRE: SoundId = SoundId(19);
+pub const FIRE: SoundId = SoundId(21);
 /// The sound of the pod charging the battery.
-pub const CHARGE: SoundId = SoundId(20);
+pub const CHARGE: SoundId = SoundId(22);
 /// The sound of the pod falling from the sky.
-pub const FALL: SoundId = SoundId(21);
+pub const FALL: SoundId = SoundId(23);
+/// The sound of a winch at work.
+pub const WINCH: SoundId = SoundId(24);
 
 /// What the player can do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -111,6 +113,8 @@ pub enum Act {
     Page,
     /// Take the furnaces.
     Furnace,
+    /// Take the winches.
+    Winch,
 }
 
 impl Action for Act {
@@ -133,6 +137,7 @@ impl Action for Act {
         Self::Other,
         Self::Page,
         Self::Furnace,
+        Self::Winch,
     ];
 
     fn index(self) -> u32 {
@@ -160,12 +165,13 @@ const fn tool(power: f64, tier: u32) -> Held {
 }
 
 /// What the robot has at hand: the tools, weakest first, and what it can place.
-pub const KIT: [(&str, Held); 5] = [
+pub const KIT: [(&str, Held); 6] = [
     ("Pickaxe", tool(3.0, 0)),
     ("Drill", tool(16.0, 1)),
     ("Laser", tool(160.0, 2)),
     ("Torch", Held::Torch),
     ("Furnace", Held::Machine(Machine::Furnace)),
+    ("Winch", Held::Machine(Machine::Winch)),
 ];
 
 /// How many of [`KIT`] are tools.
@@ -221,6 +227,10 @@ pub enum Noise {
     Made,
     /// What was asked for can't be done.
     Refuse,
+    /// A winch's car stopped where it was going.
+    Stop,
+    /// A winch got longer.
+    Extend,
 }
 
 /// An item on the ground or on its way to the robot.
@@ -244,6 +254,8 @@ pub struct Mine {
     pub recipes: Vec<Recipe>,
     /// What the pod's workshop builds.
     pub plans: Vec<Plan>,
+    /// How far a winch goes, from the length it comes with.
+    pub lengths: Vec<Length>,
     /// The ground.
     pub grid: Grid,
     /// Tiles that are cut but not broken yet.
@@ -356,14 +368,21 @@ impl Mine {
     fn drive(&mut self, input: &InputFrame<Act>) {
         let held = |act| f64::from(u8::from(input.held(act)));
         let tool = matches!(KIT[self.held].1, Held::Tool(_));
+        // Up and down drive the car it stands in.
+        let rides = self.base.riding.is_some();
+        self.run_lifts(held(Act::Down) - held(Act::Up));
+        let carried = self.carried();
+        if rides {
+            self.stride.wall = 0;
+        }
         let steer = Steer {
             x: held(Act::Right) - held(Act::Left),
-            up: input.held(Act::Up),
-            down: input.held(Act::Down),
-            jump: input.pressed(Act::Jump),
+            up: input.held(Act::Up) && !rides,
+            down: input.held(Act::Down) && !rides,
+            jump: input.pressed(Act::Jump) && !carried,
             hold: input.held(Act::Jump),
             // Who digs into a wall wants to go through it.
-            grip: !(tool && input.held(Act::Dig)),
+            grip: !rides && !(tool && input.held(Act::Dig)),
             thrust: input.held(Act::Jump) && !self.low,
         };
         let mut legs = LEGS;
@@ -379,6 +398,7 @@ impl Mine {
             &self.tiles,
             TICK_DT,
         );
+        self.board();
         if jumped {
             self.say(Noise::Jump, self.body.feet(), Kind::AIR);
         }
@@ -538,6 +558,7 @@ impl Game for Mine {
             grass: Grass::new(&tiles)?,
             dirt: items::item(&items, "dirt")?,
             plans: items::plans(&items)?,
+            lengths: items::lengths(&items)?,
             base: Base::default(),
             recipes,
             items,
@@ -586,6 +607,7 @@ impl Game for Mine {
             Act::Laser,
             Act::Torches,
             Act::Furnace,
+            Act::Winch,
         ];
         if let Some(index) = take.into_iter().position(|act| input.pressed(act)) {
             if self.owns(index) {
@@ -654,6 +676,12 @@ impl Game for Mine {
                 out.ambience.push(SoundEvent::at(sound, here));
             }
         }
+        for station in &self.base.stations {
+            let runs = station.lift.is_some_and(|lift| lift.vel != 0.0);
+            if let Some(car) = station.car(1.0).filter(|_| runs) {
+                out.ambience.push(SoundEvent::at(WINCH, place(car)));
+            }
+        }
         for station in self.base.stations.iter().filter(|station| station.works()) {
             let here = place(station.middle());
             out.ambience.push(SoundEvent::at(FIRE, here));
@@ -662,7 +690,7 @@ impl Game for Mine {
 
     const SAVES: Option<SaveKind> = Some(SaveKind {
         game: "overburden",
-        version: 3,
+        version: 4,
     });
 
     fn save(&self, _: &Sim, out: &mut GameState) -> Result<(), SaveError> {
@@ -737,6 +765,11 @@ impl Game for Mine {
         for station in &mut game.base.stations {
             station.store.renumber(item);
         }
+        let mut stations = std::mem::take(&mut game.base.stations);
+        for station in &mut stations {
+            game.refit(station);
+        }
+        game.base.stations = stations;
         game.deepest = state.get("deepest")?;
         game.seen = Seen::from_rows(&state.get::<Vec<String>>("seen")?)?;
         game.power = state.get("power")?;
@@ -802,12 +835,16 @@ impl Game for Mine {
             let tools = "[\"Pickaxe\", \"Drill\", \"Laser\"]";
             save.state.push(("tools".to_owned(), raw(tools)));
             save.version = 3;
+        }
+        if save.version == 3 {
+            // It had no winches, which is as good as having built none.
+            save.version = 4;
             return Ok(());
         }
         Err(SaveError::NoMigration {
             game: save.game.clone(),
             found: save.version,
-            supported: 3,
+            supported: 4,
         })
     }
 

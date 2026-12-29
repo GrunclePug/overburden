@@ -8,6 +8,7 @@ use oxel_tiles::glam::DVec2;
 use serde::{Deserialize, Serialize};
 
 use crate::items::{Items, Recipe};
+use crate::lift::Lift;
 
 /// How many kilograms the pod stores.
 const STORE: u64 = 2000;
@@ -38,6 +39,8 @@ pub enum Machine {
     Pod,
     /// It burns coal to make bars.
     Furnace,
+    /// It carries the robot up and down a shaft. See [`crate::lift`].
+    Winch,
 }
 
 impl Machine {
@@ -46,6 +49,7 @@ impl Machine {
         match self {
             Self::Pod => "Drop pod",
             Self::Furnace => "Furnace",
+            Self::Winch => "Winch",
         }
     }
 
@@ -54,6 +58,7 @@ impl Machine {
         match self {
             Self::Pod => [6, 7],
             Self::Furnace => [3, 3],
+            Self::Winch => [4, 5],
         }
     }
 }
@@ -65,19 +70,24 @@ pub struct Station {
     pub machine: Machine,
     /// Its top left tile.
     pub at: TilePos,
-    /// What is in it. A furnace has the slots [`IN`], [`FUEL`] and [`OUT`].
+    /// What is in it. A furnace has the slots [`IN`], [`FUEL`] and [`OUT`], and
+    /// a winch one for everything that its next length takes.
     pub store: Container,
     /// Ticks of heat left from the coal that burns now.
     pub heat: u32,
     /// Ticks of work done on the batch in the furnace.
     pub done: u32,
+    /// The car of a winch.
+    #[serde(default)]
+    pub lift: Option<Lift>,
 }
 
 impl Station {
-    /// One with nothing in it.
+    /// A pod or a furnace with nothing in it. For winches there is
+    /// [`Station::winch`].
     pub fn new(machine: Machine, at: TilePos, items: &Items, recipes: &[Recipe]) -> Self {
         let store = match machine {
-            Machine::Pod => Container::loose(Some(STORE)),
+            Machine::Pod | Machine::Winch => Container::loose(Some(STORE)),
             Machine::Furnace => {
                 let ores = recipes.iter().map(|recipe| recipe.takes.0).collect();
                 let coal = items.find("coal").into_iter().collect();
@@ -94,6 +104,7 @@ impl Station {
             store,
             heat: 0,
             done: 0,
+            lift: None,
         }
     }
 
@@ -118,7 +129,8 @@ impl Station {
 
     /// Whether it stands on this tile.
     pub fn stands_on(&self, pos: TilePos) -> bool {
-        self.covers(pos.offset(0, -1)) && !self.covers(pos)
+        let leg = self.has_leg(pos.x - self.at.x);
+        leg && self.covers(pos.offset(0, -1)) && !self.covers(pos)
     }
 
     /// What a furnace makes of what is in it now.
@@ -186,6 +198,8 @@ pub struct Base {
     pub waiting: u64,
     /// Whether the robot is at the pod, where its battery charges.
     pub charging: bool,
+    /// The winch whose car the robot stands in.
+    pub riding: Option<usize>,
 }
 
 impl Base {
@@ -219,8 +233,10 @@ pub enum Order {
     Pick(usize),
     /// Build the plan with this number into the hold.
     Build(usize),
-    /// Pack up a furnace with everything in it.
+    /// Pack up a machine with everything in it.
     PackUp,
+    /// Send a winch's car this many tiles below its foot.
+    Go(u32),
 }
 
 impl From<Order> for Command {
@@ -238,6 +254,7 @@ impl From<Order> for Command {
             Order::Pick(plan) => (8, small(plan)),
             Order::Build(plan) => (9, small(plan)),
             Order::PackUp => (10, 0),
+            Order::Go(to) => (11, to),
         };
         Self { kind, a, b: 0 }
     }
@@ -259,6 +276,7 @@ impl Order {
             8 => Self::Pick(a as usize),
             9 => Self::Build(a as usize),
             10 => Self::PackUp,
+            11 => Self::Go(a),
             _ => return None,
         })
     }

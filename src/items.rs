@@ -105,6 +105,60 @@ struct RecipeDef {
     seconds: f64,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LengthDef {
+    reach: u32,
+    speed: f64,
+    #[serde(default)]
+    takes: Vec<(String, u64)>,
+}
+
+/// How far a winch goes, and what it takes to get there.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Length {
+    /// How many tiles below its foot the car goes.
+    pub reach: u32,
+    /// How fast the car goes, in tiles per second.
+    pub speed: f64,
+    /// What has to be put into the winch for it. The first takes nothing.
+    pub takes: Vec<(ItemId, u64)>,
+}
+
+/// Every length of a winch, from the one it comes with.
+///
+/// # Errors
+///
+/// Returns an error if `winch.ron` is not a list of lengths, each longer than
+/// the one before and all but the first made of `items`.
+pub fn lengths(items: &Items) -> anyhow::Result<Vec<Length>> {
+    let defs: Vec<LengthDef> =
+        ron::from_str(include_str!("../assets/winch.ron")).context("parse winch.ron")?;
+    ensure!(
+        defs.is_sorted_by(|a, b| a.reach < b.reach),
+        "every length of a winch must be longer than the one before"
+    );
+    let mut lengths = Vec::new();
+    for (index, def) in defs.into_iter().enumerate() {
+        ensure!((1.0..60.0).contains(&def.speed), "{} tiles/s", def.speed);
+        ensure!(
+            def.takes.is_empty() == (index == 0),
+            "only the first length of a winch is free"
+        );
+        let takes = def.takes.into_iter().map(|(name, count)| {
+            ensure!(count > 0, "a winch takes no {name:?}");
+            Ok((item(items, &name)?, count))
+        });
+        lengths.push(Length {
+            reach: def.reach,
+            speed: def.speed,
+            takes: takes.collect::<anyhow::Result<_>>()?,
+        });
+    }
+    ensure!(!lengths.is_empty(), "a winch needs a length");
+    Ok(lengths)
+}
+
 /// Something a furnace makes.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Recipe {

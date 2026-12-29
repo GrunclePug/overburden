@@ -10,10 +10,11 @@ use oxel_tiles::{Body, Grid, Kind, Shape, TilePos, TileSet};
 use crate::base::{BURN, Desk, FLIGHT, FUEL, IMPACT, Machine, OUT, Order, Page, Rocket, Station};
 use crate::game::{Act, Drop, Mine, Noise};
 use crate::items::Product;
+use crate::lift::TALL;
 use crate::world::{self, WIDTH};
 
 /// How far from a station's edge the robot reaches it, in tiles.
-const NEAR: f64 = 3.0;
+pub(crate) const NEAR: f64 = 3.0;
 /// How far it may go before the window closes.
 const LEAVE: f64 = 5.0;
 /// The share of the battery that the pod charges in a second.
@@ -26,7 +27,13 @@ fn gap(station: &Station, from: DVec2) -> f64 {
     let [w, h] = station.machine.size();
     let min = DVec2::new(f64::from(station.at.x), f64::from(station.at.y));
     let max = min + DVec2::new(f64::from(w), f64::from(h));
-    from.distance(from.clamp(min, max))
+    let far = from.distance(from.clamp(min, max));
+    // A winch is wherever its car is, too.
+    station.car(1.0).map_or(far, |floor| {
+        let min = floor - DVec2::new(1.0, f64::from(TALL));
+        let max = floor + DVec2::new(1.0, 0.0);
+        far.min(from.distance(from.clamp(min, max)))
+    })
 }
 
 /// Clears room for a machine with its top left tile at `at`, with solid ground
@@ -124,6 +131,9 @@ impl Mine {
     /// Where the machine in hand would go, by its top left tile, and whether it
     /// can. It sits on the ground under the pointer.
     pub fn site(&self, machine: Machine) -> (TilePos, bool) {
+        if machine == Machine::Winch {
+            return self.winch_site();
+        }
         let [w, h] = machine.size();
         let aim = TilePos::at(self.body.pos + self.aim.offset());
         let mut at = aim.offset(-(w / 2), 1 - h);
@@ -136,17 +146,23 @@ impl Mine {
             }
             at = at.offset(0, 1);
         }
+        (at, self.has_room(machine, at) && carried(at))
+    }
+
+    /// Whether nothing is where a machine would stand, and the robot is near
+    /// enough to put it there.
+    pub(crate) fn has_room(&self, machine: Machine, at: TilePos) -> bool {
+        let [w, h] = machine.size();
         let free = |pos: TilePos| {
             let empty = (self.grid.get(pos)).is_some_and(|cell| cell.front == Kind::AIR);
             empty && !self.base.stations.iter().any(|s| s.covers(pos))
         };
-        let open = (0..w).all(|x| (0..h).all(|y| free(at.offset(x, y))));
         let middle = DVec2::new(
             f64::from(at.x) + f64::from(w) / 2.0,
             f64::from(at.y) + f64::from(h) / 2.0,
         );
         let near = middle.distance(self.body.pos) <= ARM;
-        (at, open && near && carried(at))
+        near && (0..w).all(|x| (0..h).all(|y| free(at.offset(x, y))))
     }
 
     /// The item that placing a machine takes.
@@ -162,9 +178,15 @@ impl Mine {
             && self
                 .kit(machine)
                 .is_some_and(|kit| self.hold.take(kit, 1).is_ok());
-        let station = Station::new(machine, at, &self.items, &self.recipes);
+        let station = match machine {
+            Machine::Winch => Station::winch(at, &self.lengths),
+            _ => Station::new(machine, at, &self.items, &self.recipes),
+        };
         let middle = station.middle();
         if paid {
+            if machine == Machine::Winch {
+                self.lay_footing(at);
+            }
             self.base.stations.push(station);
         }
         let noise = if paid { Noise::Build } else { Noise::Refuse };
@@ -181,20 +203,14 @@ impl Mine {
         }
         let order = match self.base.desk {
             None => {
-                if input.pressed(Act::Use)
-                    && let Some(station) = self.nearby()
-                {
-                    self.base.desk = Some(Desk {
-                        station,
-                        page: Page::default(),
-                        plan: 0,
-                    });
-                    self.say(Noise::Open, self.body.pos, Kind::AIR);
+                if input.pressed(Act::Use) {
+                    self.open_up();
                 }
                 None
             }
             Some(desk) => {
-                let pod = self.base.opened().map(|s| s.machine) == Some(Machine::Pod);
+                let machine = self.base.opened().map(|s| s.machine);
+                let pod = machine == Some(Machine::Pod);
                 let turn = Page::ALL[(desk.page as usize + 1) % Page::ALL.len()];
                 if input.pressed(Act::Use) {
                     Some(match desk.page {
@@ -202,6 +218,8 @@ impl Mine {
                         Page::Build if pod => Order::Build(desk.plan),
                         _ => Order::PutAll,
                     })
+                } else if input.pressed(Act::Other) && machine == Some(Machine::Winch) {
+                    self.trip(desk.station).map(|trip| Order::Go(trip.to()))
                 } else if input.pressed(Act::Other) {
                     let some = !pod || desk.page == Page::Store;
                     some.then_some(Order::TakeAll)
@@ -218,6 +236,24 @@ impl Mine {
         }
     }
 
+    /// Opens the window of the station nearby, or calls the car of the winch
+    /// whose shaft the robot is at.
+    fn open_up(&mut self) {
+        if let Some(station) = self.nearby() {
+            self.base.desk = Some(Desk {
+                station,
+                page: Page::default(),
+                plan: 0,
+            });
+            self.say(Noise::Open, self.body.pos, Kind::AIR);
+        } else if let Some(winch) = self.callable()
+            && let Some(trip) = self.trip(winch)
+            && self.send(winch, trip.to())
+        {
+            self.say(Noise::Move, self.body.pos, Kind::AIR);
+        }
+    }
+
     /// Follows an order in the window that is open.
     fn order(&mut self, order: Order) {
         let Some(mut desk) = self.base.desk else {
@@ -227,7 +263,8 @@ impl Mine {
             self.base.desk = None;
             return;
         };
-        let pod = station.machine == Machine::Pod;
+        let machine = station.machine;
+        let pod = machine == Machine::Pod;
         let items = &self.items;
         let done = match order {
             Order::Close => {
@@ -251,7 +288,7 @@ impl Mine {
             }
             Order::PutAll => {
                 let mut moved = 0;
-                if !pod {
+                if machine == Machine::Furnace {
                     // The best of what there is, before the dirt gets in.
                     for recipe in self.recipes.iter().rev() {
                         let (item, count) = recipe.takes;
@@ -272,6 +309,7 @@ impl Mine {
                 let moved = station.store.move_all(items, &mut self.hold);
                 (moved > 0).then_some(Noise::Move)
             }
+            Order::TakeAll if machine == Machine::Winch => None,
             Order::TakeAll => {
                 let made = station.store.get(OUT).map(|stack| stack.item);
                 let moved = made.map_or(0, |item| {
@@ -299,7 +337,14 @@ impl Mine {
                 let packed = !pod && self.pack_up(desk.station);
                 packed.then_some(Noise::Build)
             }
+            Order::Go(to) => {
+                let goes = self.send(desk.station, to);
+                goes.then_some(Noise::Move)
+            }
         };
+        if matches!(order, Order::Put(_) | Order::PutAll) && self.extend(desk.station) {
+            return;
+        }
         self.say(done.unwrap_or(Noise::Refuse), self.body.pos, Kind::AIR);
     }
 
@@ -392,14 +437,26 @@ impl Mine {
 
     /// Takes a machine down. What doesn't fit in the hold falls to the ground.
     fn pack_up(&mut self, index: usize) -> bool {
+        if self.base.riding == Some(index) {
+            return false;
+        }
         let station = self.base.stations.remove(index);
         self.base.desk = None;
+        // Those after it moved up by one.
+        self.base.riding = self.base.riding.map(|i| i - usize::from(i > index));
         let kit = self.kit(station.machine).map(|kit| Stack::new(kit, 1));
         let inside = station.store.stacks().copied();
-        for stack in kit.into_iter().chain(inside) {
+        // Beside the shaft, if it stood over one.
+        let left = match station.machine {
+            Machine::Winch => f64::from(station.at.x) + 0.5,
+            _ => station.middle().x,
+        };
+        let at = DVec2::new(left, station.middle().y);
+        let spent = self.spent(&station);
+        for stack in kit.into_iter().chain(inside).chain(spent) {
             let left = stack.count - self.hold.put_some(&self.items, stack);
             for _ in 0..left {
-                let body = Body::standing(station.middle(), DVec2::splat(0.5));
+                let body = Body::standing(at, DVec2::splat(0.5));
                 let item = stack.item;
                 self.drops.push(Drop { item, body });
             }

@@ -16,4 +16,5 @@
     (name: "iron_bar", label: "Iron bar", kg: 6, worth: 38),
     (name: "gold_bar", label: "Gold bar", kg: 12, worth: 190),
     (name: "furnace", label: "Furnace", kg: 80, worth: 0, builds: Some(Furnace)),
+    (name: "winch", label: "Winch", kg: 120, worth: 0, builds: Some(Winch)),
 ]

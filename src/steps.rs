@@ -207,7 +207,7 @@ mod tests {
         let kit = game.kit(Machine::Furnace).unwrap();
         game.hold.put(&game.items, Stack::new(kit, 1)).unwrap();
         assert_eq!(next(&game, true), Some(Step::Hold));
-        game.held = KIT.len() - 1;
+        game.held = 4;
         assert_eq!(next(&game, true), Some(Step::Place));
         game.hold.take(kit, 1).unwrap();
         let at = game.base.stations[0].at;

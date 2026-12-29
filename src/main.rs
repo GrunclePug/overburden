@@ -39,6 +39,7 @@ const BINDINGS: &[(Input, Act)] = &[
     (Input::Key(KeyCode::Digit3), Act::Laser),
     (Input::Key(KeyCode::Digit4), Act::Torches),
     (Input::Key(KeyCode::Digit5), Act::Furnace),
+    (Input::Key(KeyCode::Digit6), Act::Winch),
     (Input::Key(KeyCode::KeyX), Act::Dump),
     (Input::Key(KeyCode::KeyE), Act::Use),
     (Input::Key(KeyCode::KeyR), Act::Other),
@@ -49,7 +50,7 @@ const BINDINGS: &[(Input, Act)] = &[
 
 /// Sounds as recipes: those of [`overburden::game::Noise`], the loops that
 /// follow them there, and the menu's.
-const SOUNDS: [&str; 25] = [
+const SOUNDS: [&str; 28] = [
     // Hit
     "Synth(seconds: 0.07, gain: 0.35, layers: [
         Layer(source: Noise(seed: 3), envelope: Envelope(attack: 0.001, hold: 0.0, release: 0.06), lowpass: Some(1500.0)),
@@ -137,6 +138,18 @@ const SOUNDS: [&str; 25] = [
         Layer(source: Sine(hz: 170.0, end_hz: Some(140.0)), envelope: Envelope(attack: 0.004, hold: 0.08, release: 0.1)),
         Layer(source: Sine(hz: 255.0, end_hz: Some(210.0)), envelope: Envelope(attack: 0.004, hold: 0.08, release: 0.1), gain: 0.5),
     ])",
+    // Stop
+    "Synth(seconds: 0.34, gain: 0.42, layers: [
+        Layer(source: Sine(hz: 120.0, end_hz: Some(62.0)), envelope: Envelope(attack: 0.001, hold: 0.02, release: 0.2)),
+        Layer(source: Sine(hz: 610.0, end_hz: Some(590.0)), envelope: Envelope(attack: 0.001, hold: 0.0, release: 0.3), gain: 0.22),
+        Layer(source: Noise(seed: 71), envelope: Envelope(attack: 0.001, hold: 0.01, release: 0.08), gain: 0.6, lowpass: Some(1500.0)),
+    ])",
+    // Extend
+    "Synth(seconds: 0.9, gain: 0.42, layers: [
+        Layer(source: Noise(seed: 72), envelope: Envelope(attack: 0.02, hold: 0.4, release: 0.3), gain: 0.5, lowpass: Some(1900.0)),
+        Layer(source: Sine(hz: 190.0, end_hz: Some(420.0)), envelope: Envelope(attack: 0.02, hold: 0.4, release: 0.3), gain: 0.5),
+        Layer(source: Sine(hz: 1174.0), envelope: Envelope(attack: 0.5, hold: 0.02, release: 0.36), gain: 0.4),
+    ])",
     // The jets, for as long as they burn
     "Synth(seconds: 1.6, loop_fade: 0.3, gain: 0.42, layers: [
         Layer(source: Noise(seed: 31), envelope: Envelope(attack: 0.0, hold: 1.6, release: 0.0), lowpass: Some(620.0)),
@@ -165,6 +178,12 @@ const SOUNDS: [&str; 25] = [
         Layer(source: Noise(seed: 63), envelope: Envelope(attack: 0.0, hold: 1.6, release: 0.0), lowpass: Some(900.0)),
         Layer(source: Noise(seed: 64), envelope: Envelope(attack: 0.0, hold: 1.6, release: 0.0), gain: 0.3, lowpass: Some(4200.0)),
         Layer(source: Sine(hz: 54.0), envelope: Envelope(attack: 0.0, hold: 1.6, release: 0.0), gain: 0.5),
+    ])",
+    // A winch at work
+    "Synth(seconds: 1.2, loop_fade: 0.2, gain: 0.2, layers: [
+        Layer(source: Sine(hz: 84.0), envelope: Envelope(attack: 0.0, hold: 1.2, release: 0.0)),
+        Layer(source: Sine(hz: 169.0), envelope: Envelope(attack: 0.0, hold: 1.2, release: 0.0), gain: 0.45),
+        Layer(source: Noise(seed: 73), envelope: Envelope(attack: 0.0, hold: 1.2, release: 0.0), gain: 0.45, lowpass: Some(760.0)),
     ])",
     // The menu: move, pick, go back
     "Synth(seconds: 0.03, gain: 0.12, layers: [

@@ -121,7 +121,7 @@ impl Chart {
         for station in game.base.stations.iter().rev() {
             let mark: &[&str] = match station.machine {
                 Machine::Pod => &POD,
-                Machine::Furnace => &FURNACE,
+                Machine::Furnace | Machine::Winch => &FURNACE,
             };
             let foot = station.foot();
             let left = (foot.x / scale) as i32 - 3;

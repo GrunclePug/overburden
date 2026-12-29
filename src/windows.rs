@@ -393,7 +393,7 @@ impl Windows {
     pub fn spot(&self, canvas: [i32; 2], hold: i32) -> Option<Spot> {
         Some(match self.open?.1 {
             Machine::Pod => place(canvas, POD, LEAST, hold),
-            Machine::Furnace => place(canvas, FURNACE, FURNACE[1], hold),
+            Machine::Furnace | Machine::Winch => place(canvas, FURNACE, FURNACE[1], hold),
         })
     }
 
@@ -454,11 +454,14 @@ impl Windows {
         };
         let icon = match station.machine {
             Machine::Pod => self.pod,
-            Machine::Furnace => self.furnace,
+            Machine::Furnace | Machine::Winch => self.furnace,
         };
         panel.sprite(icon, x + 10, y + 7);
         panel.text(x + 31, y + 12, station.machine.label(), CREAM);
         panel.groove(x + 8, y + 28, w - 16);
+        if station.machine == Machine::Winch {
+            return;
+        }
         if !pod {
             self.furnace(panel, sight, touch, rect);
             return;

@@ -1,0 +1,10 @@
+// How far down a winch goes, in tiles below its foot, and what it takes to get
+// there. The first length comes with the winch. `speed` is in tiles a second.
+[
+    (reach: 40, speed: 14.0),
+    (reach: 80, speed: 15.0, takes: [("copper_bar", 12), ("brick", 10)]),
+    (reach: 130, speed: 16.0, takes: [("copper_bar", 24), ("brick", 20)]),
+    (reach: 200, speed: 18.0, takes: [("copper_bar", 20), ("iron_bar", 12)]),
+    (reach: 270, speed: 20.0, takes: [("iron_bar", 24), ("gold_bar", 3)]),
+    (reach: 420, speed: 24.0, takes: [("iron_bar", 40), ("gold_bar", 8), ("crystal", 5)]),
+]

@@ -3,5 +3,6 @@
 [
     (makes: Item("furnace"), about: "Burns coal to make bricks and bars", takes: [("stone", 60), ("coal", 10)]),
     (makes: Tool("Drill"), about: "Five times as fast, even in deepstone", coins: 250, takes: [("copper_bar", 8), ("brick", 4)]),
+    (makes: Item("winch"), about: "An elevator for a shaft you dug", coins: 200, takes: [("copper_bar", 10), ("brick", 10)]),
     (makes: Tool("Laser"), about: "Cuts through anything down to granite", coins: 5000, takes: [("iron_bar", 20), ("gold_bar", 5)]),
 ]

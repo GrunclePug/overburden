@@ -68,7 +68,7 @@ impl Goods {
         let colors = game.items.iter().map(|(_, item)| color(&item.name));
         let layers = game.strata.iter();
         let layers = layers.map(|layer| ground(&game.tiles.get(layer.rock).name));
-        let kit = ["pick", "drill", "laser", "torch", "furnace"];
+        let kit = ["pick", "drill", "laser", "torch", "furnace", "winch"];
         let kit = kit.iter().map(|name| art.sprite(&format!("icon_{name}")));
         Ok(Self {
             icons: icons.collect::<Result<_, _>>()?,
