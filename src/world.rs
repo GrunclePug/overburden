@@ -43,6 +43,17 @@ struct Ore {
     noise: Noise,
 }
 
+/// A layer of the ground, from the player's side.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Stratum {
+    /// What it is made of.
+    pub rock: Kind,
+    /// How many tiles below the grass it begins.
+    pub from: i32,
+    /// What else is found in it.
+    pub ores: Vec<Kind>,
+}
+
 /// The kinds of tile there are.
 ///
 /// # Errors
@@ -60,10 +71,32 @@ pub(crate) fn kind(tiles: &TileSet, name: &str) -> anyhow::Result<Kind> {
         .with_context(|| format!("no tile {name:?}"))
 }
 
+fn defs() -> anyhow::Result<Vec<LayerDef>> {
+    ron::from_str(include_str!("../assets/layers.ron")).context("parse layers.ron")
+}
+
+/// The layers from the top down, without how their ores are spread.
+///
+/// # Errors
+///
+/// Returns an error if `layers.ron` is not a list of layers made of `tiles`.
+pub fn strata(tiles: &TileSet) -> anyhow::Result<Vec<Stratum>> {
+    defs()?
+        .into_iter()
+        .map(|def| {
+            let ores = def.ores.iter().map(|ore| kind(tiles, &ore.tile));
+            Ok(Stratum {
+                rock: kind(tiles, &def.rock)?,
+                from: def.from,
+                ores: ores.collect::<anyhow::Result<_>>()?,
+            })
+        })
+        .collect()
+}
+
 /// The layers, softest first.
 fn layers(tiles: &TileSet, noise: Noise) -> anyhow::Result<Vec<Layer>> {
-    let defs: Vec<LayerDef> =
-        ron::from_str(include_str!("../assets/layers.ron")).context("parse layers.ron")?;
+    let defs = defs()?;
     // Every ore has noise of its own.
     let mut streams = 10..;
     defs.into_iter()

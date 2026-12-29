@@ -5,4 +5,5 @@
 
 pub mod game;
 mod grass;
+pub mod items;
 pub mod world;

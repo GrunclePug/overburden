@@ -1,5 +1,7 @@
 //! The game's window, controls and sounds.
 
+mod hud;
+mod panel;
 mod scene;
 
 use std::process::ExitCode;
@@ -25,12 +27,15 @@ const BINDINGS: &[(Input, Act)] = &[
     (Input::Key(KeyCode::Digit1), Act::Pick),
     (Input::Key(KeyCode::Digit2), Act::Drill),
     (Input::Key(KeyCode::Digit3), Act::Laser),
+    (Input::Key(KeyCode::Digit4), Act::Ladders),
+    (Input::Key(KeyCode::Digit5), Act::Torches),
+    (Input::Key(KeyCode::KeyX), Act::Dump),
     (Input::Wheel(false), Act::Next),
     (Input::Wheel(true), Act::Back),
 ];
 
 /// Sounds in the order of [`overburden::game::Noise`], as recipes.
-const SOUNDS: [&str; 6] = [
+const SOUNDS: [&str; 7] = [
     // Hit
     "Synth(seconds: 0.07, gain: 0.35, layers: [
         Layer(source: Noise(seed: 3), envelope: Envelope(attack: 0.001, hold: 0.0, release: 0.06), lowpass: Some(1500.0)),
@@ -59,6 +64,12 @@ const SOUNDS: [&str; 6] = [
         Layer(source: Sine(hz: 320.0, end_hz: Some(220.0)), envelope: Envelope(attack: 0.001, hold: 0.01, release: 0.06)),
         Layer(source: Noise(seed: 5), envelope: Envelope(attack: 0.001, hold: 0.0, release: 0.03), gain: 0.4, lowpass: Some(2600.0)),
     ])",
+    // Dump
+    "Synth(seconds: 0.42, gain: 0.5, layers: [
+        Layer(source: Noise(seed: 12), envelope: Envelope(attack: 0.03, hold: 0.1, release: 0.28), lowpass: Some(700.0)),
+        Layer(source: Noise(seed: 4), envelope: Envelope(attack: 0.01, hold: 0.04, release: 0.3), gain: 0.35, lowpass: Some(2200.0)),
+        Layer(source: Sine(hz: 110.0, end_hz: Some(50.0)), envelope: Envelope(attack: 0.01, hold: 0.02, release: 0.2), gain: 0.7),
+    ])",
 ];
 
 fn sounds() -> Result<SoundBank, AudioError> {
@@ -83,6 +94,7 @@ fn main() -> ExitCode {
         include_str!("../assets/sheet.ron"),
         tiles,
     )
+    .font(include_str!("../assets/font.ron"))
     .bindings(BINDINGS)
     .sounds(sounds);
     oxel_2d::run::<scene::MineScene>(&client)

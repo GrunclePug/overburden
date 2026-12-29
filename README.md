@@ -2,16 +2,18 @@
 
 A side-on mining game in pixel art, where a robot digs down through ever harder layers.
 
-![A small orange robot tunnels through stone with a blue laser, between veins of coal and copper](docs/screenshot.png)
+![A small orange robot tunnels through stone with a blue laser. Timber-framed panels show its battery, its depth and the ores in its hold](docs/screenshot.png)
 
 ## Overview
 
-Overburden is a 2D mining game for Linux in the spirit of Terraria. It is an early sandbox: one world of dirt, stone, deepstone and granite, a robot, three tools and a bag that never fills up. The game is a single binary with its art and data built in. It runs on [Oxel](https://github.com/GrunclePug/oxel), which draws the tiles and light and replays recorded games.
+Overburden is a 2D mining game for Linux in the spirit of Terraria. It is an early sandbox: one world of dirt, stone, deepstone and granite, a robot with three tools, and a hold that takes 500 kg. Money and the battery are on the screen but don't do anything yet. The game is a single binary with its art and data built in. It runs on [Oxel](https://github.com/GrunclePug/oxel), which draws the tiles and light and replays recorded games.
 
 ## Features
 
 * **Layers**: Dig through four kinds of ground, each with its own ores and each harder than the one above.
 * **Tools**: Switch between a pickaxe, a drill and a laser. Hard rock needs a better tool.
+* **Hold**: Everything you dig up has a weight, and what doesn't fit stays on the ground. Dump your dirt to make room.
+* **Interface in pixel art**: The hold lists items on the ground they come from, a strip shows how deep you are, and new finds fly to their row.
 * **Caves and light**: Daylight fades as you go down, so bring torches, and ladders for the way back.
 * **Seeds**: The same seed always makes the same world.
 * **Recordings**: Record a game as text and play it back to exactly the same state, in a window or offscreen.
@@ -52,10 +54,11 @@ An installed game starts with `overburden`.
 | Space | Jump |
 | W, S | Climb a ladder up or down |
 | Mouse | Aim |
-| Left button | Dig |
+| Left button | Dig, or place the ladder or torch in hand |
 | Right button | Place a ladder |
 | F | Place a torch |
-| 1, 2, 3 or the wheel | Pickaxe, drill or laser |
+| 1 to 5 or the wheel | Take the pickaxe, drill, laser, ladders or torches |
+| X | Dump all the dirt you carry |
 | -, = | Zoom |
 | Escape | Pause |
 
@@ -98,7 +101,7 @@ make build      # release build
 make clean      # remove build output
 ```
 
-The rules are in `src/game.rs` and `src/world.rs`, and the picture is in `src/scene.rs`. Tiles, layers and art are RON files in `assets/`.
+The rules are in `src/game.rs` and `src/world.rs`, the picture is in `src/scene.rs`, and the interface is in `src/hud.rs` and `src/panel.rs`. Tiles, layers, items, art and the font are RON files in `assets/`.
 
 ### With a local Oxel
 
@@ -117,6 +120,8 @@ Fork the repository and open a pull request.
 ## License
 
 MIT. See [LICENSE](LICENSE).
+
+The font in `assets/font.ron` is Jersey 10 by the Soft Type Project Authors, under the [SIL Open Font License 1.1](assets/font-license.txt).
 
 ## Author
 

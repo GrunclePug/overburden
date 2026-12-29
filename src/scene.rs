@@ -1,12 +1,14 @@
-//! How it looks: the sky, the ground, the robot, chips flying off, and the bag.
+//! How it looks: the sky, the ground, the robot and chips flying off.
 
 use oxel_2d::glam::{DVec2, Vec2};
 use oxel_2d::{Art, Frame, Hud, Pointer, Scene, Sprite, SpriteId, srgb_rgb};
 use oxel_core::{Rng, Sim, libm};
 use oxel_tiles::{Kind, Lamp};
 
-use overburden::game::{Mine, Noise, TOOLS};
-use overburden::world::SURFACE;
+use overburden::game::{Held, KIT, Mine, Noise};
+use overburden::world::{HEIGHT, SURFACE, WIDTH};
+
+use crate::hud::Board;
 
 /// A bit of rubble.
 struct Chip {
@@ -23,6 +25,8 @@ pub struct MineScene {
     pick: SpriteId,
     drill: [SpriteId; 2],
     laser: SpriteId,
+    ladder: SpriteId,
+    torch: SpriteId,
     chunk: SpriteId,
     cracks: Vec<SpriteId>,
     /// A colour for the pieces of each kind of tile.
@@ -31,6 +35,7 @@ pub struct MineScene {
     rng: Rng,
     tick: u64,
     camera: [DVec2; 2],
+    board: Board,
 }
 
 /// The colour a tile's pieces have, by name.
@@ -99,6 +104,18 @@ impl MineScene {
         }
     }
 
+    /// Solid dark rock beyond the sides and the bottom of the world.
+    fn edges(frame: &mut Frame<'_>) {
+        const FAR: f64 = 400.0;
+        let (wide, tall) = (f64::from(WIDTH), f64::from(HEIGHT));
+        let top = f64::from(SURFACE) - 14.0;
+        let rock = srgb_rgb(9, 8, 12);
+        for x in [-FAR, wide] {
+            frame.rect(DVec2::new(x, top), DVec2::new(FAR, tall + FAR), rock, 0.0);
+        }
+        frame.rect(DVec2::new(0.0, tall), DVec2::new(wide, FAR), rock, 0.0);
+    }
+
     fn robot(&self, game: &Mine, alpha: f64, frame: &mut Frame<'_>) {
         let body = &game.body;
         let rolling = body.grounded && body.vel.x.abs() > 0.5;
@@ -126,7 +143,7 @@ impl MineScene {
         self.tool(game, alpha, frame);
     }
 
-    /// The tool, held towards the pointer.
+    /// What is in hand, held towards the pointer.
     fn tool(&self, game: &Mine, alpha: f64, frame: &mut Frame<'_>) {
         let digging = game.digging;
         let hand = game.body.drawn(alpha) + DVec2::new(0.0, 0.35);
@@ -134,7 +151,20 @@ impl MineScene {
         let beat = self.tick as f64 + alpha;
         let mut turn = libm::atan2(look.y, look.x);
         let mut out = 1.0;
-        let id = match game.tool {
+        let placing = match KIT[game.held].1 {
+            Held::Tool(_) => None,
+            Held::Ladder => Some(self.ladder),
+            Held::Torch => Some(self.torch),
+        };
+        if let Some(id) = placing {
+            let how = Sprite {
+                scale: 0.75,
+                ..Sprite::default()
+            };
+            frame.sprite(id, hand + look * 0.95, how);
+            return;
+        }
+        let id = match game.held {
             0 => {
                 if digging {
                     let side = if game.left { -1.0 } else { 1.0 };
@@ -151,7 +181,7 @@ impl MineScene {
             _ => self.laser,
         };
         let way = DVec2::new(libm::cos(turn), libm::sin(turn));
-        if game.tool == 2
+        if game.held == 2
             && digging
             && let Some(target) = game.target
         {
@@ -190,6 +220,8 @@ impl Scene for MineScene {
             pick: art.sprite("pick")?,
             drill: [art.sprite("drill_a")?, art.sprite("drill_b")?],
             laser: art.sprite("laser")?,
+            ladder: art.sprite("ladder")?,
+            torch: art.sprite("torch")?,
             chunk: art.sprite("chunk")?,
             cracks: cracks.collect::<Result<_, _>>()?,
             colors: game.tiles.iter().map(|(_, def)| color(&def.name)).collect(),
@@ -197,6 +229,7 @@ impl Scene for MineScene {
             rng: Rng::new(sim.seed()),
             tick: 0,
             camera: [game.body.pos; 2],
+            board: Board::new(art, game)?,
         })
     }
 
@@ -211,6 +244,7 @@ impl Scene for MineScene {
             match event.noise {
                 Noise::Hit => self.throw(event.at, event.kind, 3, 5.0),
                 Noise::Break => self.throw(event.at, event.kind, 9, 8.0),
+                Noise::Dump => self.throw(event.at, event.kind, 60, 9.0),
                 _ => {}
             }
         }
@@ -220,6 +254,7 @@ impl Scene for MineScene {
             chip.ticks -= 1;
         }
         self.chips.retain(|chip| chip.ticks > 0);
+        self.board.tick(game);
     }
 
     fn camera(&self, _: &Mine, _: &Sim, alpha: f64) -> DVec2 {
@@ -240,7 +275,7 @@ impl Scene for MineScene {
             // Past daylight, so that it stays bright for a few tiles.
             color: [2.1, 1.9, 1.55],
         }];
-        if let (2, true, Some(target)) = (game.tool, game.digging, game.target) {
+        if let (2, true, Some(target)) = (game.held, game.digging, game.target) {
             lamps.push(Lamp {
                 pos: target.center(),
                 color: [0.8, 1.6, 1.9],
@@ -250,6 +285,7 @@ impl Scene for MineScene {
         frame.light(grid, tiles, [1.0, 0.98, 0.94], &lamps);
         Self::sky(frame);
         frame.tiles(grid, tiles);
+        Self::edges(frame);
         frame.cracks(&game.digs, grid, tiles, &self.cracks);
         if let Some(target) = game.target {
             let min = target.center() - 0.5;
@@ -263,6 +299,20 @@ impl Scene for MineScene {
             ] {
                 frame.rect(min + DVec2::from(at), DVec2::from(size), color, 0.0);
             }
+        }
+        // What placing would add, half there.
+        let ghost = match KIT[game.held].1 {
+            Held::Tool(_) => None,
+            Held::Ladder => Some(self.ladder),
+            Held::Torch => Some(self.torch),
+        };
+        if let (Some(id), Some(spot)) = (ghost, game.spot()) {
+            let how = Sprite {
+                tint: [1.0, 1.0, 1.0, 0.45],
+                lit: 0.0,
+                ..Sprite::default()
+            };
+            frame.sprite(id, spot.center(), how);
         }
         for drop in &game.drops {
             let how = Sprite {
@@ -279,46 +329,6 @@ impl Scene for MineScene {
     }
 
     fn hud(&mut self, game: &Mine, _: &Sim, hud: &mut Hud<'_>) {
-        let s = hud.ui.scale() as f32;
-        let line = 18.0 * s;
-        let height = line * (game.bag.len() as f32 + 2.0) + 14.0 * s;
-        hud.ui.panel(
-            hud.list,
-            hud.font,
-            [8.0 * s, 8.0 * s, 170.0 * s, height],
-            None,
-        );
-        let (x, mut y) = (16.0 * s, 14.0 * s);
-        let white = [0.95, 0.95, 0.95, 1.0];
-        let mut row = |text: &str, inset: f32| {
-            hud.ui
-                .label(hud.list, hud.font, [x + inset, y], text, white);
-            y += line;
-            y - line
-        };
-        row(&format!("Depth  {} m", game.depth().max(0)), 0.0);
-        row(&format!("{}. {}", game.tool + 1, TOOLS[game.tool].0), 0.0);
-        let mut icons = Vec::new();
-        for (&kind, count) in &game.bag {
-            let name = &game.tiles.get(kind).name;
-            icons.push((row(&format!("{name}  {count}"), 20.0 * s), kind));
-        }
-        let uv = hud.art.atlas().uv("chunk").unwrap_or_default();
-        for (y, kind) in icons {
-            let rect = [x, y + 3.0 * s, 12.0 * s, 10.0 * s];
-            hud.list
-                .push_icon(rect, uv, self.colors[usize::from(kind.0)]);
-        }
-        for (up, help) in [
-            (
-                40.0,
-                "A D move   Space jump   Left click dig   Right click ladder",
-            ),
-            (22.0, "F torch   1 2 3 tool   - = zoom   Esc pause"),
-        ] {
-            let at = [12.0 * s, hud.view.size.1 as f32 - up * s];
-            hud.ui
-                .label(hud.list, hud.font, at, help, [1.0, 1.0, 1.0, 0.55]);
-        }
+        self.board.draw(game, hud);
     }
 }

@@ -43,7 +43,7 @@ fn the_tour_looks_and_ends_as_expected() {
             "--shots",
             TICK,
             "--size",
-            "480x270",
+            "640x360",
             "--adapter",
             "software",
         ])

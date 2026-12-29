@@ -1,6 +1,6 @@
 include config.mk
 
-.PHONY: all build run play test golden fmt fmt-check lint ci sweep clean install
+.PHONY: all build run play test golden fmt fmt-check lint ci sweep clean install uninstall
 
 WITH = $(if $(FEATURES),--features $(FEATURES))
 LOCKED = --locked
@@ -69,3 +69,6 @@ clean:
 
 install: build
 	$(INSTALL) -Dm755 target/release/$(APP) $(DESTDIR)$(PREFIX)/bin/$(APP)
+
+uninstall:
+	rm -f $(DESTDIR)$(PREFIX)/bin/$(APP)

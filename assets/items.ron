@@ -1,0 +1,13 @@
+// What the robot can carry, in the order the ground gives it up: every layer's
+// rock and then its ores, as in layers.ron. `kg` and `worth` are for one piece.
+[
+    (tile: "dirt", name: "Dirt", kg: 1, worth: 0),
+    (tile: "stone", name: "Stone", kg: 2, worth: 1),
+    (tile: "coal", name: "Coal", kg: 1, worth: 2),
+    (tile: "copper", name: "Copper ore", kg: 3, worth: 4),
+    (tile: "deepstone", name: "Deepstone", kg: 3, worth: 2),
+    (tile: "iron", name: "Iron ore", kg: 4, worth: 11),
+    (tile: "gold", name: "Gold ore", kg: 8, worth: 60),
+    (tile: "granite", name: "Granite", kg: 4, worth: 3),
+    (tile: "crystal", name: "Crystal", kg: 4, worth: 140),
+]
