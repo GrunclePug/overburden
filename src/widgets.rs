@@ -1,6 +1,7 @@
-//! The pieces that menus are made of, on the panels everything else is on.
+//! The pieces that menus and windows are made of, on the panels everything
+//! else is on.
 
-use oxel_2d::SpriteId;
+use oxel_2d::{Canvas, SpriteId};
 
 use crate::panel::{CREAM, GOLD, Panel, RED, WHITE, ink, over};
 
@@ -21,7 +22,64 @@ const NUMBER: i32 = 34;
 type Shades = [u32; 4];
 const ORANGE: Shades = [0xffc46e, 0xec8f37, 0xc86d22, 0x7a3a12];
 const GREY: Shades = [0x5f5a6c, 0x3d3948, 0x332f3d, 0x1a1720];
+const RUST: Shades = [0xff9a86, 0xcf4a3c, 0xa8332a, 0x5a1512];
 const BLUE: Shades = [0x7c86a0, 0x545d75, 0x454d63, 0x272c3b];
+
+/// The mouse during one picture.
+#[derive(Clone, Copy)]
+pub struct Hand {
+    pub at: [i32; 2],
+    pub moved: bool,
+    pub clicked: bool,
+    pub let_go: bool,
+}
+
+impl Hand {
+    pub fn over(&self, [x, y, w, h]: [i32; 4]) -> bool {
+        let [cx, cy] = self.at;
+        (x..x + w).contains(&cx) && (y..y + h).contains(&cy)
+    }
+
+    /// A hand that is nowhere, while something else has the player's attention.
+    pub fn away(self) -> Self {
+        Self {
+            at: [-1, -1],
+            moved: false,
+            clicked: false,
+            ..self
+        }
+    }
+}
+
+/// A button's kind.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Press {
+    /// What the player came for.
+    Main,
+    /// Something else they can do.
+    Other,
+    /// Nothing to do right now.
+    Off,
+}
+
+/// `text` in lines that fit into `width`.
+pub fn wrap(canvas: &Canvas<'_>, text: &str, width: i32) -> Vec<String> {
+    let mut lines = vec![String::new()];
+    for word in text.split(' ') {
+        let line = lines.last_mut().expect("there is a line from the start");
+        let longer = if line.is_empty() {
+            word.to_owned()
+        } else {
+            format!("{line} {word}")
+        };
+        if line.is_empty() || canvas.width(&longer) <= width {
+            *line = longer;
+        } else {
+            lines.push(word.to_owned());
+        }
+    }
+    lines
+}
 
 impl Panel<'_> {
     /// Darkens everything drawn so far.
@@ -76,10 +134,105 @@ impl Panel<'_> {
 
     /// Something to press that has a key.
     pub fn button(&mut self, x: i32, y: i32, w: i32, text: &str, key: &str, main: bool) {
-        self.slab([x, y, w, 23], if main { ORANGE } else { BLUE });
-        let wide = self.canvas().width(text) + self.canvas().width(key) + 13;
-        let at = self.key(x + (w - wide) / 2, y + 4, key, false);
-        self.text(at + 1, y + 6, text, CREAM);
+        let press = if main { Press::Main } else { Press::Other };
+        self.press([x, y, w], text, Some(key), None, press, false);
+    }
+
+    /// As [`Panel::button`], with a sum of money after its text.
+    pub fn press(
+        &mut self,
+        [x, y, w]: [i32; 3],
+        text: &str,
+        key: Option<&str>,
+        money: Option<(SpriteId, &str)>,
+        press: Press,
+        near: bool,
+    ) {
+        let shades = match press {
+            Press::Main => ORANGE,
+            Press::Other => BLUE,
+            Press::Off => GREY,
+        };
+        self.slab([x, y, w, 23], shades);
+        let live = press != Press::Off;
+        if live && near {
+            self.veil(x + 2, y + 1, w - 4, 18, WHITE, 0.16);
+        }
+        let mut wide = self.canvas().width(text);
+        if let Some(key) = key {
+            wide += self.canvas().width(key) + 13;
+        }
+        if let Some((_, sum)) = money {
+            wide += self.canvas().width(sum) + 20;
+        }
+        let mut at = x + (w - wide) / 2;
+        if let Some(key) = key {
+            let cap = if live { 0xf3e7cf } else { 0x8d8496 };
+            at = self.key_in(at, y + 4, key, cap) + 1;
+        }
+        self.text(at, y + 6, text, if live { CREAM } else { DIM });
+        if let Some((coin, sum)) = money {
+            at += self.canvas().width(text) + 8;
+            self.sprite(coin, at, y + 6);
+            self.text(at + 12, y + 6, sum, 0xfff3b0);
+        }
+    }
+
+    /// Something small to press, 17 pixels tall and ending at `x`. Returns how
+    /// wide it is.
+    pub fn chip(&mut self, x: i32, y: i32, text: &str, sure: bool, near: bool) -> i32 {
+        let w = self.canvas().width(text) + 14;
+        self.slab([x - w, y, w, 19], if sure { RUST } else { GREY });
+        if near {
+            self.veil(x - w + 2, y + 1, w - 4, 14, WHITE, 0.14);
+        }
+        self.text(x - w + 7, y + 4, text, CREAM);
+        w
+    }
+
+    /// A page of a window to turn to, 19 pixels tall.
+    pub fn page(&mut self, [x, y, w]: [i32; 3], text: &str, on: bool, near: bool) {
+        if on {
+            self.slab([x, y, w, 19], ORANGE);
+        } else {
+            self.round([x, y, w, 18], 3, over(0, 0.35));
+            if near {
+                self.round([x, y, w, 18], 3, over(WHITE, 0.1));
+            }
+        }
+        let color = match (on, near) {
+            (true, _) => WHITE,
+            (false, true) => CREAM,
+            (false, false) => 0xcdc4d2,
+        };
+        self.text_mid(x + w / 2, y + 4, text, color);
+    }
+
+    /// Where a list of `all` rows stands of which `most` show, from `first`.
+    pub fn scrollbar(&mut self, [x, y, h]: [i32; 3], first: usize, most: usize, all: usize) {
+        self.rect(x, y, 4, h, 0x0d0a12);
+        let knob = (h * most as i32 / all.max(1) as i32).max(8);
+        let down = (h - knob) * first as i32 / (all - most).max(1) as i32;
+        self.rect(x, y + down, 4, knob, 0x7c86a0);
+        self.rect(x, y + down, 1, knob, 0xb9c4d0);
+    }
+
+    /// What a key does to something in the world, around `x` and standing on
+    /// `y`. It unfolds from its key as `part` goes from 0 to 1.
+    pub fn prompt(&mut self, x: i32, y: i32, key: Option<&str>, name: &str, part: f32) {
+        let cap = key.map_or(0, |key| self.canvas().width(key) + 13);
+        let full = cap + self.canvas().width(name) + 12;
+        let least = if cap > 0 { cap + 7 } else { 16 };
+        let w = least + ((full - least) as f32 * part).round() as i32;
+        let y = y - 20 + ((1.0 - part) * 7.0).round() as i32;
+        let x = x - w / 2;
+        self.plate([x, y, w, 21]);
+        if let Some(key) = key {
+            self.key(x + 6, y + 4, key, false);
+        }
+        if part > 0.9 {
+            self.text(x + cap + 6, y + 6, name, CREAM);
+        }
     }
 
     /// A small light.

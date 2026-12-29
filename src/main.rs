@@ -9,7 +9,10 @@ mod panel;
 mod pod;
 mod scene;
 mod smoke;
+mod steps;
+mod stock;
 mod widgets;
+mod windows;
 
 use std::process::ExitCode;
 

@@ -10,7 +10,7 @@ use crate::chart::Chart;
 use crate::hud::{LEAST, ease};
 use crate::options::{Frame, Options};
 use crate::panel::{CREAM, GOLD, LOOKS, Panel, Stuff, WHITE, ground};
-use crate::widgets::{DIM, ITEM, SLIDE, percent, slide_from};
+use crate::widgets::{DIM, Hand, ITEM, SLIDE, percent, slide_from, wrap};
 
 type Shell<'a> = oxel_2d::Shell<'a, Act, Options>;
 
@@ -335,51 +335,6 @@ fn time(ticks: u64) -> String {
         (0, 0) => format!("{} s", ticks / 60),
         (0, minutes) => format!("{minutes} min"),
         (hours, minutes) => format!("{hours} h {minutes} min"),
-    }
-}
-
-/// `text` in lines that fit into `width`.
-fn wrap(canvas: &Canvas<'_>, text: &str, width: i32) -> Vec<String> {
-    let mut lines = vec![String::new()];
-    for word in text.split(' ') {
-        let line = lines.last_mut().expect("there is a line from the start");
-        let longer = if line.is_empty() {
-            word.to_owned()
-        } else {
-            format!("{line} {word}")
-        };
-        if line.is_empty() || canvas.width(&longer) <= width {
-            *line = longer;
-        } else {
-            lines.push(word.to_owned());
-        }
-    }
-    lines
-}
-
-/// The mouse during one picture.
-#[derive(Clone, Copy)]
-struct Hand {
-    at: [i32; 2],
-    moved: bool,
-    clicked: bool,
-    let_go: bool,
-}
-
-impl Hand {
-    fn over(&self, [x, y, w, h]: [i32; 4]) -> bool {
-        let [cx, cy] = self.at;
-        (x..x + w).contains(&cx) && (y..y + h).contains(&cy)
-    }
-
-    /// A hand that is nowhere, while something else has the player's attention.
-    fn away(self) -> Self {
-        Self {
-            at: [-1, -1],
-            moved: false,
-            clicked: false,
-            ..self
-        }
     }
 }
 

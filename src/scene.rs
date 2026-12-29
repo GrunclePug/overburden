@@ -554,6 +554,7 @@ impl Scene for MineScene {
         hud: &mut Hud<'_>,
         shell: &mut Shell<'_, Act, Options>,
     ) {
+        self.board.pause();
         self.menu.draw(game, sim, hud, shell);
     }
 }

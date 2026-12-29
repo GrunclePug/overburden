@@ -10,10 +10,12 @@ pub const CREAM: u32 = 0xfbf1dc;
 pub const GOLD: u32 = 0xffd75e;
 pub const RED: u32 = 0xff6a55;
 pub const WHITE: u32 = 0xffffff;
+/// Text on ground that nothing can be done with.
+const FADED: u32 = 0xa39a98;
 const PIT: u32 = 0x0d0a12;
 
 /// How tall an item's row is.
-const ROW: i32 = 18;
+pub const ROW: i32 = 18;
 
 /// The frame's colours.
 pub struct Look {
@@ -140,6 +142,10 @@ pub struct Row {
     /// Left out when the player wants icons only.
     pub name: Option<String>,
     pub count: String,
+    /// How far from the right edge the count ends.
+    pub inset: i32,
+    /// What it is worth, and how far from the right edge each price ends.
+    pub prices: Vec<(String, i32)>,
     pub color: u32,
     pub ground: Ground,
     /// How far it has unfolded, from 0 to 1.
@@ -152,11 +158,55 @@ pub struct Row {
     pub key: Option<(String, &'static str)>,
     /// Whether to point it out.
     pub picked: bool,
+    /// Whether it goes with what is open.
+    pub mark: bool,
+    /// Whether nothing can be done with it.
+    pub dim: bool,
 }
 
-/// How tall rows of items are together.
-pub fn rows_height(rows: &[Row]) -> i32 {
-    groups(rows).iter().map(|group| group.height).sum()
+/// A place in the hotbar.
+pub struct Slot {
+    /// What is in it, or `None` if the robot doesn't have that yet.
+    pub icon: Option<SpriteId>,
+    /// Its number, from 1.
+    pub number: usize,
+    /// Whether it is in hand.
+    pub picked: bool,
+    /// How far its icon is off the ground.
+    pub hop: i32,
+    /// How many there are, if they run out.
+    pub count: Option<String>,
+    /// Whether none are left.
+    pub none: bool,
+}
+
+/// How tall rows of items are together, each `tall` when it is unfolded.
+pub fn rows_height(rows: &[Row], tall: i32) -> i32 {
+    groups(rows, tall).iter().map(|group| group.height).sum()
+}
+
+/// Where the top left corner of each row's icon is in a list at `(x, y)`.
+pub fn places(rows: &[Row], x: i32, y: i32, tall: i32) -> Vec<[i32; 2]> {
+    let mut places = Vec::new();
+    let mut top = y as f32;
+    for (i, group) in groups(rows, tall).iter().enumerate() {
+        let rows = &rows[group.rows.clone()];
+        let open: f32 = rows.iter().map(|row| row.open).sum();
+        let spare = group.height as f32 - open * tall as f32;
+        // Above the rows is grass, and below them a little ground.
+        let above = if i == 0 && group.ground.turf {
+            spare * 0.6
+        } else {
+            0.0
+        };
+        let mut at = top + above;
+        for row in rows {
+            places.push([x + 5, at.round() as i32 + 1]);
+            at += row.open * tall as f32;
+        }
+        top += group.height as f32;
+    }
+    places
 }
 
 /// Rows that share a ground.
@@ -166,7 +216,7 @@ struct Group {
     height: i32,
 }
 
-fn groups(rows: &[Row]) -> Vec<Group> {
+fn groups(rows: &[Row], tall: i32) -> Vec<Group> {
     let mut groups = Vec::new();
     let mut at = 0;
     for part in rows.chunk_by(|a, b| a.ground == b.ground) {
@@ -180,7 +230,7 @@ fn groups(rows: &[Row]) -> Vec<Group> {
         groups.push(Group {
             ground: part[0].ground,
             rows: at..at + part.len(),
-            height: (open * ROW as f32 + most * (2.0 + turf)).round() as i32,
+            height: (open * tall as f32 + most * (2.0 + turf)).round() as i32,
         });
         at += part.len();
     }
@@ -253,6 +303,13 @@ impl<'a> Panel<'a> {
     pub fn text(&mut self, x: i32, y: i32, text: &str, color: u32) {
         self.canvas.text([x + 1, y - 1], text, ink(0x0e0b14));
         self.canvas.text([x, y - 2], text, ink(color));
+    }
+
+    /// As [`Panel::text`], see-through. An `alpha` of 1 covers.
+    pub fn faint_text(&mut self, x: i32, y: i32, text: &str, color: u32, alpha: f32) {
+        self.canvas
+            .text([x + 1, y - 1], text, over(0x0e0b14, alpha));
+        self.canvas.text([x, y - 2], text, over(color, alpha));
     }
 
     /// As [`Panel::text`], ending at `x`.
@@ -375,10 +432,10 @@ impl<'a> Panel<'a> {
         self.canvas.tiled(turf, [x, y, w, 6], [x, 0], [1.0; 4]);
     }
 
-    /// Items on the ground they come from, let into the panel. Returns where
-    /// each row's icon is.
-    pub fn rows(&mut self, x: i32, y: i32, w: i32, rows: &[Row]) -> Vec<[i32; 2]> {
-        let groups = groups(rows);
+    /// Items on the ground they come from, let into the panel, with their
+    /// icons at [`places`].
+    pub fn rows(&mut self, x: i32, y: i32, w: i32, rows: &[Row], tall: i32) {
+        let groups = groups(rows, tall);
         let full: i32 = groups.iter().map(|group| group.height).sum();
         self.well(x, y, w, full, 0x100d16);
         let mut top = y;
@@ -411,59 +468,50 @@ impl<'a> Panel<'a> {
         if groups.first().is_some_and(|group| group.ground.turf) {
             self.turf(x, y, w);
         }
-        let mut places = Vec::new();
-        let mut top = y as f32;
-        for (i, group) in groups.iter().enumerate() {
-            let rows = &rows[group.rows.clone()];
-            let open: f32 = rows.iter().map(|row| row.open).sum();
-            let spare = group.height as f32 - open * ROW as f32;
-            // Above the rows is grass, and below them a little ground.
-            let above = if i == 0 && group.ground.turf {
-                spare * 0.6
-            } else {
-                0.0
-            };
-            let mut at = top + above;
-            for row in rows {
-                let line = at.round() as i32;
-                places.push([x + 5, line + 1]);
-                if row.open > 0.95 {
-                    self.row(x, line, w, row);
-                }
-                at += row.open * ROW as f32;
+        for (row, [_, top]) in rows.iter().zip(places(rows, x, y, tall)) {
+            if row.open > 0.95 {
+                self.row([x, top - 1, w, tall], row);
             }
-            top += group.height as f32;
         }
         self.inset(x, y, w, full);
-        places
     }
 
-    fn row(&mut self, x: i32, y: i32, w: i32, row: &Row) {
+    fn row(&mut self, [x, y, w, h]: [i32; 4], row: &Row) {
         if row.glow > 0.0 {
-            self.veil(x, y + 1, w, ROW - 1, row.color, row.glow * 0.6);
-            self.veil(x, y + 1, 2, ROW - 1, WHITE, row.glow);
+            self.veil(x, y + 1, w, h - 1, row.color, row.glow * 0.6);
+            self.veil(x, y + 1, 2, h - 1, WHITE, row.glow);
         }
         if row.picked {
-            self.veil(x, y + 1, w, ROW - 1, WHITE, 0.2);
-            self.rect(x, y + 1, 2, ROW - 1, GOLD);
+            self.veil(x, y + 1, w, h - 1, WHITE, 0.2);
         }
-        let color = if row.picked || row.glow > 0.3 {
-            WHITE
+        if row.picked || row.mark {
+            self.rect(x, y + 1, 2, h - 1, GOLD);
+        }
+        let (color, price) = if row.dim {
+            (FADED, FADED)
+        } else if row.picked || row.glow > 0.3 {
+            (WHITE, GOLD)
         } else {
-            CREAM
+            (CREAM, GOLD)
         };
-        self.sprite(row.icon, x + 5, y + 1 - row.hop);
-        self.text_to(x + w - 6, y + 5, &row.count, color);
+        // The text sits in the middle of the row.
+        let line = y + (h - 8) / 2;
+        let light = if row.dim { 0.45 } else { 1.0 };
+        self.lit_sprite(row.icon, x + 5, y + 1 - row.hop, light);
+        self.text_to(x + w - row.inset, line, &row.count, color);
+        for (text, inset) in &row.prices {
+            self.text_to(x + w - inset, line, text, price);
+        }
         let mut at = x + 25;
         if let Some(name) = &row.name {
-            self.text(at, y + 5, name, color);
+            self.text(at, line, name, color);
             at += 7 + self.canvas.width(name);
         }
         if let Some((key, does)) = &row.key {
-            at = self.key(at, y + 3, key, row.picked);
+            at = self.key(at, line - 2, key, row.picked);
             if row.name.is_some() {
                 let color = if row.picked { GOLD } else { 0xc9b092 };
-                self.text(at - 1, y + 5, does, color);
+                self.text(at - 1, line, does, color);
             }
         }
     }
@@ -484,9 +532,11 @@ impl<'a> Panel<'a> {
         x + w + 4
     }
 
-    /// A square for something in the hotbar, 26 pixels wide.
-    pub fn slot(&mut self, x: i32, y: i32, icon: SpriteId, number: usize, picked: bool, hop: i32) {
+    /// A square for something in the hotbar, 26 pixels wide. It is dark if
+    /// the robot has nothing there.
+    pub fn slot(&mut self, x: i32, y: i32, slot: &Slot) {
         const SIDE: i32 = 26;
+        let picked = slot.picked;
         if picked {
             let around = |by: i32| [x - by, y - by, SIDE + 2 * by, SIDE + 2 * by];
             self.round(around(4), 4, over(GOLD, 0.3));
@@ -495,10 +545,31 @@ impl<'a> Panel<'a> {
             self.rect(x - 1, y - 2, SIDE + 2, 1, 0xfff3b0);
             self.rect(x - 1, y + SIDE + 1, SIDE + 2, 1, 0xc98a1e);
         }
-        self.well(x, y, SIDE, SIDE, if picked { 0x3a3040 } else { 0x15111c });
+        let hole = match (slot.icon, picked) {
+            (_, true) => 0x3a3040,
+            (Some(_), false) => 0x15111c,
+            (None, false) => PIT,
+        };
+        self.well(x, y, SIDE, SIDE, hole);
         self.inset(x, y, SIDE, SIDE);
-        self.digit(x + 2, y + 3, number, if picked { GOLD } else { 0x8d8496 });
-        self.sprite(icon, x + 6, y + 5 - hop);
+        let color = match (slot.icon, picked) {
+            (_, true) => GOLD,
+            (Some(_), false) => 0x8d8496,
+            (None, false) => 0x3f3a48,
+        };
+        self.digit(x + 2, y + 3, slot.number, color);
+        let Some(icon) = slot.icon else {
+            return;
+        };
+        match &slot.count {
+            Some(count) => {
+                let light = if slot.none { 0.3 } else { 1.0 };
+                self.lit_sprite(icon, x + 6, y + 5 - slot.hop, light);
+                let color = if slot.none { 0x6f687a } else { CREAM };
+                self.text_to(x + SIDE - 1, y + SIDE - 9, count, color);
+            }
+            None => self.sprite(icon, x + 6, y + 5 - slot.hop),
+        }
     }
 
     /// A digit from 1 to 9, 3 pixels wide.
@@ -560,14 +631,26 @@ impl<'a> Panel<'a> {
 
     /// A small label around `x`.
     pub fn tag(&mut self, x: i32, y: i32, text: &str) {
-        let look = self.look;
+        self.tag_in(x, y, text, CREAM);
+    }
+
+    /// As [`Panel::tag`], in any colour. It stays on the screen.
+    pub fn tag_in(&mut self, x: i32, y: i32, text: &str, color: u32) {
         let w = self.canvas.width(text) + 14;
-        let x = x - w / 2;
-        self.round([x, y, w, 16], 2, ink(look.outline));
-        self.round([x + 1, y + 1, w - 2, 14], 2, ink(look.mid));
+        let most = self.canvas.size()[0] - w - 2;
+        let x = (x - w / 2).min(most).max(2);
+        self.plate([x, y, w, 16]);
+        self.text(x + 7, y + 3, text, color);
+    }
+
+    /// The plate of a small label.
+    pub fn plate(&mut self, [x, y, w, h]: [i32; 4]) {
+        let look = self.look;
+        self.round([x, y + 1, w, h], 2, over(0, 0.35));
+        self.round([x, y, w, h], 2, ink(look.outline));
+        self.round([x + 1, y + 1, w - 2, h - 2], 2, ink(look.mid));
         self.rect(x + 2, y + 1, w - 4, 1, look.light);
-        self.rect(x + 2, y + 2, w - 4, 12, look.body[1]);
-        self.text(x + 7, y + 3, text, CREAM);
+        self.rect(x + 2, y + 2, w - 4, h - 4, look.body[1]);
     }
 
     /// A label that points left at `(x, y)`.
