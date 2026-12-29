@@ -2,7 +2,7 @@
 
 A side-on mining game in pixel art, where a robot digs down through ever harder layers.
 
-![A small orange robot cuts through stone under a layer of dirt with a blue laser, between veins of coal and copper](docs/screenshot.png)
+![A small orange robot tunnels through stone with a blue laser, between veins of coal and copper](docs/screenshot.png)
 
 ## Overview
 

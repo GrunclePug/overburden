@@ -12,6 +12,7 @@ use oxel_tiles::{
 };
 use serde::{Deserialize, Serialize};
 
+use crate::grass::Grass;
 use crate::world::{self, SURFACE, WIDTH};
 
 /// How far the robot reaches, in tiles.
@@ -130,7 +131,7 @@ pub enum Noise {
 /// A piece of a tile on its way to the robot.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 pub struct Drop {
-    /// The tile it came from.
+    /// What it is a piece of.
     pub kind: Kind,
     /// Where it is and how it moves.
     pub body: Body,
@@ -166,6 +167,7 @@ pub struct Mine {
     pub events: Vec<Event>,
     ladder: Kind,
     torch: Kind,
+    grass: Grass,
 }
 
 impl Mine {
@@ -223,6 +225,7 @@ impl Mine {
                     // Each tile throws its piece its own way.
                     let throw = oxel_tiles::Noise::new(tick).unit(pos.x, pos.y) - 0.5;
                     body.vel = DVec2::new(throw * 8.0, -6.0);
+                    let kind = self.grass.piece(kind);
                     self.drops.push(Drop { kind, body });
                 }
             }
@@ -292,6 +295,7 @@ impl Game for Mine {
         Ok(Self {
             ladder: world::kind(&tiles, "ladder")?,
             torch: world::kind(&tiles, "torch")?,
+            grass: Grass::new(&tiles)?,
             grid,
             tiles,
             digs: Digs::default(),
@@ -361,6 +365,7 @@ impl Game for Mine {
             self.place(self.torch);
         }
         self.collect();
+        self.grass.grow(&mut self.grid, &self.tiles, &mut sim.rng);
         Ok(())
     }
 

@@ -48,6 +48,13 @@ fn digging_down_fills_the_bag() {
     let bag: u32 = runner.game.bag.values().sum();
     assert!(collected > 3, "{collected}");
     assert_eq!(collected, bag as usize);
+    let names: Vec<_> = runner
+        .game
+        .bag
+        .keys()
+        .map(|&kind| &runner.game.tiles.get(kind).name)
+        .collect();
+    assert_eq!(names, ["dirt"], "grass breaks into dirt");
 }
 
 #[test]

@@ -4,4 +4,5 @@
 //! [`game::Mine`] and plays its events.
 
 pub mod game;
+mod grass;
 pub mod world;
