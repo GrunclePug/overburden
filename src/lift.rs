@@ -407,11 +407,19 @@ impl Mine {
         }
     }
 
-    /// Whether a leg of a winch finds ground at `pos`, or a place for some:
-    /// open, with ground below it or on the side away from the shaft.
-    fn footing(&self, pos: TilePos, away: i32) -> bool {
+    /// Whether the legs of a winch find ground, or a place for some: at the edge
+    /// of a shaft that is a little wide, or for one leg over a step down.
+    fn footing(&self, at: TilePos) -> bool {
+        let [_, h] = Machine::Winch.size();
         let solid = |pos| self.grid.solid(&self.tiles, pos);
-        solid(pos) || solid(pos.offset(0, 1)) || solid(pos.offset(away, 0))
+        let legs = [(LEGS[0], -1), (LEGS[1], 1)].map(|(x, away)| {
+            let pos = at.offset(x, h);
+            let beside = pos.offset(away, 0);
+            let edge = !solid(beside.offset(0, -1));
+            let firm = solid(pos) || edge && solid(beside);
+            (firm, firm || edge && solid(pos.offset(0, 1)))
+        });
+        legs.iter().any(|leg| leg.0) && legs.iter().all(|leg| leg.1)
     }
 
     /// Where the winch in hand would go, and whether it can: over the shaft
@@ -420,12 +428,7 @@ impl Mine {
         let machine = Machine::Winch;
         let [w, h] = machine.size();
         let aim = TilePos::at(self.body.pos + self.aim.offset());
-        let fits = |at: TilePos| {
-            let [left, right] = LEGS;
-            self.has_room(machine, at)
-                && self.footing(at.offset(left, h), -1)
-                && self.footing(at.offset(right, h), 1)
-        };
+        let fits = |at: TilePos| self.has_room(machine, at) && self.footing(at);
         let dug = |at: TilePos| {
             let open = |x| !self.grid.solid(&self.tiles, at.offset(x, h));
             SHAFT.into_iter().all(open)

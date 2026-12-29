@@ -6,7 +6,7 @@ A side-on mining game in pixel art, where a robot digs down through ever harder 
 
 ## Overview
 
-Overburden is a 2D mining game for Linux in the spirit of Terraria. A robot lands on a planet in a drop pod with a pickaxe, sells what it digs up, and builds furnaces and better tools to get deeper. It is early: there are worlds of dirt, stone, deepstone and granite, three tools and the first machine. The game is a single binary with its art and data built in. It runs on [Oxel](https://github.com/GrunclePug/oxel), which draws the tiles and light and replays recorded games.
+Overburden is a 2D mining game for Linux in the spirit of Terraria. A robot lands on a planet in a drop pod with a pickaxe, sells what it digs up, and builds furnaces and better tools to get deeper. It is early: there are worlds of dirt, stone, deepstone and granite, three tools, furnaces and elevators. The game is a single binary with its art and data built in. It runs on [Oxel](https://github.com/GrunclePug/oxel), which draws the tiles and light and replays recorded games.
 
 ## Features
 
@@ -14,6 +14,7 @@ Overburden is a 2D mining game for Linux in the spirit of Terraria. A robot land
 * **Drop pod**: Home. It charges the battery, stores two tonnes, sells your goods to the ship in orbit by rocket, and has a workshop.
 * **Furnaces**: Burn coal to turn ore into bars, which are worth more, and dirt into bricks. Build as many as you like, anywhere there is level ground.
 * **Tools**: Start with a pickaxe and build a drill and a laser from what you smelt. Hard rock needs a better tool.
+* **Elevators**: Build a winch over a shaft you dug and ride its car up and down. Open the winch and put in bars to make it go deeper.
 * **Hold**: Everything you dig up has a weight, and what doesn't fit stays on the ground. Dump your dirt to make room.
 * **Interface in pixel art**: The hold lists items on the ground they come from, a strip shows how deep you are, and new finds fly to their row.
 * **Treads and jets**: Drive into a wall to climb it, slowly and for free, or fly on battery power. A heavy hold drains the battery faster.
@@ -62,10 +63,11 @@ An installed game starts with `overburden`.
 | Space | Jump, also off a wall. Hold it to fly |
 | W, S | Climb up or down the wall beside you |
 | Mouse | Aim |
-| Left button | Dig, or place the torch or furnace in hand |
+| W, S in an elevator | Drive it up or down. It stops where you let go |
+| Left button | Dig, or place what is in hand |
 | Right button or F | Place a torch |
-| 1 to 5 or the wheel | Take the pickaxe, drill, laser, torches or furnaces |
-| E | Open the pod or a furnace, then the orange button |
+| 1 to 6 or the wheel | Take the pickaxe, drill, laser, torches, furnaces or winches |
+| E | Open the pod, a furnace or a winch, then the orange button. In a shaft, call the elevator |
 | R | The blue button in a window |
 | Tab | The pod's next page |
 | X | Dump all the dirt you carry |
@@ -123,7 +125,7 @@ make build      # release build
 make clean      # remove build output
 ```
 
-The rules are in `src/game.rs` and `src/world.rs`, the picture is in `src/scene.rs`, the pod and furnaces are in `src/base.rs` and `src/camp.rs`, and the interface is in `src/hud.rs`, `src/windows.rs`, `src/menu.rs` and `src/panel.rs`. Tiles, layers, items, art and the font are RON files in `assets/`.
+The rules are in `src/game.rs` and `src/world.rs`, the picture is in `src/scene.rs`, the pod, furnaces and winches are in `src/base.rs`, `src/camp.rs` and `src/lift.rs`, and the interface is in `src/hud.rs`, `src/windows.rs`, `src/menu.rs` and `src/panel.rs`. Tiles, layers, items, art and the font are RON files in `assets/`.
 
 ### With a local Oxel
 

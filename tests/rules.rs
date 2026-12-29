@@ -137,7 +137,7 @@ fn before_the_pod(runner: &Runner) -> String {
     let kind = |name: &str| runner.game.tiles.find(name).unwrap().0;
     let [dirt, gold] = ["dirt", "gold"].map(kind);
     let hold = format!("(\"hold\", {{({dirt}): 54, ({gold}): 2}}),\n");
-    cut(text, "hold", &hold).replace("version: 3", "version: 2")
+    cut(text, "hold", &hold).replace("version: 4", "version: 2")
 }
 
 #[test]
@@ -151,6 +151,23 @@ fn a_world_from_before_the_pod_gets_one() {
     assert!(!old.game.landing());
     assert_eq!(old.game.tools, [true; TOOLS]);
     assert_eq!(old.game.base.stations, runner.game.base.stations);
+}
+
+#[test]
+fn a_world_from_before_the_winches_loads() {
+    let runner = start();
+    let mut text = runner.save().unwrap();
+    // What version 3 wrote.
+    for (new, old) in [
+        ("version: 4", "version: 3"),
+        (", lift: None)", ")"),
+        (", riding: None)", ")"),
+    ] {
+        assert!(text.contains(new), "{new}");
+        text = text.replace(new, old);
+    }
+    let old = Runner::load(&text).unwrap();
+    assert_eq!(old.game.base, runner.game.base);
 }
 
 #[test]
@@ -357,6 +374,7 @@ fn every_order_survives_the_input() {
         Order::Pick(2),
         Order::Build(1),
         Order::PackUp,
+        Order::Go(57),
     ] {
         assert_eq!(Order::read(order.into()), Some(order));
     }
