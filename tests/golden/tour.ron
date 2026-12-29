@@ -10,7 +10,7 @@ Dump(
         "held": 0,
         "hold": (slots: [(rule: Any, stack: Some((item: (0), count: 48)))], loose: true, limit: Some(500)),
         "money": 53,
-        "base": (stations: [(machine: Pod, at: (x: 157, y: 51), store: (slots: [], loose: true, limit: Some(2000)), heat: 0, done: 0)], desk: Some((station: 0, page: Sell, plan: 0)), landing: 0, rocket: None, waiting: 0, charging: false),
+        "base": (stations: [(machine: Pod, at: (x: 157, y: 51), store: (slots: [], loose: true, limit: Some(2000)), heat: 0, done: 0)], desk: None, landing: 0, rocket: None, waiting: 0, charging: false),
         "deepest": 56,
         "drops": [],
         "digs": (cuts: {}),

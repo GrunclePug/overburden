@@ -274,6 +274,10 @@ impl Mine {
             }
             Order::SellAll => {
                 let sold = pod && self.sell(None);
+                if sold {
+                    // Out of the way of the rocket.
+                    self.base.desk = None;
+                }
                 sold.then_some(Noise::Launch)
             }
             Order::Build(plan) => {

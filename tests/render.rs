@@ -6,7 +6,7 @@ use std::io::BufReader;
 use std::path::Path;
 use std::process::Command;
 
-/// A tick in the middle of the laser's tunnel.
+/// A tick at which the goods of the first trip leave.
 const TICK: &str = "3720";
 
 /// How far a channel may be off, for other versions of Mesa.

@@ -371,6 +371,7 @@ fn goods_are_paid_when_the_rocket_is_gone() {
     let copper = item(&runner, "copper");
     assert_eq!(ask(&mut runner, Order::Sell(copper)), [Noise::Launch]);
     assert_eq!(press(&mut runner, "Use"), [Noise::Launch]);
+    assert_eq!(runner.game.base.desk, None, "the rocket is worth a look");
     assert_eq!(runner.game.money, 0);
     assert_eq!(count(&runner, "dirt"), 10, "nobody buys dirt");
     assert_eq!(count(&runner, "stone"), 0);
@@ -379,6 +380,7 @@ fn goods_are_paid_when_the_rocket_is_gone() {
     assert_eq!(runner.game.money, 20);
     play(&mut runner, u64::from(FLIGHT), "[]");
     assert_eq!(runner.game.money, 40, "the next one took the rest");
+    press(&mut runner, "Use");
     assert_eq!(press(&mut runner, "Use"), [Noise::Refuse]);
 }
 
