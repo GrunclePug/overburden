@@ -2,6 +2,7 @@
 
 use oxel_tiles::{Kind, Noise, Shape, TilePos};
 
+use overburden::base::Machine;
 use overburden::game::Mine;
 use overburden::world::{HEIGHT, SURFACE, WIDTH};
 
@@ -12,6 +13,31 @@ use crate::panel::ground;
 const TUNNEL: u32 = 0x1c1922;
 /// Rows of sky over the surface.
 const SKY: i32 = 28;
+
+/// What stands in the mine, small enough for the map. Its foot is in the middle
+/// of the last row.
+const POD: [&str; 8] = [
+    "..kkk..", ".kOook.", "kOyyyok", "koooook", "kGyygDk", "kGyygDk", "kDyyDDk", "kk.k.kk",
+];
+const FURNACE: [&str; 6] = [
+    "...kkk.", "kkkkGk.", "kGGGGDk", "kGryrDk", "kGyYyDk", "kkkkkkk",
+];
+
+/// The colour of a character in those.
+fn ink(ink: char) -> Option<u32> {
+    Some(match ink {
+        'k' => 0x1c1a28,
+        'O' => 0xf7a64c,
+        'o' => 0xd9722b,
+        'G' => 0xb9c4d0,
+        'g' => 0x7d889a,
+        'D' => 0x4a5162,
+        'r' => 0xd8432a,
+        'y' => 0xffd75e,
+        'Y' => 0xfff3b0,
+        _ => return None,
+    })
+}
 
 /// The picture, worked out once for as long as the game is paused.
 pub struct Chart {
@@ -89,6 +115,23 @@ impl Chart {
                         *wide += 1;
                     }
                     _ => runs.push(([x, y, 1], color)),
+                }
+            }
+        }
+        for station in game.base.stations.iter().rev() {
+            let mark: &[&str] = match station.machine {
+                Machine::Pod => &POD,
+                Machine::Furnace => &FURNACE,
+            };
+            let foot = station.foot();
+            let left = (foot.x / scale) as i32 - 3;
+            let top = pixel(foot.y as i32) + 1 - mark.len() as i32;
+            for (y, row) in (top..).zip(mark) {
+                for (x, letter) in (left..).zip(row.chars()) {
+                    let inside = (0..w).contains(&x) && (0..h).contains(&y);
+                    if let Some(color) = ink(letter).filter(|_| inside) {
+                        runs.push(([x, y, 1], color));
+                    }
                 }
             }
         }

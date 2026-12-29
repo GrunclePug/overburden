@@ -5,13 +5,16 @@ use oxel_2d::{Art, Frame, Hud, Keys, Pointer, Scene, Shell, Sprite, SpriteId, sr
 use oxel_core::{Command, Rng, Sim, libm};
 use oxel_tiles::{Kind, Lamp};
 
-use overburden::base::Order;
+use overburden::base::{Machine, Order};
 use overburden::game::{Act, Held, KIT, Mine, Noise};
 use overburden::world::{HEIGHT, SURFACE, WIDTH};
 
+use crate::furnace::Furnaces;
 use crate::hud::Board;
 use crate::menu::Menu;
 use crate::options::Options;
+use crate::pod::{self, Pod};
+use crate::smoke::Smoke;
 
 /// A bit of rubble.
 struct Chip {
@@ -33,12 +36,16 @@ pub struct MineScene {
     laser: SpriteId,
     torch: SpriteId,
     chunk: SpriteId,
+    cloud: SpriteId,
     cracks: Vec<SpriteId>,
     /// A colour for the pieces of each kind of tile.
     colors: Vec<[f32; 4]>,
     /// And one for each item.
     pieces: Vec<[f32; 4]>,
     chips: Vec<Chip>,
+    smoke: Smoke,
+    pod: Pod,
+    furnaces: Furnaces,
     rng: Rng,
     tick: u64,
     camera: [DVec2; 2],
@@ -90,8 +97,88 @@ impl MineScene {
     }
 
     /// The sky by day, and rows of hills that move slower the farther they are.
-    fn sky(frame: &mut Frame<'_>) {
-        frame.backdrop(srgb_rgb(74, 140, 222), srgb_rgb(186, 224, 244));
+    /// High up it grows dark, and there are clouds on the way.
+    fn sky(&self, frame: &mut Frame<'_>) {
+        let (w, h) = (f64::from(frame.view.size.0), f64::from(frame.view.size.1));
+        let middle = frame.view.to_world(DVec2::new(w, h).as_vec2() / 2.0);
+        let high = f64::from(SURFACE) - middle.y;
+        let dark = pod::ease(80.0, 250.0, high) as f32;
+        let mix = |[r, g, b, a]: [f32; 4], [x, y, z, _]: [f32; 4]| {
+            let part = |from: f32, to: f32| from + (to - from) * dark;
+            [part(r, x), part(g, y), part(b, z), a]
+        };
+        frame.backdrop(
+            mix(srgb_rgb(74, 140, 222), srgb_rgb(12, 14, 38)),
+            mix(srgb_rgb(186, 224, 244), srgb_rgb(52, 92, 164)),
+        );
+        Self::stars(frame, middle, dark);
+        Self::hills(frame);
+        self.clouds(frame, middle);
+    }
+
+    /// Stars, which come out where the sky is dark.
+    fn stars(frame: &mut Frame<'_>, middle: DVec2, dark: f32) {
+        if dark < 0.2 {
+            return;
+        }
+        let noise = oxel_tiles::Noise::new(11);
+        let pixel = frame.view.scale / 8.0;
+        let (w, h) = (f64::from(frame.view.size.0), f64::from(frame.view.size.1));
+        // They hardly move.
+        let shift = (middle * 0.4).floor();
+        let cell = 26.0 * pixel;
+        for row in 0..=(h / cell) as i32 {
+            for column in 0..=(w / cell) as i32 {
+                let roll = |salt: i32| noise.unit(column * 3 + salt, row * 7 - salt);
+                let at = DVec2::new(f64::from(column) + roll(1), f64::from(row) + roll(2)) * cell
+                    - shift * pixel;
+                let (x, y) = (at.x.rem_euclid(w + cell), at.y.rem_euclid(h + cell));
+                let place = (DVec2::new(x, y) / pixel).floor() * pixel;
+                // Fainter towards the horizon.
+                let bright = (roll(3) * (1.0 - y / h)) as f32 * dark * 1.3;
+                if bright > 0.1 {
+                    let size = DVec2::splat(pixel).as_vec2();
+                    frame.pixels(place.as_vec2(), size, [0.9, 0.95, 1.0, bright.min(1.0)]);
+                }
+            }
+        }
+    }
+
+    /// Two rows of clouds, too high to be seen from the ground.
+    fn clouds(&self, frame: &mut Frame<'_>, middle: DVec2) {
+        let noise = oxel_tiles::Noise::new(23);
+        let half = DVec2::new(f64::from(frame.view.size.0), f64::from(frame.view.size.1))
+            / frame.view.scale
+            / 2.0;
+        for (id, slow, tint) in [
+            (0, 0.4, [0.62, 0.78, 0.94, 0.75]),
+            (1, 0.75, [1.0, 1.0, 1.0, 0.92]),
+        ] {
+            let cell = DVec2::new(26.0, 15.0);
+            let reach = half / slow + cell;
+            let from = ((middle - reach) / cell).floor();
+            let to = ((middle + reach) / cell).floor();
+            for y in from.y as i32..=to.y as i32 {
+                for x in from.x as i32..=to.x as i32 {
+                    let roll = |salt: u64| noise.fork(id * 4 + salt).unit(x, y);
+                    let spot = DVec2::new(f64::from(x) + roll(0), f64::from(y) + roll(1)) * cell;
+                    let high = f64::from(SURFACE) - spot.y;
+                    if roll(2) > 0.5 || !(66.0..215.0).contains(&high) {
+                        continue;
+                    }
+                    let how = Sprite {
+                        flip: roll(3) > 0.5,
+                        tint,
+                        lit: 0.0,
+                        ..Sprite::default()
+                    };
+                    frame.sprite(self.cloud, middle + (spot - middle) * slow, how);
+                }
+            }
+        }
+    }
+
+    fn hills(frame: &mut Frame<'_>) {
         let (w, h) = (frame.view.size.0 as f32, frame.view.size.1 as f32);
         let here = frame.view.to_world(Vec2::new(w, h) / 2.0);
         let art = (frame.view.scale / 8.0) as f32;
@@ -134,9 +221,15 @@ impl MineScene {
     }
 
     fn robot(&self, game: &Mine, alpha: f64, frame: &mut Frame<'_>) {
+        // At first it is in the pod, whose floor is a little over the ground.
+        let Some((up, bright)) = pod::step_out(game, alpha) else {
+            return;
+        };
         let body = &game.body;
         let wall = game.stride.wall;
-        let rolling = if wall == 0 {
+        let rolling = if game.landing() {
+            up > 0.02 && up < 0.85
+        } else if wall == 0 {
             body.grounded && body.vel.x.abs() > 0.5
         } else {
             body.vel.y != 0.0
@@ -150,9 +243,10 @@ impl MineScene {
         };
         let side = if flip { -1.0 } else { 1.0 };
         // The art is 20 pixels tall for a body of 19.2, so it sits a little higher.
-        let mid = body.drawn(alpha) - DVec2::new(0.0, 0.05);
+        let mid = body.drawn(alpha) - DVec2::new(0.0, 0.05 + up);
         let how = Sprite {
             flip,
+            tint: [bright, bright, bright, 1.0],
             ..Sprite::default()
         };
         if game.stride.flying {
@@ -170,9 +264,15 @@ impl MineScene {
         frame.sprite(
             eyes,
             mid + DVec2::new(0.19 * side + look.x * 0.08, -0.42 + look.y * 0.08),
-            Sprite { lit: 0.0, ..how },
+            Sprite {
+                tint: [1.0; 4],
+                lit: 0.0,
+                ..how
+            },
         );
-        self.tool(game, alpha, frame);
+        if !game.landing() {
+            self.tool(game, alpha, frame);
+        }
     }
 
     /// What is in hand, held towards the pointer.
@@ -184,12 +284,18 @@ impl MineScene {
         let mut turn = libm::atan2(look.y, look.x);
         let mut out = 1.0;
         let placing = match KIT[game.held].1 {
-            Held::Tool(_) | Held::Machine(_) => None,
-            Held::Torch => Some(self.torch),
+            Held::Tool(_) => None,
+            Held::Torch => Some((self.torch, 0.75)),
+            Held::Machine(machine) => {
+                if !carries(game, machine) {
+                    return;
+                }
+                Some((self.furnaces.small(), 1.0))
+            }
         };
-        if let Some(id) = placing {
+        if let Some((id, scale)) = placing {
             let how = Sprite {
-                scale: 0.75,
+                scale,
                 ..Sprite::default()
             };
             frame.sprite(id, hand + look * 0.95, how);
@@ -239,6 +345,12 @@ impl MineScene {
     }
 }
 
+/// Whether the hold has one of these to put down.
+fn carries(game: &Mine, machine: Machine) -> bool {
+    let kit = game.kit(machine);
+    kit.is_some_and(|kit| game.hold.count(kit) > 0)
+}
+
 impl Scene for MineScene {
     type Game = Mine;
     type Options = Options;
@@ -249,6 +361,7 @@ impl Scene for MineScene {
 
     fn new(art: &Art, game: &Mine, sim: &Sim) -> anyhow::Result<Self> {
         let cracks = (0..4).map(|i| art.sprite(&format!("crack_{i}")));
+        let camera = pod::camera(game, game.body.pos).unwrap_or(game.body.pos);
         Ok(Self {
             robot: [art.sprite("robot_a")?, art.sprite("robot_b")?],
             on_wall: [art.sprite("robot_wall_a")?, art.sprite("robot_wall_b")?],
@@ -260,6 +373,7 @@ impl Scene for MineScene {
             laser: art.sprite("laser")?,
             torch: art.sprite("torch")?,
             chunk: art.sprite("chunk")?,
+            cloud: art.sprite("cloud")?,
             cracks: cracks.collect::<Result<_, _>>()?,
             colors: game.tiles.iter().map(|(_, def)| color(&def.name)).collect(),
             pieces: game
@@ -268,9 +382,12 @@ impl Scene for MineScene {
                 .map(|(_, item)| color(&item.name))
                 .collect(),
             chips: Vec::new(),
+            smoke: Smoke::new(art, sim.seed())?,
+            pod: Pod::new(art)?,
+            furnaces: Furnaces::new(art)?,
             rng: Rng::new(sim.seed()),
             tick: 0,
-            camera: [game.body.pos; 2],
+            camera: [camera; 2],
             board: Board::new(art, game)?,
             menu: Menu::new(art)?,
             ambient: Options::default().ambient(),
@@ -290,12 +407,16 @@ impl Scene for MineScene {
         // A little ahead of the robot, towards the pointer.
         let ahead = game.aim.offset().clamp_length_max(24.0) * 0.12;
         let to = game.body.pos + ahead;
-        self.camera[1] += (to - self.camera[1]) * 0.14;
+        self.camera[1] = match pod::camera(game, to) {
+            Some(at) => at,
+            None => self.camera[1] + (to - self.camera[1]) * 0.14,
+        };
         for event in &game.events {
             match event.noise {
                 Noise::Hit => self.throw(event.at, event.kind, 3, 5.0),
                 Noise::Break => self.throw(event.at, event.kind, 9, 8.0),
                 Noise::Dump => self.throw(event.at, event.kind, 60, 9.0),
+                Noise::Land => self.throw(event.at, event.kind, 46, 15.0),
                 _ => {}
             }
         }
@@ -319,6 +440,9 @@ impl Scene for MineScene {
             chip.ticks -= 1;
         }
         self.chips.retain(|chip| chip.ticks > 0);
+        self.smoke.tick();
+        self.pod.tick(game, &mut self.smoke);
+        self.furnaces.tick(game, &mut self.smoke);
         self.board.tick(game);
     }
 
@@ -335,11 +459,16 @@ impl Scene for MineScene {
 
     fn draw(&mut self, game: &Mine, _: &Sim, alpha: f64, frame: &mut Frame<'_>) {
         let (grid, tiles) = (&game.grid, &game.tiles);
-        let mut lamps = vec![Lamp {
-            pos: game.body.drawn(alpha) - DVec2::new(0.0, 0.5),
-            // Past daylight, so that it stays bright for a few tiles.
-            color: [2.1, 1.9, 1.55],
-        }];
+        let mut lamps = Vec::new();
+        if pod::step_out(game, alpha).is_some() {
+            lamps.push(Lamp {
+                pos: game.body.drawn(alpha) - DVec2::new(0.0, 0.5),
+                // Past daylight, so that it stays bright for a few tiles.
+                color: [2.1, 1.9, 1.55],
+            });
+        }
+        self.pod.lamps(game, alpha, &mut lamps);
+        self.furnaces.lamps(game, &mut lamps);
         if game.stride.flying {
             lamps.push(Lamp {
                 pos: game.body.feet() + DVec2::new(0.0, 0.8),
@@ -354,11 +483,15 @@ impl Scene for MineScene {
         }
         frame.ambient = self.ambient;
         frame.light(grid, tiles, [1.0, 0.98, 0.94], &lamps);
-        Self::sky(frame);
+        self.sky(frame);
+        self.smoke.draw_behind(frame, alpha);
+        self.pod.draw_brakes(game, alpha, frame);
         frame.tiles(grid, tiles);
         Self::edges(frame);
+        self.furnaces.draw(game, frame);
+        self.pod.draw(game, alpha, frame);
         frame.cracks(&game.digs, grid, tiles, &self.cracks);
-        if let Some(target) = game.target {
+        if let Some(target) = game.target.filter(|_| !game.landing()) {
             let min = target.center() - 0.5;
             let color = [1.0, 0.9, 0.5, 0.55];
             let thin = 0.125;
@@ -372,17 +505,24 @@ impl Scene for MineScene {
             }
         }
         // What placing would add, half there.
-        let ghost = match KIT[game.held].1 {
-            Held::Tool(_) | Held::Machine(_) => None,
-            Held::Torch => Some(self.torch),
-        };
-        if let (Some(id), Some(spot)) = (ghost, game.spot()) {
-            let how = Sprite {
-                tint: [1.0, 1.0, 1.0, 0.45],
-                lit: 0.0,
-                ..Sprite::default()
-            };
-            frame.sprite(id, spot.center(), how);
+        match KIT[game.held].1 {
+            _ if game.landing() => {}
+            Held::Tool(_) => {}
+            Held::Machine(machine) => {
+                if carries(game, machine) {
+                    self.furnaces.ghost(game, machine, frame);
+                }
+            }
+            Held::Torch => {
+                if let Some(spot) = game.spot() {
+                    let how = Sprite {
+                        tint: [1.0, 1.0, 1.0, 0.45],
+                        lit: 0.0,
+                        ..Sprite::default()
+                    };
+                    frame.sprite(self.torch, spot.center(), how);
+                }
+            }
         }
         for drop in &game.drops {
             let how = Sprite {
@@ -396,6 +536,7 @@ impl Scene for MineScene {
             let at = chip.pos + chip.vel / 60.0 * alpha;
             frame.rect(at, DVec2::splat(0.125), chip.color, 1.0);
         }
+        self.smoke.draw(frame, alpha);
     }
 
     fn hud(&mut self, game: &Mine, _: &Sim, hud: &mut Hud<'_>) {

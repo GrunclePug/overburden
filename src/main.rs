@@ -1,11 +1,14 @@
 //! The game's window, controls and sounds.
 
 mod chart;
+mod furnace;
 mod hud;
 mod menu;
 mod options;
 mod panel;
+mod pod;
 mod scene;
+mod smoke;
 mod widgets;
 
 use std::process::ExitCode;
