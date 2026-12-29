@@ -26,21 +26,20 @@ const BINDINGS: &[(Input, Act)] = &[
     (Input::Key(KeyCode::ArrowDown), Act::Down),
     (Input::Key(KeyCode::Space), Act::Jump),
     (Input::Mouse(MouseButton::Left), Act::Dig),
-    (Input::Mouse(MouseButton::Right), Act::Ladder),
+    (Input::Mouse(MouseButton::Right), Act::Torch),
     (Input::Key(KeyCode::KeyF), Act::Torch),
     (Input::Key(KeyCode::Digit1), Act::Pick),
     (Input::Key(KeyCode::Digit2), Act::Drill),
     (Input::Key(KeyCode::Digit3), Act::Laser),
-    (Input::Key(KeyCode::Digit4), Act::Ladders),
-    (Input::Key(KeyCode::Digit5), Act::Torches),
+    (Input::Key(KeyCode::Digit4), Act::Torches),
     (Input::Key(KeyCode::KeyX), Act::Dump),
     (Input::Wheel(false), Act::Next),
     (Input::Wheel(true), Act::Back),
 ];
 
-/// Sounds in the order of [`overburden::game::Noise`], then the menu's, as
-/// recipes.
-const SOUNDS: [&str; 10] = [
+/// Sounds as recipes: those of [`overburden::game::Noise`], the two loops that
+/// follow them there, and the menu's.
+const SOUNDS: [&str; 13] = [
     // Hit
     "Synth(seconds: 0.07, gain: 0.35, layers: [
         Layer(source: Noise(seed: 3), envelope: Envelope(attack: 0.001, hold: 0.0, release: 0.06), lowpass: Some(1500.0)),
@@ -74,6 +73,23 @@ const SOUNDS: [&str; 10] = [
         Layer(source: Noise(seed: 12), envelope: Envelope(attack: 0.03, hold: 0.1, release: 0.28), lowpass: Some(700.0)),
         Layer(source: Noise(seed: 4), envelope: Envelope(attack: 0.01, hold: 0.04, release: 0.3), gain: 0.35, lowpass: Some(2200.0)),
         Layer(source: Sine(hz: 110.0, end_hz: Some(50.0)), envelope: Envelope(attack: 0.01, hold: 0.02, release: 0.2), gain: 0.7),
+    ])",
+    // Empty
+    "Synth(seconds: 0.5, gain: 0.4, layers: [
+        Layer(source: Sine(hz: 330.0, end_hz: Some(70.0)), envelope: Envelope(attack: 0.004, hold: 0.08, release: 0.4)),
+        Layer(source: Noise(seed: 21), envelope: Envelope(attack: 0.002, hold: 0.02, release: 0.2), gain: 0.4, lowpass: Some(1200.0)),
+    ])",
+    // The jets, for as long as they burn
+    "Synth(seconds: 1.6, loop_fade: 0.3, gain: 0.42, layers: [
+        Layer(source: Noise(seed: 31), envelope: Envelope(attack: 0.0, hold: 1.6, release: 0.0), lowpass: Some(620.0)),
+        Layer(source: Noise(seed: 32), envelope: Envelope(attack: 0.0, hold: 1.6, release: 0.0), gain: 0.18, lowpass: Some(3200.0)),
+        Layer(source: Sine(hz: 62.0), envelope: Envelope(attack: 0.0, hold: 1.6, release: 0.0), gain: 0.35),
+    ])",
+    // The treads on a wall
+    "Synth(seconds: 1.0, loop_fade: 0.1, gain: 0.13, layers: [
+        Layer(source: Sine(hz: 96.0), envelope: Envelope(attack: 0.0, hold: 1.0, release: 0.0)),
+        Layer(source: Sine(hz: 193.0), envelope: Envelope(attack: 0.0, hold: 1.0, release: 0.0), gain: 0.4),
+        Layer(source: Noise(seed: 41), envelope: Envelope(attack: 0.0, hold: 1.0, release: 0.0), gain: 0.5, lowpass: Some(500.0)),
     ])",
     // The menu: move, pick, go back
     "Synth(seconds: 0.03, gain: 0.12, layers: [

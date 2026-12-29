@@ -2,16 +2,17 @@
 
 use std::collections::BTreeMap;
 
-use anyhow::{Context as _, ensure};
+use anyhow::Context as _;
 use oxel_core::glam::{DVec2, DVec3};
 use oxel_core::{
-    Action, Dump, DumpError, Game, GameState, InputFrame, SaveError, SaveKind, Sim, Snapshot,
-    SoundEvent, SoundId, TICK_DT,
+    Action, Dump, DumpError, Game, GameState, InputFrame, SaveError, SaveFile, SaveKind, Sim,
+    Snapshot, SoundEvent, SoundId, TICK_DT,
 };
 use oxel_tiles::{
     Aim, Body, Dig, Digs, Edits, Grid, Kind, Legs, Shape, Steer, Stride, TilePos, TileSet, Tool,
     first_solid, in_the_way,
 };
+use ron::value::RawValue;
 use serde::{Deserialize, Serialize};
 
 use crate::grass::Grass;
@@ -32,6 +33,36 @@ const LITTER: usize = 400;
 /// How many kilograms the hold takes.
 const CAPACITY: u32 = 500;
 
+/// How the robot moves at full power. Its treads climb bare walls.
+const LEGS: Legs = Legs {
+    speed: 11.0,
+    accel: 90.0,
+    air_accel: 55.0,
+    jump: 21.0,
+    gravity: 62.0,
+    fall: 40.0,
+    climb: 9.0,
+    wall: 6.5,
+    thrust: 55.0,
+    rise: 13.0,
+};
+/// The share of its speed that the robot keeps on the RTG alone.
+const LIMP: f64 = 0.5;
+/// The share of the battery that the jets use in a second with an empty hold.
+const JETS: f64 = 0.11;
+/// How much more they use with a full one, as a share of that.
+const LOAD: f64 = 0.8;
+/// The share of the battery that the RTG charges in a second.
+const RTG: f64 = 0.02;
+/// The charge that ends low power: one of the battery's ten cells.
+const CELL: f64 = 0.1;
+
+/// The sound of the jets, which goes on for as long as they burn. It and the
+/// next follow those of [`Noise`] in the sound bank.
+pub const BURN: SoundId = SoundId(8);
+/// The sound of the treads on a wall.
+pub const TREADS: SoundId = SoundId(9);
+
 /// What the player can do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Act {
@@ -39,16 +70,14 @@ pub enum Act {
     Left,
     /// Roll right.
     Right,
-    /// Climb up.
+    /// Climb up the wall beside the robot. Driving into one does so too.
     Up,
-    /// Climb down, or drop through a platform.
+    /// Climb down.
     Down,
-    /// Jump; higher while held.
+    /// Jump, higher while held, and then fly. On a wall, kick off it.
     Jump,
     /// Dig with the tool in hand, or place what is in hand instead.
     Dig,
-    /// Place a ladder under the pointer.
-    Ladder,
     /// Place a torch under the pointer.
     Torch,
     /// Take the pickaxe.
@@ -61,8 +90,6 @@ pub enum Act {
     Next,
     /// Take the one before.
     Back,
-    /// Take the ladders.
-    Ladders,
     /// Take the torches.
     Torches,
     /// Throw out all the dirt in the hold.
@@ -77,14 +104,12 @@ impl Action for Act {
         Self::Down,
         Self::Jump,
         Self::Dig,
-        Self::Ladder,
         Self::Torch,
         Self::Pick,
         Self::Drill,
         Self::Laser,
         Self::Next,
         Self::Back,
-        Self::Ladders,
         Self::Torches,
         Self::Dump,
     ];
@@ -99,8 +124,6 @@ impl Action for Act {
 pub enum Held {
     /// It digs.
     Tool(Tool),
-    /// It can be placed.
-    Ladder,
     /// It can be placed and shines.
     Torch,
 }
@@ -114,11 +137,10 @@ const fn tool(power: f64, tier: u32) -> Held {
 }
 
 /// What the robot has at hand: the tools, weakest first, and what it can place.
-pub const KIT: [(&str, Held); 5] = [
+pub const KIT: [(&str, Held); 4] = [
     ("Pickaxe", tool(3.0, 0)),
     ("Drill", tool(16.0, 1)),
     ("Laser", tool(160.0, 2)),
-    ("Ladder", Held::Ladder),
     ("Torch", Held::Torch),
 ];
 
@@ -146,10 +168,12 @@ pub enum Noise {
     Collect,
     /// The robot jumped.
     Jump,
-    /// A ladder or torch was placed.
+    /// A torch was placed.
     Place,
     /// The robot threw out its dirt.
     Dump,
+    /// The battery ran out.
+    Empty,
 }
 
 /// A piece of a tile on its way to the robot.
@@ -199,11 +223,12 @@ pub struct Mine {
     pub seen: Seen,
     /// How full the battery is, from 0 to 1.
     pub power: f64,
+    /// Whether it runs on its RTG alone, until that has charged a cell.
+    pub low: bool,
     /// How much money it has.
     pub money: u32,
     /// What happened in the last tick.
     pub events: Vec<Event>,
-    ladder: Kind,
     torch: Kind,
     grass: Grass,
     noise: oxel_tiles::Noise,
@@ -239,8 +264,53 @@ impl Mine {
         CAPACITY
     }
 
+    /// The share of the battery that the jets use in a second.
+    fn burn(&self) -> f64 {
+        let load = f64::from(self.kg()) / f64::from(self.capacity());
+        JETS * (1.0 + LOAD * load)
+    }
+
     fn say(&mut self, noise: Noise, at: DVec2, kind: Kind) {
         self.events.push(Event { noise, at, kind });
+    }
+
+    /// Moves the robot and runs its battery.
+    fn drive(&mut self, input: &InputFrame<Act>) {
+        let held = |act| f64::from(u8::from(input.held(act)));
+        let tool = matches!(KIT[self.held].1, Held::Tool(_));
+        let steer = Steer {
+            x: held(Act::Right) - held(Act::Left),
+            up: input.held(Act::Up),
+            down: input.held(Act::Down),
+            jump: input.pressed(Act::Jump),
+            hold: input.held(Act::Jump),
+            // Who digs into a wall wants to go through it.
+            grip: !(tool && input.held(Act::Dig)),
+            thrust: input.held(Act::Jump) && !self.low,
+        };
+        let mut legs = LEGS;
+        if self.low {
+            legs.speed *= LIMP;
+            legs.wall *= LIMP;
+        }
+        let jumped = self.stride.walk(
+            &mut self.body,
+            &legs,
+            steer,
+            &self.grid,
+            &self.tiles,
+            TICK_DT,
+        );
+        if jumped {
+            self.say(Noise::Jump, self.body.feet(), Kind::AIR);
+        }
+        let used = if self.stride.flying { self.burn() } else { 0.0 };
+        self.power = (self.power + (RTG - used) * TICK_DT).clamp(0.0, 1.0);
+        if self.power <= 0.0 && !self.low {
+            self.low = true;
+            self.say(Noise::Empty, self.body.pos, Kind::AIR);
+        }
+        self.low &= self.power < CELL;
     }
 
     /// The tile the pointer is on, if the robot reaches it.
@@ -277,7 +347,7 @@ impl Mine {
         match done {
             Dig::Broke(kind) => {
                 self.say(Noise::Break, pos.center(), kind);
-                if kind != self.ladder && kind != self.torch {
+                if kind != self.torch {
                     let mut body = Body::standing(pos.center(), DVec2::splat(0.5));
                     // Each tile throws its piece its own way.
                     let throw = oxel_tiles::Noise::new(tick).unit(pos.x, pos.y) - 0.5;
@@ -292,7 +362,7 @@ impl Mine {
         }
     }
 
-    /// Where a ladder or torch would go: the tile under the pointer, if it is
+    /// Where a torch would go: the tile under the pointer, if it is
     /// free and there is something to hang it on.
     pub fn spot(&self) -> Option<TilePos> {
         let pos = self.pointed()?;
@@ -357,6 +427,11 @@ impl Mine {
     }
 }
 
+/// A saved value from its text.
+fn raw(text: &str) -> Box<RawValue> {
+    RawValue::from_boxed_ron(text.into()).expect("the text is a list, a word or a string")
+}
+
 impl Game for Mine {
     type Action = Act;
     type Chunk = ();
@@ -374,7 +449,6 @@ impl Game for Mine {
         let top = world::surface(noise, x);
         let feet = DVec2::new(f64::from(x), f64::from(top) - 3.0);
         Ok(Self {
-            ladder: world::kind(&tiles, "ladder")?,
             torch: world::kind(&tiles, "torch")?,
             grass: Grass::new(&tiles)?,
             items: items::items(&tiles, &strata)?,
@@ -396,6 +470,7 @@ impl Game for Mine {
             deepest: 0,
             seen: Seen::default(),
             power: 1.0,
+            low: false,
             money: 0,
             events: Vec::new(),
         })
@@ -409,13 +484,7 @@ impl Game for Mine {
     ) -> anyhow::Result<()> {
         self.events.clear();
         self.aim.turn(input.look);
-        let take = [
-            Act::Pick,
-            Act::Drill,
-            Act::Laser,
-            Act::Ladders,
-            Act::Torches,
-        ];
+        let take = [Act::Pick, Act::Drill, Act::Laser, Act::Torches];
         if let Some(index) = take.into_iter().position(|act| input.pressed(act)) {
             self.held = index;
         }
@@ -425,26 +494,7 @@ impl Game for Mine {
         if input.pressed(Act::Back) {
             self.held = (self.held + KIT.len() - 1) % KIT.len();
         }
-        let held = |act| f64::from(u8::from(input.held(act)));
-        let steer = Steer {
-            x: held(Act::Right) - held(Act::Left),
-            up: input.held(Act::Up),
-            down: input.held(Act::Down),
-            jump: input.pressed(Act::Jump),
-            hold: input.held(Act::Jump),
-        };
-        let legs = Legs::default();
-        let jumped = self.stride.walk(
-            &mut self.body,
-            &legs,
-            steer,
-            &self.grid,
-            &self.tiles,
-            TICK_DT,
-        );
-        if jumped {
-            self.say(Noise::Jump, self.body.feet(), Kind::AIR);
-        }
+        self.drive(input);
         self.left = self.aim.x < 0;
         self.deepest = self.deepest.max(self.depth());
         self.seen.look(TilePos::at(self.body.pos));
@@ -458,14 +508,10 @@ impl Game for Mine {
                     self.dig(tool, sim.tick.0);
                 }
             }
-            Held::Ladder if input.held(Act::Dig) => self.place(self.ladder),
             Held::Torch if input.pressed(Act::Dig) => self.place(self.torch),
-            Held::Ladder | Held::Torch => {}
+            Held::Torch => {}
         }
         self.digs.heal(sim.tick.0, HEAL);
-        if input.held(Act::Ladder) {
-            self.place(self.ladder);
-        }
         if input.pressed(Act::Torch) {
             self.place(self.torch);
         }
@@ -485,11 +531,18 @@ impl Game for Mine {
             let sound = SoundId(event.noise as u32);
             out.sounds.push(SoundEvent::at(sound, place(event.at)));
         }
+        let rolls = self.stride.wall != 0 && self.body.vel.y != 0.0;
+        for (sound, on) in [(BURN, self.stride.flying), (TREADS, rolls)] {
+            if on {
+                let here = place(self.body.feet());
+                out.ambience.push(SoundEvent::at(sound, here));
+            }
+        }
     }
 
     const SAVES: Option<SaveKind> = Some(SaveKind {
         game: "overburden",
-        version: 1,
+        version: 2,
     });
 
     fn save(&self, _: &Sim, out: &mut GameState) -> Result<(), SaveError> {
@@ -503,12 +556,13 @@ impl Game for Mine {
         out.put("stride", &self.stride)?;
         out.put("aim", &self.aim)?;
         out.put("left", &self.left)?;
-        out.put("held", &self.held)?;
+        out.put("held", KIT[self.held].0)?;
         out.put("drops", &self.drops)?;
         out.put("hold", &self.hold)?;
         out.put("deepest", &self.deepest)?;
         out.put("seen", &self.seen.rows())?;
         out.put("power", &self.power)?;
+        out.put("low", &self.low)?;
         out.put("money", &self.money)
     }
 
@@ -538,12 +592,8 @@ impl Game for Mine {
         game.stride = state.get("stride")?;
         game.aim = state.get("aim")?;
         game.left = state.get("left")?;
-        game.held = state.get("held")?;
-        ensure!(
-            game.held < KIT.len(),
-            "nothing to hold is number {}",
-            game.held
-        );
+        let held: String = state.get("held")?;
+        game.held = KIT.iter().position(|(name, _)| *name == held).unwrap_or(0);
         game.drops = state.get("drops")?;
         for drop in &mut game.drops {
             drop.kind = now(drop.kind)?;
@@ -556,14 +606,44 @@ impl Game for Mine {
         game.deepest = state.get("deepest")?;
         game.seen = Seen::from_rows(&state.get::<Vec<String>>("seen")?)?;
         game.power = state.get("power")?;
+        game.low = state.get("low")?;
         game.money = state.get("money")?;
         Ok(game)
+    }
+
+    fn migrate(save: &mut SaveFile) -> Result<(), SaveError> {
+        if save.version == 1 {
+            // It had ladders, which leave open space, and no low power. What
+            // was in hand was a number.
+            for (name, value) in &mut save.state {
+                let text = value.get_ron();
+                let new = match name.as_str() {
+                    "tiles" => text.replace("\"ladder\"", "\"air\""),
+                    "held" => {
+                        let names = ["Pickaxe", "Drill", "Laser", "Pickaxe", "Torch"];
+                        let at = text.trim().parse::<usize>().unwrap_or(0);
+                        format!("{:?}", names.get(at).unwrap_or(&names[0]))
+                    }
+                    _ => continue,
+                };
+                *value = raw(&new);
+            }
+            save.state.push(("low".to_owned(), raw("false")));
+            save.version = 2;
+            return Ok(());
+        }
+        Err(SaveError::NoMigration {
+            game: save.game.clone(),
+            found: save.version,
+            supported: 2,
+        })
     }
 
     fn dump(&self, _: &Sim, out: &mut Dump) -> Result<(), DumpError> {
         out.resource("body", &self.body)?;
         out.resource("stride", &self.stride)?;
         out.resource("aim", &self.aim)?;
+        out.resource("power", &self.power)?;
         out.resource("held", &self.held)?;
         out.resource("hold", &self.hold)?;
         out.resource("deepest", &self.deepest)?;

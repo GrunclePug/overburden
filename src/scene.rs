@@ -22,12 +22,14 @@ struct Chip {
 
 pub struct MineScene {
     robot: [SpriteId; 2],
+    /// The robot on a wall to its right.
+    on_wall: [SpriteId; 2],
+    flame: [SpriteId; 2],
     eyes: SpriteId,
     blink: SpriteId,
     pick: SpriteId,
     drill: [SpriteId; 2],
     laser: SpriteId,
-    ladder: SpriteId,
     torch: SpriteId,
     chunk: SpriteId,
     cracks: Vec<SpriteId>,
@@ -125,9 +127,19 @@ impl MineScene {
 
     fn robot(&self, game: &Mine, alpha: f64, frame: &mut Frame<'_>) {
         let body = &game.body;
-        let rolling = body.grounded && body.vel.x.abs() > 0.5;
-        let step = if rolling { self.tick / 4 % 2 } else { 0 };
-        let flip = game.left;
+        let wall = game.stride.wall;
+        let rolling = if wall == 0 {
+            body.grounded && body.vel.x.abs() > 0.5
+        } else {
+            body.vel.y != 0.0
+        };
+        let step = if rolling { self.tick / 4 % 2 } else { 0 } as usize;
+        // On a wall it faces that, whichever way it looks.
+        let (robot, flip) = if wall == 0 {
+            (self.robot[step], game.left)
+        } else {
+            (self.on_wall[step], wall < 0)
+        };
         let side = if flip { -1.0 } else { 1.0 };
         // The art is 20 pixels tall for a body of 19.2, so it sits a little higher.
         let mid = body.drawn(alpha) - DVec2::new(0.0, 0.05);
@@ -135,7 +147,12 @@ impl MineScene {
             flip,
             ..Sprite::default()
         };
-        frame.sprite(self.robot[step as usize], mid, how);
+        if game.stride.flying {
+            let at = mid + DVec2::new(0.0, 1.65);
+            let glow = Sprite { lit: 0.0, ..how };
+            frame.sprite(self.flame[(self.tick / 3 % 2) as usize], at, glow);
+        }
+        frame.sprite(robot, mid, how);
         let look = game.aim.offset().normalize_or_zero();
         let eyes = if self.tick % 210 < 7 {
             self.blink
@@ -160,7 +177,6 @@ impl MineScene {
         let mut out = 1.0;
         let placing = match KIT[game.held].1 {
             Held::Tool(_) => None,
-            Held::Ladder => Some(self.ladder),
             Held::Torch => Some(self.torch),
         };
         if let Some(id) = placing {
@@ -223,12 +239,13 @@ impl Scene for MineScene {
         let cracks = (0..4).map(|i| art.sprite(&format!("crack_{i}")));
         Ok(Self {
             robot: [art.sprite("robot_a")?, art.sprite("robot_b")?],
+            on_wall: [art.sprite("robot_wall_a")?, art.sprite("robot_wall_b")?],
+            flame: [art.sprite("flame_a")?, art.sprite("flame_b")?],
             eyes: art.sprite("eyes")?,
             blink: art.sprite("blink")?,
             pick: art.sprite("pick")?,
             drill: [art.sprite("drill_a")?, art.sprite("drill_b")?],
             laser: art.sprite("laser")?,
-            ladder: art.sprite("ladder")?,
             torch: art.sprite("torch")?,
             chunk: art.sprite("chunk")?,
             cracks: cracks.collect::<Result<_, _>>()?,
@@ -265,6 +282,20 @@ impl Scene for MineScene {
                 _ => {}
             }
         }
+        if game.stride.flying && self.tick.is_multiple_of(2) {
+            let mut spread = || self.rng.unit_f64() * 2.0 - 1.0;
+            let color = if self.tick.is_multiple_of(4) {
+                srgb_rgb(0xf7, 0xa6, 0x4c)
+            } else {
+                srgb_rgb(0x8d, 0x84, 0x96)
+            };
+            self.chips.push(Chip {
+                pos: game.body.feet() + DVec2::new(spread() * 0.35, 0.6),
+                vel: DVec2::new(spread() * 2.5, 9.0 + spread() * 2.0),
+                ticks: 14,
+                color,
+            });
+        }
         for chip in &mut self.chips {
             chip.vel.y += 0.7;
             chip.pos += chip.vel / 60.0;
@@ -292,6 +323,12 @@ impl Scene for MineScene {
             // Past daylight, so that it stays bright for a few tiles.
             color: [2.1, 1.9, 1.55],
         }];
+        if game.stride.flying {
+            lamps.push(Lamp {
+                pos: game.body.feet() + DVec2::new(0.0, 0.8),
+                color: [1.9, 1.1, 0.5],
+            });
+        }
         if let (2, true, Some(target)) = (game.held, game.digging, game.target) {
             lamps.push(Lamp {
                 pos: target.center(),
@@ -320,7 +357,6 @@ impl Scene for MineScene {
         // What placing would add, half there.
         let ghost = match KIT[game.held].1 {
             Held::Tool(_) => None,
-            Held::Ladder => Some(self.ladder),
             Held::Torch => Some(self.torch),
         };
         if let (Some(id), Some(spot)) = (ghost, game.spot()) {

@@ -52,7 +52,6 @@ impl Chart {
             .tiles
             .iter()
             .map(|(kind, def)| match &*def.name {
-                "ladder" => 0xb98246,
                 "torch" => 0xffd75e,
                 name if ores.contains(&kind) => hud::color(name),
                 name => ground(name).color(),

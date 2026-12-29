@@ -6,7 +6,7 @@ A side-on mining game in pixel art, where a robot digs down through ever harder 
 
 ## Overview
 
-Overburden is a 2D mining game for Linux in the spirit of Terraria. It is early: there are worlds of dirt, stone, deepstone and granite to dig through, a robot with three tools, and a hold that takes 500 kg. Money and the battery are on the screen but don't do anything yet. The game is a single binary with its art and data built in. It runs on [Oxel](https://github.com/GrunclePug/oxel), which draws the tiles and light and replays recorded games.
+Overburden is a 2D mining game for Linux in the spirit of Terraria. It is early: there are worlds of dirt, stone, deepstone and granite to dig through, a robot with three tools, and a hold that takes 500 kg. Money is on the screen but doesn't do anything yet. The game is a single binary with its art and data built in. It runs on [Oxel](https://github.com/GrunclePug/oxel), which draws the tiles and light and replays recorded games.
 
 ## Features
 
@@ -14,7 +14,9 @@ Overburden is a 2D mining game for Linux in the spirit of Terraria. It is early:
 * **Tools**: Switch between a pickaxe, a drill and a laser. Hard rock needs a better tool.
 * **Hold**: Everything you dig up has a weight, and what doesn't fit stays on the ground. Dump your dirt to make room.
 * **Interface in pixel art**: The hold lists items on the ground they come from, a strip shows how deep you are, and new finds fly to their row.
-* **Caves and light**: Daylight fades as you go down, so bring torches, and ladders for the way back.
+* **Treads and jets**: Drive into a wall to climb it, slowly and for free, or fly on battery power. A heavy hold drains the battery faster.
+* **Battery**: It charges slowly by itself. When it runs out, the robot moves at half speed until a cell is full, and nothing is lost.
+* **Caves and light**: Daylight fades as you go down, so bring torches.
 * **Saved worlds**: The game saves when you pause, when you quit and every few minutes, and goes on where you left it.
 * **Settings**: Pause to change keys, sound, brightness, the zoom and the look of the panels, which come in timber, steel and robot shell.
 * **Map**: The pause menu shows how far your tunnels got and where the next layer begins.
@@ -54,14 +56,13 @@ An installed game starts with `overburden`.
 
 | Input | Action |
 | --- | --- |
-| A, D or the arrow keys | Move |
-| Space | Jump |
-| W, S | Climb a ladder up or down |
+| A, D or the arrow keys | Move, and climb the wall you drive into |
+| Space | Jump, also off a wall. Hold it to fly |
+| W, S | Climb up or down the wall beside you |
 | Mouse | Aim |
-| Left button | Dig, or place the ladder or torch in hand |
-| Right button | Place a ladder |
-| F | Place a torch |
-| 1 to 5 or the wheel | Take the pickaxe, drill, laser, ladders or torches |
+| Left button | Dig, or place the torch in hand |
+| Right button or F | Place a torch |
+| 1 to 4 or the wheel | Take the pickaxe, drill, laser or torches |
 | X | Dump all the dirt you carry |
 | -, = | Zoom |
 | Escape | Pause, and go back in the menu |

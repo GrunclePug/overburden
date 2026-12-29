@@ -34,6 +34,8 @@ const LINGER: u32 = 50;
 const NAMED: u32 = 110;
 /// Ticks that news shows.
 const NEWS: u32 = 240;
+/// Ticks of climbing or flying after which the player knows how.
+const LEARNT: u32 = 120;
 /// The colour of a depth the robot hasn't reached.
 const FAINT: u32 = 0xcdc4d2;
 /// How tall each layer is on the depth strip.
@@ -83,6 +85,8 @@ pub struct Board {
     full: u32,
     /// Ticks that the robot is still pleased with a find.
     glad: u32,
+    /// Ticks that the robot climbed or flew, up to [`LEARNT`].
+    moved: u32,
     /// The layers reached, and ticks since the last one.
     reached: (usize, u32),
     dug: bool,
@@ -122,7 +126,7 @@ impl Board {
             .items
             .iter()
             .map(|item| art.sprite(&format!("item_{}", name(item))));
-        let kit = ["pick", "drill", "laser", "ladder", "torch"];
+        let kit = ["pick", "drill", "laser", "torch"];
         // What a saved game already holds is nothing new.
         let lines = game.items.iter().map(|item| {
             let have = game.hold.get(&item.kind).copied().unwrap_or(0);
@@ -159,6 +163,7 @@ impl Board {
             held: (game.held, NAMED),
             full: 0,
             glad: 0,
+            moved: 0,
             reached: (reached(game), NEWS),
             dug: false,
         })
@@ -192,6 +197,9 @@ impl Board {
             self.full.saturating_sub(1)
         };
         self.glad = self.glad.saturating_sub(1);
+        if game.stride.flying || game.stride.wall != 0 {
+            self.moved = (self.moved + 1).min(LEARNT);
+        }
         self.found = self
             .found
             .map(|(item, count, ticks)| (item, count, ticks + 1))
@@ -283,7 +291,7 @@ impl Board {
         self.face(panel, game, x + 11, y + 12);
         panel.inset(x + 8, y + 8, 34, 32);
 
-        let low = game.power <= 0.25;
+        let low = game.low || game.power <= 0.25;
         let (bx, by) = (x + 61, y + 9);
         panel.sprite(self.bolt, x + 49, y + 10);
         let outline = panel.outline();
@@ -318,7 +326,7 @@ impl Board {
         let side = (look.x * 1.4).round() as i32;
         let up = (look.y * 1.4).round() as i32;
         for eye in [x + 9 + side, x + 16 + side] {
-            if game.power <= 0.25 {
+            if game.low || game.power <= 0.25 {
                 panel.rect(eye, y + 15, 4, 2, 0xff8a6a);
             } else if self.glad > 0 {
                 panel.rect(eye + 1, y + 13, 2, 1, 0x6cecff);
@@ -468,7 +476,7 @@ impl Board {
             let (held, ticks) = self.held;
             let hop = i32::from(held == i && (1..6).contains(&ticks));
             panel.slot(at, y + 9, icon, i + 1, game.held == i, hop);
-            if game.held == i && ticks < NAMED && self.full == 0 {
+            if game.held == i && ticks < NAMED && self.full == 0 && !game.low {
                 panel.tag(at + 13, y - 19, KIT[i].0);
             }
             at += STEP;
@@ -480,14 +488,32 @@ impl Board {
                 None => "Hold is full.".to_owned(),
             };
             panel.warning(width / 2, y - 30, &text);
+        } else if game.low {
+            let text = "Battery is empty. Slow until it has charged a cell.";
+            panel.warning(width / 2, y - 30, text);
+        } else if self.held.1 < NAMED {
+            // The name of what it just took is in the way of a tip.
+        } else if self.options.tips
+            && self.moved < LEARNT
+            && game.depth() > 5
+            && let Some(tip) = self.way_up()
+        {
+            panel.text_mid(width / 2, y - 16, &tip, CREAM);
         } else if self.options.tips
             && !self.dug
-            && self.held.1 >= NAMED
             && self.tick < 1800
             && let Some(tip) = self.first_steps()
         {
             panel.text_mid(width / 2, y - 16, &tip, CREAM);
         }
+    }
+
+    /// How to get out of a hole.
+    fn way_up(&self) -> Option<String> {
+        let jump = self.key(Act::Jump)?;
+        Some(format!(
+            "Drive into a wall to climb it, or keep {jump} held to fly"
+        ))
     }
 
     /// How to get going, unless the keys for it are gone.

@@ -81,13 +81,13 @@ fn hard_rock_needs_a_better_tool() {
 }
 
 #[test]
-fn ladders_need_something_to_hang_on() {
+fn torches_need_something_to_hang_on() {
     let mut runner = start();
     // Straight up is open sky, with nothing beside it.
     let noises = play(
         &mut runner,
         2,
-        "[(from: 0, to: 0, look: (-32, -64)), (from: 1, to: 1, hold: [Ladder])]",
+        "[(from: 0, to: 0, look: (-32, -64)), (from: 1, to: 1, press: [Torch])]",
     );
     assert_eq!(noises, []);
 
@@ -96,9 +96,92 @@ fn ladders_need_something_to_hang_on() {
     let noises = play(
         &mut runner,
         2,
-        "[(from: 0, to: 0, look: (0, 76)), (from: 1, to: 1, hold: [Ladder])]",
+        "[(from: 0, to: 0, look: (0, 76)), (from: 1, to: 1, press: [Torch])]",
     );
     assert_eq!(noises, [Noise::Place]);
+}
+
+#[test]
+fn a_world_from_before_the_treads_loads_without_its_ladders() {
+    let mut runner = start();
+    runner.game.held = 3;
+    let spot = TilePos::at(runner.game.body.pos).offset(3, 0);
+    let torch = runner.game.tiles.find("torch").unwrap();
+    runner.game.grid.set_front(spot, torch);
+    // What version 1 wrote, with a ladder where the torch is.
+    let mut text = runner.save().unwrap();
+    for (new, old) in [
+        ("version: 2", "version: 1"),
+        ("\"torch\"", "\"ladder\""),
+        ("\"Torch\"", "4"),
+        (", wall: 0, flying: false", ""),
+        ("(\"low\", false),", ""),
+    ] {
+        assert!(text.contains(new), "{new}");
+        text = text.replace(new, old);
+    }
+    let old = Runner::load(&text).unwrap();
+    assert_eq!(front(&old, spot), Kind::AIR);
+    assert_eq!(KIT[old.game.held].0, "Torch");
+    assert_eq!(old.game.body, runner.game.body);
+}
+
+/// Digs `deep` tiles down under the robot, `wide` tiles to each side, and lets
+/// it drop in.
+fn pit(runner: &mut Runner, wide: i32, deep: i32) {
+    let feet = TilePos::at(runner.game.body.feet());
+    for y in -6..deep {
+        for x in -wide..wide {
+            runner.game.grid.set_front(feet.offset(x, y), Kind::AIR);
+        }
+    }
+    play(runner, 120, "[]");
+    assert!(runner.game.body.grounded);
+}
+
+#[test]
+fn treads_climb_out_of_a_pit_for_free_even_on_an_empty_battery() {
+    let mut runner = start();
+    let top = runner.game.body.feet().y;
+    pit(&mut runner, 2, 20);
+    (runner.game.power, runner.game.low) = (0.0, true);
+    play(&mut runner, 240, "[(from: 0, to: 239, hold: [Right])]");
+    assert!(runner.game.low && runner.game.stride.wall == 1);
+    assert!(runner.game.body.feet().y < top + 10.0, "slow, but halfway");
+    play(&mut runner, 140, "[(from: 0, to: 139, hold: [Right])]");
+    assert!(runner.game.body.feet().y <= top, "over the top");
+    assert!(!runner.game.low, "the RTG charged a cell on the way");
+}
+
+#[test]
+fn jets_use_the_battery_and_a_full_hold_makes_them_use_more() {
+    let fly = |kg: u32| {
+        let mut runner = start();
+        let dirt = runner.game.tiles.find("dirt").unwrap();
+        if kg > 0 {
+            runner.game.hold.insert(dirt, kg);
+        }
+        let from = runner.game.body.pos.y;
+        let up = "[(from: 0, to: 0, press: [Jump]), (from: 0, to: 179, hold: [Jump])]";
+        play(&mut runner, 180, up);
+        assert!(runner.game.stride.flying);
+        assert!(runner.game.body.pos.y < from - 20.0);
+        1.0 - runner.game.power
+    };
+    let (empty, full) = (fly(0), fly(500));
+    assert!(empty > 0.1 && full > empty * 1.5, "{empty} against {full}");
+}
+
+#[test]
+fn an_empty_battery_ends_a_flight_until_a_cell_is_charged() {
+    let mut runner = start();
+    runner.game.power = 0.05;
+    let up = "[(from: 0, to: 0, press: [Jump]), (from: 0, to: 119, hold: [Jump])]";
+    let noises = play(&mut runner, 120, up);
+    assert!(noises.contains(&Noise::Empty));
+    assert!(runner.game.low && !runner.game.stride.flying);
+    play(&mut runner, 400, "[]");
+    assert!(!runner.game.low && runner.game.power >= 0.1);
 }
 
 /// Turns the ground around the robot into `kind`, 9 tiles wide and deep.

@@ -1,8 +1,9 @@
-// Digs a shaft with each tool, then a tunnel, and leaves a torch and ladders.
+// Digs a shaft with each tool, then a tunnel, leaves a torch, and goes back up
+// on treads and jets.
 // The aim starts 2 tiles to the right; look counts are sixteenths of a tile.
 InputScript(
     seed: 7,
-    ticks: 1500,
+    ticks: 1860,
     segments: [
         (from: 40, to: 90, hold: [Right]),
         (from: 60, to: 60, press: [Jump]),
@@ -15,8 +16,10 @@ InputScript(
         (from: 1001, to: 1001, press: [Laser], look: (80, -64)),
         (from: 1010, to: 1300, hold: [Dig, Right]),
         (from: 1310, to: 1310, press: [Torch], look: (-112, -16)),
-        // Ladders up the wall behind the robot.
-        (from: 1320, to: 1320, look: (16, 24)),
-        (from: 1330, to: 1360, hold: [Ladder], look: (0, -1)),
+        // Back to the shaft, into the air, and then up its wall.
+        (from: 1320, to: 1352, hold: [Left]),
+        (from: 1380, to: 1380, press: [Jump]),
+        (from: 1380, to: 1450, hold: [Jump]),
+        (from: 1451, to: 1800, hold: [Right]),
     ],
 )
