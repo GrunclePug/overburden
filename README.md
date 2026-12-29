@@ -6,7 +6,7 @@ A side-on mining game in pixel art, where a robot digs down through ever harder 
 
 ## Overview
 
-Overburden is a 2D mining game for Linux in the spirit of Terraria. It is an early sandbox: one world of dirt, stone, deepstone and granite, a robot with three tools, and a hold that takes 500 kg. Money and the battery are on the screen but don't do anything yet. The game is a single binary with its art and data built in. It runs on [Oxel](https://github.com/GrunclePug/oxel), which draws the tiles and light and replays recorded games.
+Overburden is a 2D mining game for Linux in the spirit of Terraria. It is early: there are worlds of dirt, stone, deepstone and granite to dig through, a robot with three tools, and a hold that takes 500 kg. Money and the battery are on the screen but don't do anything yet. The game is a single binary with its art and data built in. It runs on [Oxel](https://github.com/GrunclePug/oxel), which draws the tiles and light and replays recorded games.
 
 ## Features
 
@@ -15,6 +15,9 @@ Overburden is a 2D mining game for Linux in the spirit of Terraria. It is an ear
 * **Hold**: Everything you dig up has a weight, and what doesn't fit stays on the ground. Dump your dirt to make room.
 * **Interface in pixel art**: The hold lists items on the ground they come from, a strip shows how deep you are, and new finds fly to their row.
 * **Caves and light**: Daylight fades as you go down, so bring torches, and ladders for the way back.
+* **Saved worlds**: The game saves when you pause, when you quit and every few minutes, and goes on where you left it.
+* **Settings**: Pause to change keys, sound, brightness, the zoom and the look of the panels, which come in timber, steel and robot shell.
+* **Map**: The pause menu shows how far your tunnels got and where the next layer begins.
 * **Seeds**: The same seed always makes the same world.
 * **Recordings**: Record a game as text and play it back to exactly the same state, in a window or offscreen.
 * **Rules without a window**: The simulation is a library that builds and tests with no window, GPU or sound.
@@ -42,8 +45,9 @@ sudo make install    # optional
 ## Usage
 
 ```sh
-make play                                 # build and play
-make play ARGS='play --seed 3 --zoom 2'   # another world, closer to the pixels
+make play                           # build, and go on with the last world
+make play ARGS='play --new'         # start a new world
+make play ARGS='play --seed 3'      # go to the world with seed 3, saved or new
 ```
 
 An installed game starts with `overburden`.
@@ -60,7 +64,18 @@ An installed game starts with `overburden`.
 | 1 to 5 or the wheel | Take the pickaxe, drill, laser, ladders or torches |
 | X | Dump all the dirt you carry |
 | -, = | Zoom |
-| Escape | Pause |
+| Escape | Pause, and go back in the menu |
+
+All of these except Escape can be changed under Controls in the pause menu. `-` and `=` zoom unless you bind them to something else. The menu works with the mouse, or with the arrow keys, Enter, and Tab for the next page.
+
+### Files
+
+| Path | Contents |
+| --- | --- |
+| `~/.config/overburden/settings.ron` | Everything set in the menu |
+| `~/.local/share/overburden/saves/` | One world for each seed |
+
+`$XDG_CONFIG_HOME` and `$XDG_DATA_HOME` replace `~/.config` and `~/.local/share` when they are set.
 
 ### Configuration
 
@@ -68,14 +83,15 @@ These are the options of `overburden play`. `overburden --help` lists the other 
 
 | Flag | Default | Description |
 | --- | --- | --- |
-| `--seed` | `0` | World seed |
-| `--zoom` | by window height | Screen pixels per art pixel, from 1 to 16 |
+| `--seed` | the last world | Play the world with this seed, saved or new |
+| `--new` | off | Start a new world, over again if `--seed` names a saved one |
+| `--zoom` | from the settings | Screen pixels per art pixel, from 1 to 16 |
 | `--record` | off | Write the game's input to this file on exit |
 | `--dump` | off | Write the final state to this file on exit |
 | `--ticks` | no limit | Quit after this many ticks, 60 to a second |
 | `--adapter` | `auto` | `auto`, `software` for lavapipe, or part of a graphics card's name |
 
-Set `RUST_LOG=info` for more messages.
+Games with `--record`, `--dump` or `--ticks` start a new world and don't save it. Set `RUST_LOG=info` for more messages.
 
 ## Recordings
 
@@ -101,7 +117,7 @@ make build      # release build
 make clean      # remove build output
 ```
 
-The rules are in `src/game.rs` and `src/world.rs`, the picture is in `src/scene.rs`, and the interface is in `src/hud.rs` and `src/panel.rs`. Tiles, layers, items, art and the font are RON files in `assets/`.
+The rules are in `src/game.rs` and `src/world.rs`, the picture is in `src/scene.rs`, and the interface is in `src/hud.rs`, `src/menu.rs` and `src/panel.rs`. Tiles, layers, items, art and the font are RON files in `assets/`.
 
 ### With a local Oxel
 

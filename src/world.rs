@@ -118,6 +118,23 @@ fn layers(tiles: &TileSet, noise: Noise) -> anyhow::Result<Vec<Layer>> {
         .collect()
 }
 
+/// What the world with this seed is called.
+pub fn name(seed: u64) -> String {
+    const FIRST: [&str; 24] = [
+        "Old", "Red", "Long", "Low", "Cold", "Grey", "Black", "Lost", "Stony", "Copper", "Rusty",
+        "Dusty", "Broken", "Quiet", "Crooked", "Windy", "Iron", "Salt", "Bitter", "Lucky",
+        "Silent", "Amber", "Far", "Deep",
+    ];
+    const LAST: [&str; 24] = [
+        "Ridge", "Hollow", "Hill", "Gulch", "Flats", "Creek", "Bluff", "Pit", "Field", "Fork",
+        "Pass", "Moor", "Vale", "Quarry", "Bend", "Drift", "Seam", "Shaft", "Crest", "Barrens",
+        "Reach", "Basin", "Notch", "Mesa",
+    ];
+    let noise = Noise::new(seed);
+    let pick = |id: i32| (noise.unit(id, -id) * 24.0) as usize % 24;
+    format!("{} {}", FIRST[pick(1)], LAST[pick(2)])
+}
+
 /// The row of the topmost ground in column `x`.
 pub(crate) fn surface(noise: Noise, x: i32) -> i32 {
     let hills = noise.fork(1).layered(f64::from(x) / 38.0, 0.5, 3);

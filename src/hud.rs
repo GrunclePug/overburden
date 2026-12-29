@@ -2,20 +2,20 @@
 //! what it has at hand. It moves, but only follows the game.
 
 use oxel_2d::glam::DVec2;
-use oxel_2d::{Art, ArtError, Canvas, Hud, SpriteId, View};
+use oxel_2d::{Art, ArtError, Canvas, Hud, Input, Keys, SpriteId, View};
 use oxel_core::libm;
 
-use overburden::game::{KIT, Mine, Noise};
+use overburden::game::{Act, KIT, Mine, Noise};
 use overburden::items::Item;
 use overburden::world::HEIGHT;
 
-use crate::panel::{
-    CREAM, GOLD, Ground, LOOKS, Panel, RED, Row, Stuff, commas, ground, rows_height,
-};
+use crate::options::Options;
+use crate::panel::{CREAM, GOLD, Ground, LOOKS, Panel, RED, Row, Stuff, ground, rows_height};
+use crate::scene::MineScene;
 
 /// The least room the interface needs. It is a little under a ninth of a
 /// 1080p screen, so that title bars and gaps between windows don't shrink it.
-const LEAST: [u32; 2] = [560, 320];
+pub const LEAST: [u32; 2] = [560, 320];
 /// Ticks a found piece takes to fly to its row.
 const FLIGHT: u32 = 26;
 /// Where they start, in tiles above the robot's middle.
@@ -70,7 +70,8 @@ pub struct Board {
     bolt: SpriteId,
     coin: SpriteId,
     mini: SpriteId,
-    look: usize,
+    options: Options,
+    keys: Keys<MineScene>,
     lines: Vec<Line>,
     flights: Vec<Flight>,
     /// The item found last, how many of it in a row, and ticks since then.
@@ -88,13 +89,13 @@ pub struct Board {
 }
 
 /// From 0 to 1 along a line that starts and ends flat.
-fn ease(part: f32) -> f32 {
+pub fn ease(part: f32) -> f32 {
     let part = part.clamp(0.0, 1.0);
     part * part * (3.0 - 2.0 * part)
 }
 
 /// An item's colour, by its tile's name.
-fn color(name: &str) -> u32 {
+pub fn color(name: &str) -> u32 {
     match name {
         "dirt" => 0xa8713f,
         "coal" => 0x454a5a,
@@ -122,6 +123,16 @@ impl Board {
             .iter()
             .map(|item| art.sprite(&format!("item_{}", name(item))));
         let kit = ["pick", "drill", "laser", "ladder", "torch"];
+        // What a saved game already holds is nothing new.
+        let lines = game.items.iter().map(|item| {
+            let have = game.hold.get(&item.kind).copied().unwrap_or(0);
+            Line {
+                shown: have,
+                open: if have > 0 { 1.0 } else { 0.0 },
+                since: GLOW,
+                roll: None,
+            }
+        });
         Ok(Self {
             stuff: Stuff::new(art)?,
             icons: icons.collect::<Result<_, _>>()?,
@@ -139,8 +150,9 @@ impl Board {
             bolt: art.sprite("bolt")?,
             coin: art.sprite("coin")?,
             mini: art.sprite("mini")?,
-            look: 0,
-            lines: vec![Line::default(); game.items.len()],
+            options: Options::default(),
+            keys: Keys::<MineScene>::new(),
+            lines: lines.collect(),
             flights: Vec::new(),
             found: None,
             tick: 0,
@@ -150,6 +162,16 @@ impl Board {
             reached: (reached(game), NEWS),
             dug: false,
         })
+    }
+
+    pub fn set_options(&mut self, options: &Options, keys: &Keys<MineScene>) {
+        self.options = options.clone();
+        self.keys.clone_from(keys);
+    }
+
+    /// The name of the first key for `act`, if it has any.
+    fn key(&self, act: Act) -> Option<String> {
+        self.keys.get(&act)?.first().map(Input::to_string)
     }
 
     /// Follows the game, once after every tick.
@@ -235,10 +257,14 @@ impl Board {
 
     pub fn draw(&self, game: &Mine, hud: &mut Hud<'_>) {
         let view = hud.view;
-        let canvas = hud.canvas(Canvas::fit(view.size, LEAST));
-        let mut panel = Panel::new(canvas, &LOOKS[self.look], self.stuff);
+        let fit = Canvas::fit(view.size, LEAST);
+        let canvas = hud.canvas(self.options.scale(fit));
+        let look = &LOOKS[self.options.frame as usize];
+        let mut panel = Panel::new(canvas, look, self.stuff);
         self.status(&mut panel, game);
-        self.strip(&mut panel, game);
+        if self.options.strip {
+            self.strip(&mut panel, game);
+        }
         let places = self.hold(&mut panel, game);
         self.hotbar(&mut panel, game);
         self.news(&mut panel, game);
@@ -283,7 +309,7 @@ impl Board {
             }
         }
         panel.sprite(self.coin, x + 48, y + 28);
-        panel.text(x + 61, y + 28, &commas(game.money), GOLD);
+        panel.text(x + 61, y + 28, &self.options.number(game.money), GOLD);
     }
 
     fn face(&self, panel: &mut Panel<'_>, game: &Mine, x: i32, y: i32) {
@@ -369,12 +395,13 @@ impl Board {
 
     /// Everything the robot carries. Returns where each item's icon is.
     fn hold(&self, panel: &mut Panel<'_>, game: &Mine) -> Vec<Option<[i32; 2]>> {
-        const WIDE: i32 = 172;
-        let (x, y) = (panel.canvas().size()[0] - WIDE - 8, 8);
+        let wide = if self.options.names { 172 } else { 126 };
+        let (x, y) = (panel.canvas().size()[0] - wide - 8, 8);
         let mut kg = 0;
         let mut parts = Vec::new();
         let mut rows = Vec::new();
         let mut shown = Vec::new();
+        let dump = self.key(Act::Dump);
         for (i, (item, line)) in game.items.iter().zip(&self.lines).enumerate() {
             kg += item.kg * line.shown;
             parts.push((self.colors[i], item.kg * line.shown));
@@ -388,30 +415,33 @@ impl Board {
             let hop = HOP.get(line.since as usize / 2).copied().unwrap_or(0);
             rows.push(Row {
                 icon: self.icons[i],
-                name: item.name.clone(),
-                count: line.shown,
+                name: self.options.names.then(|| item.name.clone()),
+                count: self.options.number(line.shown),
                 color: self.colors[i],
                 ground: self.grounds[item.layer],
                 open: line.open,
                 glow: glow.max(0.0) * if item.rock { 0.45 } else { 1.0 },
                 hop: if item.rock { 0 } else { hop },
-                key: dirt.then_some(("X", "dump")),
+                key: dump.clone().filter(|_| dirt).map(|key| (key, "dump")),
                 picked: dirt && (line.roll.is_some() || self.full > 0),
             });
         }
         let most = rows.iter().map(|row| row.open).fold(0.0, f32::max);
         let list = rows_height(&rows);
-        panel.frame(x, y, WIDE, 43 + list + (most * 7.0).round() as i32);
-        panel.text(x + 12, y + 11, "Hold", CREAM);
+        panel.frame(x, y, wide, 43 + list + (most * 7.0).round() as i32);
+        if self.options.names {
+            panel.text(x + 12, y + 11, "Hold", CREAM);
+        }
         let capacity = game.capacity();
         let full = self.full > 0 || kg >= capacity;
         let color = if full { RED } else { CREAM };
-        let weight = format!("{} / {} kg", commas(kg), commas(capacity));
-        panel.text_to(x + WIDE - 12, y + 11, &weight, color);
-        panel.bar(x + 10, y + 26, WIDE - 20, &parts, capacity, full);
+        let number = |kg| self.options.number(kg);
+        let weight = format!("{} / {} kg", number(kg), number(capacity));
+        panel.text_to(x + wide - 12, y + 11, &weight, color);
+        panel.bar(x + 10, y + 26, wide - 20, &parts, capacity, full);
         let mut places = vec![None; game.items.len()];
         if !rows.is_empty() {
-            let at = panel.rows(x + 7, y + 41, WIDE - 14, &rows);
+            let at = panel.rows(x + 7, y + 41, wide - 14, &rows);
             for (item, at) in shown.into_iter().zip(at) {
                 places[item] = Some(at);
             }
@@ -445,17 +475,33 @@ impl Board {
         }
         if self.full > 0 {
             let dirt = self.lines.first().is_some_and(|line| line.shown > 0);
-            let text = if dirt {
-                "Hold is full. Press X to dump the dirt."
-            } else {
-                "Hold is full."
+            let text = match self.key(Act::Dump).filter(|_| dirt) {
+                Some(key) => format!("Hold is full. Press {key} to dump the dirt."),
+                None => "Hold is full.".to_owned(),
             };
-            panel.warning(width / 2, y - 30, text);
-        } else if !self.dug && self.held.1 >= NAMED && self.tick < 1800 {
-            let text = "A and D to move, Space to jump, hold the left button to dig";
-            let across = panel.canvas().width(text);
-            panel.text((width - across) / 2, y - 16, text, CREAM);
+            panel.warning(width / 2, y - 30, &text);
+        } else if self.options.tips
+            && !self.dug
+            && self.held.1 >= NAMED
+            && self.tick < 1800
+            && let Some(tip) = self.first_steps()
+        {
+            panel.text_mid(width / 2, y - 16, &tip, CREAM);
         }
+    }
+
+    /// How to get going, unless the keys for it are gone.
+    fn first_steps(&self) -> Option<String> {
+        let [left, right, jump, dig] = [
+            self.key(Act::Left)?,
+            self.key(Act::Right)?,
+            self.key(Act::Jump)?,
+            self.key(Act::Dig)?,
+        ];
+        let hold = if self.options.click { "click" } else { "hold" };
+        Some(format!(
+            "{left} and {right} to move, {jump} to jump, {hold} {dig} to dig"
+        ))
     }
 
     /// A new layer, the first time the robot gets there.
@@ -491,7 +537,9 @@ impl Board {
             let (x, y) = (along(0).round() as i32, (along(1) - arc).round() as i32);
             panel.sprite(self.icons[flight.item], x, y);
         }
-        if let Some((item, count, ticks)) = self.found {
+        if let Some((item, count, ticks)) = self.found
+            && self.options.pickups
+        {
             let head = game.body.pos - DVec2::new(0.0, OVERHEAD);
             let [x, y] = panel.canvas().at(view.to_screen(head));
             let text = format!("+{count} {}", game.items[item].name);

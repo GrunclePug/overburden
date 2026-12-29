@@ -1,8 +1,12 @@
 //! The game's window, controls and sounds.
 
+mod chart;
 mod hud;
+mod menu;
+mod options;
 mod panel;
 mod scene;
+mod widgets;
 
 use std::process::ExitCode;
 
@@ -34,8 +38,9 @@ const BINDINGS: &[(Input, Act)] = &[
     (Input::Wheel(true), Act::Back),
 ];
 
-/// Sounds in the order of [`overburden::game::Noise`], as recipes.
-const SOUNDS: [&str; 7] = [
+/// Sounds in the order of [`overburden::game::Noise`], then the menu's, as
+/// recipes.
+const SOUNDS: [&str; 10] = [
     // Hit
     "Synth(seconds: 0.07, gain: 0.35, layers: [
         Layer(source: Noise(seed: 3), envelope: Envelope(attack: 0.001, hold: 0.0, release: 0.06), lowpass: Some(1500.0)),
@@ -70,6 +75,17 @@ const SOUNDS: [&str; 7] = [
         Layer(source: Noise(seed: 4), envelope: Envelope(attack: 0.01, hold: 0.04, release: 0.3), gain: 0.35, lowpass: Some(2200.0)),
         Layer(source: Sine(hz: 110.0, end_hz: Some(50.0)), envelope: Envelope(attack: 0.01, hold: 0.02, release: 0.2), gain: 0.7),
     ])",
+    // The menu: move, pick, go back
+    "Synth(seconds: 0.03, gain: 0.12, layers: [
+        Layer(source: Sine(hz: 720.0, end_hz: Some(560.0)), envelope: Envelope(attack: 0.001, hold: 0.0, release: 0.028)),
+    ])",
+    "Synth(seconds: 0.09, gain: 0.24, layers: [
+        Layer(source: Sine(hz: 440.0, end_hz: Some(760.0)), envelope: Envelope(attack: 0.002, hold: 0.015, release: 0.07)),
+        Layer(source: Noise(seed: 8), envelope: Envelope(attack: 0.001, hold: 0.0, release: 0.02), gain: 0.35, lowpass: Some(3000.0)),
+    ])",
+    "Synth(seconds: 0.09, gain: 0.22, layers: [
+        Layer(source: Sine(hz: 560.0, end_hz: Some(320.0)), envelope: Envelope(attack: 0.002, hold: 0.015, release: 0.07)),
+    ])",
 ];
 
 fn sounds() -> Result<SoundBank, AudioError> {
@@ -94,6 +110,7 @@ fn main() -> ExitCode {
         include_str!("../assets/sheet.ron"),
         tiles,
     )
+    .about(env!("CARGO_PKG_DESCRIPTION"))
     .font(include_str!("../assets/font.ron"))
     .bindings(BINDINGS)
     .sounds(sounds);

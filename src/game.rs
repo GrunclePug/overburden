@@ -2,18 +2,21 @@
 
 use std::collections::BTreeMap;
 
+use anyhow::{Context as _, ensure};
 use oxel_core::glam::{DVec2, DVec3};
 use oxel_core::{
-    Action, Dump, DumpError, Game, InputFrame, Sim, Snapshot, SoundEvent, SoundId, TICK_DT,
+    Action, Dump, DumpError, Game, GameState, InputFrame, SaveError, SaveKind, Sim, Snapshot,
+    SoundEvent, SoundId, TICK_DT,
 };
 use oxel_tiles::{
-    Aim, Body, Dig, Digs, Grid, Kind, Legs, Shape, Steer, Stride, TilePos, TileSet, Tool,
+    Aim, Body, Dig, Digs, Edits, Grid, Kind, Legs, Shape, Steer, Stride, TilePos, TileSet, Tool,
     first_solid, in_the_way,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::grass::Grass;
 use crate::items::{self, Item};
+use crate::map::Seen;
 use crate::world::{self, SURFACE, Stratum, WIDTH};
 
 /// How far the robot reaches, in tiles.
@@ -150,7 +153,7 @@ pub enum Noise {
 }
 
 /// A piece of a tile on its way to the robot.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Drop {
     /// What it is a piece of.
     pub kind: Kind,
@@ -192,6 +195,8 @@ pub struct Mine {
     pub full: bool,
     /// The deepest it has been, in tiles below the grass.
     pub deepest: i32,
+    /// The parts of the world it has seen.
+    pub seen: Seen,
     /// How full the battery is, from 0 to 1.
     pub power: f64,
     /// How much money it has.
@@ -389,6 +394,7 @@ impl Game for Mine {
             hold: BTreeMap::new(),
             full: false,
             deepest: 0,
+            seen: Seen::default(),
             power: 1.0,
             money: 0,
             events: Vec::new(),
@@ -441,6 +447,7 @@ impl Game for Mine {
         }
         self.left = self.aim.x < 0;
         self.deepest = self.deepest.max(self.depth());
+        self.seen.look(TilePos::at(self.body.pos));
         self.target = None;
         self.digging = false;
         match KIT[self.held].1 {
@@ -478,6 +485,79 @@ impl Game for Mine {
             let sound = SoundId(event.noise as u32);
             out.sounds.push(SoundEvent::at(sound, place(event.at)));
         }
+    }
+
+    const SAVES: Option<SaveKind> = Some(SaveKind {
+        game: "overburden",
+        version: 1,
+    });
+
+    fn save(&self, _: &Sim, out: &mut GameState) -> Result<(), SaveError> {
+        // Kinds are numbers that change when a tile is added to `tiles.ron`,
+        // so their names come along.
+        let names: Vec<&str> = self.tiles.iter().map(|(_, def)| &*def.name).collect();
+        out.put("tiles", &names)?;
+        out.put("edits", &self.grid.edits())?;
+        out.put("digs", &self.digs)?;
+        out.put("body", &self.body)?;
+        out.put("stride", &self.stride)?;
+        out.put("aim", &self.aim)?;
+        out.put("left", &self.left)?;
+        out.put("held", &self.held)?;
+        out.put("drops", &self.drops)?;
+        out.put("hold", &self.hold)?;
+        out.put("deepest", &self.deepest)?;
+        out.put("seen", &self.seen.rows())?;
+        out.put("power", &self.power)?;
+        out.put("money", &self.money)
+    }
+
+    fn load(
+        sim: &mut Sim,
+        chunks: &oxel_chunks::View<'_, ()>,
+        state: &GameState,
+    ) -> anyhow::Result<Self> {
+        let mut game = Self::new(sim, chunks)?;
+        let names: Vec<String> = state.get("tiles")?;
+        let kinds = names
+            .iter()
+            .map(|name| world::kind(&game.tiles, name))
+            .collect::<anyhow::Result<Vec<Kind>>>()?;
+        let now = |kind: Kind| {
+            let known = kinds.get(usize::from(kind.0)).copied();
+            known.with_context(|| format!("the save has no tile {}", kind.0))
+        };
+        let mut edits: Edits = state.get("edits")?;
+        for run in &mut edits.0 {
+            run.cell.front = now(run.cell.front)?;
+            run.cell.back = now(run.cell.back)?;
+        }
+        game.grid.apply(&game.tiles, &edits)?;
+        game.digs = state.get("digs")?;
+        game.body = state.get("body")?;
+        game.stride = state.get("stride")?;
+        game.aim = state.get("aim")?;
+        game.left = state.get("left")?;
+        game.held = state.get("held")?;
+        ensure!(
+            game.held < KIT.len(),
+            "nothing to hold is number {}",
+            game.held
+        );
+        game.drops = state.get("drops")?;
+        for drop in &mut game.drops {
+            drop.kind = now(drop.kind)?;
+        }
+        let hold: BTreeMap<Kind, u32> = state.get("hold")?;
+        game.hold = hold
+            .into_iter()
+            .map(|(kind, count)| Ok((now(kind)?, count)))
+            .collect::<anyhow::Result<_>>()?;
+        game.deepest = state.get("deepest")?;
+        game.seen = Seen::from_rows(&state.get::<Vec<String>>("seen")?)?;
+        game.power = state.get("power")?;
+        game.money = state.get("money")?;
+        Ok(game)
     }
 
     fn dump(&self, _: &Sim, out: &mut Dump) -> Result<(), DumpError> {

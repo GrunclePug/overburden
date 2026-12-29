@@ -1,0 +1,159 @@
+//! The mine so far, as a small picture in the pause menu.
+
+use oxel_tiles::{Kind, Noise, Shape, TilePos};
+
+use overburden::game::Mine;
+use overburden::world::{HEIGHT, SURFACE, WIDTH};
+
+use crate::hud;
+use crate::panel::ground;
+
+/// The dark of a tunnel.
+const TUNNEL: u32 = 0x1c1922;
+/// Rows of sky over the surface.
+const SKY: i32 = 28;
+
+/// The picture, worked out once for as long as the game is paused.
+pub struct Chart {
+    size: [i32; 2],
+    /// Pieces of one colour, a pixel high.
+    runs: Vec<([i32; 3], u32)>,
+    /// Where the robot is.
+    pub robot: [i32; 2],
+    /// Where the next layer begins, and how deep that is.
+    pub next: Option<(i32, i32)>,
+}
+
+/// `color` with `share` of its brightness.
+fn dim(color: u32, share: f32) -> u32 {
+    let [_, r, g, b] = color.to_be_bytes();
+    let part = |byte: u8| (f32::from(byte) * share).round().clamp(0.0, 255.0) as u8;
+    u32::from_be_bytes([0, part(r), part(g), part(b)])
+}
+
+impl Chart {
+    /// Draws the part of the world around the robot at `size` pixels.
+    pub fn new(game: &Mine, size: [i32; 2]) -> Self {
+        let [w, h] = size;
+        let scale = f64::from(WIDTH) / f64::from(w);
+        let tall = (f64::from(h) * scale) as i32;
+        let at = TilePos::at(game.body.pos);
+        let lowest = i32::from(HEIGHT) - tall;
+        let first = (at.y - tall / 2).clamp(SURFACE - SKY, lowest.max(SURFACE - SKY));
+        let tile = |x: i32, y: i32| {
+            let place = |i: i32| (f64::from(i) * scale) as i32;
+            TilePos::new(place(x), first + place(y))
+        };
+        let pixel = |row: i32| (f64::from(row - first) / scale).round() as i32;
+
+        // What each kind of tile looks like from afar.
+        let ores: Vec<Kind> = game.strata.iter().flat_map(|l| l.ores.clone()).collect();
+        let colors: Vec<u32> = game
+            .tiles
+            .iter()
+            .map(|(kind, def)| match &*def.name {
+                "ladder" => 0xb98246,
+                "torch" => 0xffd75e,
+                name if ores.contains(&kind) => hud::color(name),
+                name => ground(name).color(),
+            })
+            .collect();
+        let grass = game.tiles.find("grass");
+        let tops: Vec<i32> = (0..w).map(|x| top(game, tile(x, 0).x)).collect();
+
+        let noise = Noise::new(6);
+        let mut runs: Vec<([i32; 3], u32)> = Vec::new();
+        for y in 0..h {
+            for x in 0..w {
+                let pos = tile(x, y);
+                let below = pos.y - tops[x as usize];
+                let color = if below < 0 {
+                    if pos.y < SURFACE - SKY / 2 {
+                        0x4a8cde
+                    } else {
+                        0x86b2e8
+                    }
+                } else {
+                    // Daylight shows a little of the ground, and what the robot
+                    // passed is known. The rest keeps its secrets.
+                    let known = game.seen.around(pos);
+                    let light = known.max(1.0 - below as f32 / 14.0);
+                    let color = look(game, pos, known > 0.35, &colors, &ores, grass);
+                    let grain = 0.94 + 0.12 * noise.unit(x / 2, y / 2) as f32;
+                    let steps = (light * 5.0).round() / 5.0;
+                    dim(color, (0.26 + 0.74 * steps) * grain)
+                };
+                match runs.last_mut() {
+                    Some(([from, row, wide], last))
+                        if *row == y && *last == color && *from + *wide == x =>
+                    {
+                        *wide += 1;
+                    }
+                    _ => runs.push(([x, y, 1], color)),
+                }
+            }
+        }
+        let next = game.strata.iter().find(|layer| layer.from > game.deepest);
+        Self {
+            size,
+            runs,
+            robot: [(f64::from(at.x) / scale) as i32, pixel(at.y)],
+            next: next
+                .map(|layer| (pixel(SURFACE + layer.from), layer.from))
+                .filter(|(y, _)| (0..h).contains(y)),
+        }
+    }
+
+    pub fn size(&self) -> [i32; 2] {
+        self.size
+    }
+
+    pub fn runs(&self) -> &[([i32; 3], u32)] {
+        &self.runs
+    }
+}
+
+/// The row of the topmost ground in column `x`, dug out or not.
+fn top(game: &Mine, x: i32) -> i32 {
+    let ground = |y: &i32| {
+        let cell = game.grid.get(TilePos::new(x, *y));
+        let solid = |kind| game.tiles.get(kind).shape == Shape::Solid;
+        cell.is_some_and(|cell| cell.back != Kind::AIR || solid(cell.front))
+    };
+    (0..i32::from(HEIGHT)).find(ground).unwrap_or(SURFACE)
+}
+
+/// The colour of the tiles around one spot, of which the rarest wins.
+fn look(
+    game: &Mine,
+    pos: TilePos,
+    known: bool,
+    colors: &[u32],
+    ores: &[Kind],
+    grass: Option<Kind>,
+) -> u32 {
+    let color = |kind: Kind| colors[usize::from(kind.0)];
+    let cells = [(0, 0), (1, 0), (0, 1), (1, 1)].map(|(x, y)| game.grid.get(pos.offset(x, y)));
+    let fronts = || cells.iter().flatten().map(|cell| cell.front);
+    if fronts().any(|kind| Some(kind) == grass) {
+        return 0x8fdc55;
+    }
+    let Some(cell) = cells[0] else {
+        return TUNNEL;
+    };
+    if known {
+        if let Some(ore) = fronts().find(|kind| ores.contains(kind)) {
+            return color(ore);
+        }
+        if cell.front == Kind::AIR {
+            return TUNNEL;
+        }
+        return color(cell.front);
+    }
+    // The wall behind is the layer's own rock, whatever is in front of it.
+    color(if cell.back == Kind::AIR {
+        cell.front
+    } else {
+        cell.back
+    })
+}

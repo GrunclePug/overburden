@@ -2,22 +2,31 @@
 //! with `golden/tour.ron`. `make golden` rewrites that file.
 
 use overburden::game::{Act, Mine};
+use overburden::map::Seen;
 use oxel_core::{InputScript, SimRunner};
 
-fn play() -> String {
+/// Plays the tour, saving and loading the game before each of `breaks`. Returns
+/// how it ends and what the robot has seen, which isn't part of the dump.
+fn play(breaks: &[usize]) -> (String, Seen) {
     let script = InputScript::<Act>::parse(include_str!("tour.input.ron")).unwrap();
     let mut runner = SimRunner::<Mine>::new(script.seed).unwrap();
-    for frame in script.compile().unwrap() {
-        runner.step(&frame).unwrap();
+    for (tick, frame) in script.compile().unwrap().iter().enumerate() {
+        if breaks.contains(&tick) {
+            runner = SimRunner::load(&runner.save().unwrap()).unwrap();
+        }
+        runner.step(frame).unwrap();
     }
-    runner.dump().unwrap()
+    (runner.dump().unwrap(), runner.game.seen.clone())
 }
 
 #[test]
 fn the_tour_always_ends_in_the_same_state() {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/golden/tour.ron");
-    let end = play();
-    assert!(end == play(), "two runs in a row end differently");
+    let (end, seen) = play(&[]);
+    assert!(
+        (end.clone(), seen) == play(&[]),
+        "two runs in a row end differently"
+    );
     if std::env::var_os("OVERBURDEN_BLESS").is_some() {
         std::fs::write(path, &end).unwrap();
     }
@@ -26,4 +35,10 @@ fn the_tour_always_ends_in_the_same_state() {
         end == golden,
         "the tour ends differently from golden/tour.ron; if that is meant, run `make golden`"
     );
+}
+
+#[test]
+fn a_loaded_game_goes_on_as_if_it_had_not_stopped() {
+    // Before the first dig, with a tile half dug, and with pieces in the air.
+    assert!(play(&[50, 305, 700, 1155, 1400]) == play(&[]));
 }

@@ -9,7 +9,7 @@ use oxel_tiles::Noise;
 pub const CREAM: u32 = 0xfbf1dc;
 pub const GOLD: u32 = 0xffd75e;
 pub const RED: u32 = 0xff6a55;
-const WHITE: u32 = 0xffffff;
+pub const WHITE: u32 = 0xffffff;
 const PIT: u32 = 0x0d0a12;
 
 /// How tall an item's row is.
@@ -72,6 +72,13 @@ pub struct Ground {
     turf: bool,
 }
 
+impl Ground {
+    /// Its colour from afar.
+    pub fn color(self) -> u32 {
+        self.mid
+    }
+}
+
 /// The ground called `name` in `tiles.ron`.
 pub fn ground(name: &str) -> Ground {
     let (mid, edge) = match name {
@@ -99,7 +106,7 @@ pub fn ink(color: u32) -> [f32; 4] {
 /// `color` over whatever is there. The picture blends light and not colour
 /// values, which makes shadows weaker and glows stronger than they are in a
 /// drawing program, so this bends `alpha` back.
-fn over(color: u32, alpha: f32) -> [f32; 4] {
+pub fn over(color: u32, alpha: f32) -> [f32; 4] {
     let [r, g, b, _] = ink(color);
     let clear = 1.0 - alpha.clamp(0.0, 1.0);
     let alpha = if color == 0 {
@@ -108,19 +115,6 @@ fn over(color: u32, alpha: f32) -> [f32; 4] {
         alpha * alpha.max(0.0).sqrt()
     };
     [r, g, b, alpha]
-}
-
-/// A number with a comma after every three digits.
-pub fn commas(number: u32) -> String {
-    let digits = number.to_string();
-    let mut text = String::new();
-    for (i, digit) in digits.chars().enumerate() {
-        if i > 0 && (digits.len() - i).is_multiple_of(3) {
-            text.push(',');
-        }
-        text.push(digit);
-    }
-    text
 }
 
 /// The sprites that panels are made of.
@@ -142,8 +136,9 @@ impl Stuff {
 /// An item's row.
 pub struct Row {
     pub icon: SpriteId,
-    pub name: String,
-    pub count: u32,
+    /// Left out when the player wants icons only.
+    pub name: Option<String>,
+    pub count: String,
     pub color: u32,
     pub ground: Ground,
     /// How far it has unfolded, from 0 to 1.
@@ -153,7 +148,7 @@ pub struct Row {
     /// How far its icon is off the ground.
     pub hop: i32,
     /// A key that does something with it, and what.
-    pub key: Option<(&'static str, &'static str)>,
+    pub key: Option<(String, &'static str)>,
     /// Whether to point it out.
     pub picked: bool,
 }
@@ -211,6 +206,11 @@ impl<'a> Panel<'a> {
         &self.canvas
     }
 
+    /// Draws in the colours of another frame from here on.
+    pub fn set_look(&mut self, look: &'static Look) {
+        self.look = look;
+    }
+
     pub fn rect(&mut self, x: i32, y: i32, w: i32, h: i32, color: u32) {
         self.canvas.rect([x, y, w, h], ink(color));
     }
@@ -224,8 +224,14 @@ impl<'a> Panel<'a> {
         self.canvas.sprite(sprite, [x, y], [1.0; 4]);
     }
 
+    /// A sprite with only `light` on it, from 0 to 1.
+    pub fn lit_sprite(&mut self, sprite: SpriteId, x: i32, y: i32, light: f32) {
+        let tint = [light, light, light, 1.0];
+        self.canvas.sprite(sprite, [x, y], tint);
+    }
+
     /// A rectangle with its corners cut to a radius of up to 5.
-    fn round(&mut self, [x, y, w, h]: [i32; 4], radius: usize, color: [f32; 4]) {
+    pub fn round(&mut self, [x, y, w, h]: [i32; 4], radius: usize, color: [f32; 4]) {
         let cuts: &[i32] = match radius {
             0 => &[],
             1 | 2 => &[1],
@@ -446,20 +452,29 @@ impl<'a> Panel<'a> {
             CREAM
         };
         self.sprite(row.icon, x + 5, y + 1 - row.hop);
-        self.text(x + 25, y + 5, &row.name, color);
-        self.text_to(x + w - 6, y + 5, &commas(row.count), color);
-        if let Some((key, does)) = row.key {
-            let at = x + 32 + self.canvas.width(&row.name);
-            let at = self.key(at, y + 3, key, row.picked);
-            let color = if row.picked { GOLD } else { 0xc9b092 };
-            self.text(at - 1, y + 5, does, color);
+        self.text_to(x + w - 6, y + 5, &row.count, color);
+        let mut at = x + 25;
+        if let Some(name) = &row.name {
+            self.text(at, y + 5, name, color);
+            at += 7 + self.canvas.width(name);
+        }
+        if let Some((key, does)) = &row.key {
+            at = self.key(at, y + 3, key, row.picked);
+            if row.name.is_some() {
+                let color = if row.picked { GOLD } else { 0xc9b092 };
+                self.text(at - 1, y + 5, does, color);
+            }
         }
     }
 
     /// A key of the keyboard. Returns where to go on after it.
     pub fn key(&mut self, x: i32, y: i32, key: &str, bright: bool) -> i32 {
+        self.key_in(x, y, key, if bright { GOLD } else { 0xf3e7cf })
+    }
+
+    /// As [`Panel::key`], in any colour.
+    pub fn key_in(&mut self, x: i32, y: i32, key: &str, cap: u32) -> i32 {
         let w = self.canvas.width(key) + 8;
-        let cap = if bright { GOLD } else { 0xf3e7cf };
         self.round([x, y - 1, w, 15], 2, ink(0x120e16));
         self.round([x + 1, y, w - 2, 13], 2, ink(cap));
         self.rect(x + 1, y + 11, w - 2, 1, 0xc9b999);
@@ -604,23 +619,5 @@ impl<'a> Panel<'a> {
     /// The colour of the frame's outline.
     pub fn outline(&self) -> u32 {
         self.look.outline
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn numbers_get_commas() {
-        for (number, text) in [
-            (0, "0"),
-            (999, "999"),
-            (1000, "1,000"),
-            (12_480, "12,480"),
-            (1_234_567, "1,234,567"),
-        ] {
-            assert_eq!(commas(number), text);
-        }
     }
 }

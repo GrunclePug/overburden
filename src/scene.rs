@@ -1,14 +1,16 @@
 //! How it looks: the sky, the ground, the robot and chips flying off.
 
 use oxel_2d::glam::{DVec2, Vec2};
-use oxel_2d::{Art, Frame, Hud, Pointer, Scene, Sprite, SpriteId, srgb_rgb};
+use oxel_2d::{Art, Frame, Hud, Keys, Pointer, Scene, Shell, Sprite, SpriteId, srgb_rgb};
 use oxel_core::{Rng, Sim, libm};
 use oxel_tiles::{Kind, Lamp};
 
-use overburden::game::{Held, KIT, Mine, Noise};
+use overburden::game::{Act, Held, KIT, Mine, Noise};
 use overburden::world::{HEIGHT, SURFACE, WIDTH};
 
 use crate::hud::Board;
+use crate::menu::Menu;
+use crate::options::Options;
 
 /// A bit of rubble.
 struct Chip {
@@ -36,6 +38,11 @@ pub struct MineScene {
     tick: u64,
     camera: [DVec2; 2],
     board: Board,
+    menu: Menu,
+    /// The light where none falls.
+    ambient: f32,
+    /// Whether a click keeps digging.
+    click: bool,
 }
 
 /// The colour a tile's pieces have, by name.
@@ -210,6 +217,7 @@ impl MineScene {
 
 impl Scene for MineScene {
     type Game = Mine;
+    type Options = Options;
 
     fn new(art: &Art, game: &Mine, sim: &Sim) -> anyhow::Result<Self> {
         let cracks = (0..4).map(|i| art.sprite(&format!("crack_{i}")));
@@ -230,7 +238,16 @@ impl Scene for MineScene {
             tick: 0,
             camera: [game.body.pos; 2],
             board: Board::new(art, game)?,
+            menu: Menu::new(art)?,
+            ambient: Options::default().ambient(),
+            click: false,
         })
+    }
+
+    fn set_options(&mut self, options: &Options, keys: &Keys<Self>) {
+        self.ambient = options.ambient();
+        self.click = options.click;
+        self.board.set_options(options, keys);
     }
 
     fn tick(&mut self, game: &Mine, _: &Sim) {
@@ -281,7 +298,7 @@ impl Scene for MineScene {
                 color: [0.8, 1.6, 1.9],
             });
         }
-        frame.ambient = 0.004;
+        frame.ambient = self.ambient;
         frame.light(grid, tiles, [1.0, 0.98, 0.94], &lamps);
         Self::sky(frame);
         frame.tiles(grid, tiles);
@@ -330,5 +347,19 @@ impl Scene for MineScene {
 
     fn hud(&mut self, game: &Mine, _: &Sim, hud: &mut Hud<'_>) {
         self.board.draw(game, hud);
+    }
+
+    fn latches(&self, game: &Mine, action: Act) -> bool {
+        self.click && action == Act::Dig && matches!(KIT[game.held].1, Held::Tool(_))
+    }
+
+    fn paused(
+        &mut self,
+        game: &Mine,
+        sim: &Sim,
+        hud: &mut Hud<'_>,
+        shell: &mut Shell<'_, Act, Options>,
+    ) {
+        self.menu.draw(game, sim, hud, shell);
     }
 }
