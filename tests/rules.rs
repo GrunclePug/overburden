@@ -417,11 +417,13 @@ fn a_furnace_is_built_placed_run_and_packed_up() {
     let ground = runner.game.base.stations[1].at.offset(1, 3);
     assert!(runner.game.holds_up(ground));
 
-    // Two bars need four pieces of ore and one of coal.
+    // Two bars need four pieces of ore and one of coal. The dirt can wait.
+    give(&mut runner, "dirt", 8);
     give(&mut runner, "copper", 5);
     assert_eq!(press(&mut runner, "Use"), [Noise::Open]);
     assert_eq!(press(&mut runner, "Use"), [Noise::Move]);
-    assert_eq!((count(&runner, "copper"), count(&runner, "coal")), (0, 0));
+    let left = ["dirt", "copper", "coal"].map(|name| count(&runner, name));
+    assert_eq!(left, [8, 0, 0]);
     let noises = play(&mut runner, 400, "[]");
     assert_eq!(noises, [Noise::Made, Noise::Made]);
     assert_eq!(press(&mut runner, "Other"), [Noise::Move]);

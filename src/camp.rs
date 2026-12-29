@@ -13,9 +13,9 @@ use crate::items::Product;
 use crate::world::{self, WIDTH};
 
 /// How far from a station's edge the robot reaches it, in tiles.
-const NEAR: f64 = 1.5;
+const NEAR: f64 = 3.0;
 /// How far it may go before the window closes.
-const LEAVE: f64 = 3.5;
+const LEAVE: f64 = 5.0;
 /// The share of the battery that the pod charges in a second.
 const CHARGER: f64 = 0.25;
 /// How far the robot is from where it places a machine, at most, in tiles.
@@ -250,7 +250,18 @@ impl Mine {
                 (moved > 0).then_some(Noise::Move)
             }
             Order::PutAll => {
-                let moved = self.hold.move_all(items, &mut station.store);
+                let mut moved = 0;
+                if !pod {
+                    // The best of what there is, before the dirt gets in.
+                    for recipe in self.recipes.iter().rev() {
+                        let (item, count) = recipe.takes;
+                        if self.hold.count(item) >= count {
+                            let store = &mut station.store;
+                            moved += self.hold.move_to(items, store, item, u64::MAX);
+                        }
+                    }
+                }
+                moved += self.hold.move_all(items, &mut station.store);
                 (moved > 0).then_some(Noise::Move)
             }
             Order::Take(item) => {

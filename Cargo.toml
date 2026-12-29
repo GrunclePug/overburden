@@ -27,12 +27,12 @@ required-features = ["client"]
 # Oxel is pinned to one commit until its next release has these crates. Then
 # each `rev` becomes `tag = "v0.165.0"`.
 [dependencies]
-oxel-2d = { git = "https://github.com/GrunclePug/oxel", rev = "87332a26374ac35885542a7995273b9b4d002cfa", optional = true }
-oxel-audio = { git = "https://github.com/GrunclePug/oxel", rev = "87332a26374ac35885542a7995273b9b4d002cfa", optional = true }
-oxel-chunks = { git = "https://github.com/GrunclePug/oxel", rev = "87332a26374ac35885542a7995273b9b4d002cfa" }
-oxel-core = { git = "https://github.com/GrunclePug/oxel", rev = "87332a26374ac35885542a7995273b9b4d002cfa" }
-oxel-inventory = { git = "https://github.com/GrunclePug/oxel", rev = "87332a26374ac35885542a7995273b9b4d002cfa", default-features = false }
-oxel-tiles = { git = "https://github.com/GrunclePug/oxel", rev = "87332a26374ac35885542a7995273b9b4d002cfa" }
+oxel-2d = { git = "https://github.com/GrunclePug/oxel", rev = "9d174fbb36f073c414fa628f25843a5e7ab21453", optional = true }
+oxel-audio = { git = "https://github.com/GrunclePug/oxel", rev = "9d174fbb36f073c414fa628f25843a5e7ab21453", optional = true }
+oxel-chunks = { git = "https://github.com/GrunclePug/oxel", rev = "9d174fbb36f073c414fa628f25843a5e7ab21453" }
+oxel-core = { git = "https://github.com/GrunclePug/oxel", rev = "9d174fbb36f073c414fa628f25843a5e7ab21453" }
+oxel-inventory = { git = "https://github.com/GrunclePug/oxel", rev = "9d174fbb36f073c414fa628f25843a5e7ab21453", default-features = false }
+oxel-tiles = { git = "https://github.com/GrunclePug/oxel", rev = "9d174fbb36f073c414fa628f25843a5e7ab21453" }
 anyhow = "1.0.105"
 ron = "0.12.3"
 serde = { version = "1.0.230", features = ["derive"] }

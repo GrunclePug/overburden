@@ -2,7 +2,7 @@
 
 A side-on mining game in pixel art, where a robot digs down through ever harder layers.
 
-![A small orange robot tunnels through stone with a blue laser. Timber-framed panels show its battery, its depth and the ores in its hold](docs/screenshot.png)
+![A cargo rocket leaves an orange drop pod on a green hill. The robot stands beside it, and a stone furnace smokes to the right. Timber-framed panels show the battery, the depth, the hold and the tools](docs/screenshot.png)
 
 ## Overview
 
@@ -123,7 +123,7 @@ make build      # release build
 make clean      # remove build output
 ```
 
-The rules are in `src/game.rs` and `src/world.rs`, the picture is in `src/scene.rs`, and the interface is in `src/hud.rs`, `src/menu.rs` and `src/panel.rs`. Tiles, layers, items, art and the font are RON files in `assets/`.
+The rules are in `src/game.rs` and `src/world.rs`, the picture is in `src/scene.rs`, the pod and furnaces are in `src/base.rs` and `src/camp.rs`, and the interface is in `src/hud.rs`, `src/windows.rs`, `src/menu.rs` and `src/panel.rs`. Tiles, layers, items, art and the font are RON files in `assets/`.
 
 ### With a local Oxel
 
