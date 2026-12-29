@@ -1,0 +1,68 @@
+[package]
+name = "overburden"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+description = "A side-on 2D mining game in pixel art, where a robot digs down through ever harder layers"
+license = "MIT"
+publish = false
+repository = "https://github.com/grunclepug/overburden"
+
+[features]
+default = ["client"]
+# The game itself: a window, pictures and the command line. Without it only
+# the rules are built, as a library.
+client = ["dep:oxel-2d", "dep:oxel-audio"]
+# Plays sound through ALSA. Without it the game is silent.
+sound = ["client", "oxel-2d/audio-device"]
+
+[[bin]]
+name = "overburden"
+required-features = ["client"]
+
+[[test]]
+name = "render"
+required-features = ["client"]
+
+# Oxel is pinned to one commit until its next release has these crates. Then
+# each `rev` becomes `tag = "v0.165.0"`.
+[dependencies]
+oxel-2d = { git = "https://github.com/GrunclePug/oxel", rev = "9fecf0c467ac85f76572da32add4276b72429f38", optional = true }
+oxel-audio = { git = "https://github.com/GrunclePug/oxel", rev = "9fecf0c467ac85f76572da32add4276b72429f38", optional = true }
+oxel-chunks = { git = "https://github.com/GrunclePug/oxel", rev = "9fecf0c467ac85f76572da32add4276b72429f38" }
+oxel-core = { git = "https://github.com/GrunclePug/oxel", rev = "9fecf0c467ac85f76572da32add4276b72429f38" }
+oxel-tiles = { git = "https://github.com/GrunclePug/oxel", rev = "9fecf0c467ac85f76572da32add4276b72429f38" }
+anyhow = "1.0.105"
+ron = "0.12.3"
+serde = { version = "1.0.230", features = ["derive"] }
+
+[dev-dependencies]
+png = { version = "0.18.1", features = ["zlib-rs"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+allow_attributes = "deny"
+allow_attributes_without_reason = "deny"
+unwrap_used = "warn"
+
+[profile.release]
+strip = true
+lto = "thin"
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 2
+debug = false
+
+# For `make play`: as fast as a release, without the wait for link-time
+# optimization after every change.
+[profile.play]
+inherits = "release"
+strip = false
+lto = false
+debug = "line-tables-only"
+incremental = true

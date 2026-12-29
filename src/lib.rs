@@ -1,0 +1,7 @@
+//! The rules of Overburden: a world in layers, a robot, and its tools.
+//!
+//! Nothing here knows about a window, a GPU or sound. The binary draws a
+//! [`game::Mine`] and plays its events.
+
+pub mod game;
+pub mod world;
