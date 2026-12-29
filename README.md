@@ -6,12 +6,14 @@ A side-on mining game in pixel art, where a robot digs down through ever harder 
 
 ## Overview
 
-Overburden is a 2D mining game for Linux in the spirit of Terraria. It is early: there are worlds of dirt, stone, deepstone and granite to dig through, a robot with three tools, and a hold that takes 500 kg. Money is on the screen but doesn't do anything yet. The game is a single binary with its art and data built in. It runs on [Oxel](https://github.com/GrunclePug/oxel), which draws the tiles and light and replays recorded games.
+Overburden is a 2D mining game for Linux in the spirit of Terraria. A robot lands on a planet in a drop pod with a pickaxe, sells what it digs up, and builds furnaces and better tools to get deeper. It is early: there are worlds of dirt, stone, deepstone and granite, three tools and the first machine. The game is a single binary with its art and data built in. It runs on [Oxel](https://github.com/GrunclePug/oxel), which draws the tiles and light and replays recorded games.
 
 ## Features
 
 * **Layers**: Dig through four kinds of ground, each with its own ores and each harder than the one above.
-* **Tools**: Switch between a pickaxe, a drill and a laser. Hard rock needs a better tool.
+* **Drop pod**: Home. It charges the battery, stores two tonnes, sells your goods to the ship in orbit by rocket, and has a workshop.
+* **Furnaces**: Burn coal to turn ore into bars, which are worth more, and dirt into bricks. Build as many as you like, anywhere there is level ground.
+* **Tools**: Start with a pickaxe and build a drill and a laser from what you smelt. Hard rock needs a better tool.
 * **Hold**: Everything you dig up has a weight, and what doesn't fit stays on the ground. Dump your dirt to make room.
 * **Interface in pixel art**: The hold lists items on the ground they come from, a strip shows how deep you are, and new finds fly to their row.
 * **Treads and jets**: Drive into a wall to climb it, slowly and for free, or fly on battery power. A heavy hold drains the battery faster.
@@ -60,12 +62,15 @@ An installed game starts with `overburden`.
 | Space | Jump, also off a wall. Hold it to fly |
 | W, S | Climb up or down the wall beside you |
 | Mouse | Aim |
-| Left button | Dig, or place the torch in hand |
+| Left button | Dig, or place the torch or furnace in hand |
 | Right button or F | Place a torch |
-| 1 to 4 or the wheel | Take the pickaxe, drill, laser or torches |
+| 1 to 5 or the wheel | Take the pickaxe, drill, laser, torches or furnaces |
+| E | Open the pod or a furnace, then the orange button |
+| R | The blue button in a window |
+| Tab | The pod's next page |
 | X | Dump all the dirt you carry |
 | -, = | Zoom |
-| Escape | Pause, and go back in the menu |
+| Escape | Close a window, pause, and go back in the menu |
 
 All of these except Escape can be changed under Controls in the pause menu. `-` and `=` zoom unless you bind them to something else. The menu works with the mouse, or with the arrow keys, Enter, and Tab for the next page.
 

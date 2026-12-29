@@ -1,25 +1,24 @@
-// Digs a shaft with each tool, then a tunnel, leaves a torch, and goes back up
-// on treads and jets.
+// The first trip: out of the pod, down with the pickaxe, up on the treads and
+// back to sell it all.
 // The aim starts 2 tiles to the right; look counts are sixteenths of a tile.
 InputScript(
     seed: 7,
-    ticks: 1860,
+    ticks: 3672,
     segments: [
-        (from: 40, to: 90, hold: [Right]),
-        (from: 60, to: 60, press: [Jump]),
-        // Straight down, first with the pickaxe and then with the drill.
-        (from: 100, to: 100, look: (-32, 64)),
-        (from: 110, to: 400, hold: [Dig]),
-        (from: 401, to: 401, press: [Drill]),
-        (from: 410, to: 1000, hold: [Dig]),
-        // Sideways with the laser, walking after it.
-        (from: 1001, to: 1001, press: [Laser], look: (80, -64)),
-        (from: 1010, to: 1300, hold: [Dig, Right]),
-        (from: 1310, to: 1310, press: [Torch], look: (-112, -16)),
-        // Back to the shaft, into the air, and then up its wall.
-        (from: 1320, to: 1352, hold: [Left]),
-        (from: 1380, to: 1380, press: [Jump]),
-        (from: 1380, to: 1450, hold: [Jump]),
-        (from: 1451, to: 1800, hold: [Right]),
+        // Out of the pod, and a look at what it does.
+        (from: 340, to: 340, press: [Use]),
+        (from: 360, to: 360, press: [Page]),
+        (from: 380, to: 380, press: [Page]),
+        (from: 400, to: 400, command: Some((kind: 0, a: 0, b: 0))),
+        // A little way off, and straight down with the pickaxe.
+        (from: 410, to: 470, hold: [Right]),
+        (from: 480, to: 480, look: (-32, 64)),
+        (from: 490, to: 3000, hold: [Dig]),
+        // Up the shaft's left wall and back home.
+        (from: 3010, to: 3010, press: [Torch], look: (0, -64)),
+        (from: 3020, to: 3432, hold: [Left]),
+        // Everything goes to the ship, and it is paid.
+        (from: 3462, to: 3462, press: [Use]),
+        (from: 3492, to: 3492, press: [Use]),
     ],
 )
