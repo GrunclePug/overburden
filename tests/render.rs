@@ -7,7 +7,7 @@ use std::path::Path;
 use std::process::Command;
 
 /// A tick in the middle of the laser's tunnel.
-const TICK: &str = "1200";
+const TICK: &str = "3720";
 
 /// How far a channel may be off, for other versions of Mesa.
 const NEAR: u8 = 8;
