@@ -45,13 +45,13 @@ const STRIP: [i32; 4] = [30, 54, 58, 60];
 #[derive(Clone, Copy, Default)]
 struct Line {
     /// The number that shows.
-    shown: u32,
+    shown: u64,
     /// How far it has unfolded, from 0 to 1.
     open: f32,
     /// Ticks since it got more.
     since: u32,
     /// The number it is running down from, and for how many ticks.
-    roll: Option<(u32, u32)>,
+    roll: Option<(u64, u32)>,
 }
 
 /// A piece on its way to its row.
@@ -121,15 +121,12 @@ fn reached(game: &Mine) -> usize {
 
 impl Board {
     pub fn new(art: &Art, game: &Mine) -> Result<Self, ArtError> {
-        let name = |item: &Item| game.tiles.get(item.kind).name.clone();
-        let icons = game
-            .items
-            .iter()
-            .map(|item| art.sprite(&format!("item_{}", name(item))));
-        let kit = ["pick", "drill", "laser", "torch"];
+        let icons = game.items.iter();
+        let icons = icons.map(|(_, item)| art.sprite(&format!("item_{}", item.name)));
+        let kit = ["pick", "drill", "laser", "torch", "furnace"];
         // What a saved game already holds is nothing new.
-        let lines = game.items.iter().map(|item| {
-            let have = game.hold.get(&item.kind).copied().unwrap_or(0);
+        let lines = game.items.iter().map(|(id, _)| {
+            let have = game.hold.count(id);
             Line {
                 shown: have,
                 open: if have > 0 { 1.0 } else { 0.0 },
@@ -140,11 +137,16 @@ impl Board {
         Ok(Self {
             stuff: Stuff::new(art)?,
             icons: icons.collect::<Result<_, _>>()?,
-            colors: game.items.iter().map(|item| color(&name(item))).collect(),
+            colors: game
+                .items
+                .iter()
+                .map(|(_, item)| color(&item.name))
+                .collect(),
             grounds: game
                 .strata
                 .iter()
                 .map(|layer| ground(&game.tiles.get(layer.rock).name))
+                .chain([ground("made")])
                 .collect(),
             kit: kit
                 .iter()
@@ -208,17 +210,17 @@ impl Board {
             if event.noise == Noise::Dump {
                 self.full = 0;
             }
-            let found = |item: &Item| item.kind == event.kind;
-            let Some(item) = game.items.iter().position(found) else {
+            let Some((id, item)) = event.item.and_then(|id| Some((id, game.items.get(id)?))) else {
                 continue;
             };
             // Rock comes in all the time, so only finds make a show of it.
-            if event.noise != Noise::Collect || game.items[item].rock {
+            if event.noise != Noise::Collect || item.kind.rock {
                 continue;
             }
-            if game.items[item].worth >= 50 {
+            if item.kind.worth >= 50 {
                 self.glad = 70;
             }
+            let item = id.0 as usize;
             let before = match self.found {
                 Some((last, count, _)) if last == item => count,
                 _ => 0,
@@ -236,10 +238,10 @@ impl Board {
             flight.age += 1;
         }
         self.flights.retain(|flight| flight.age < FLIGHT);
-        for (i, line) in self.lines.iter_mut().enumerate() {
-            let have = game.hold.get(&game.items[i].kind).copied().unwrap_or(0);
+        for (i, ((id, _), line)) in game.items.iter().zip(&mut self.lines).enumerate() {
+            let have = game.hold.count(id);
             let flying = self.flights.iter().filter(|f| f.item == i).count();
-            let to = have.saturating_sub(u32::try_from(flying).unwrap_or(u32::MAX));
+            let to = have.saturating_sub(flying as u64);
             line.since = line.since.saturating_add(1);
             if to > line.shown {
                 line.since = 0;
@@ -250,7 +252,7 @@ impl Board {
             } else {
                 let (from, age) = line.roll.unwrap_or((line.shown, 0));
                 let left = 1.0 - ease((age + 1) as f32 / ROLL as f32);
-                let rolled = to + ((from - to) as f32 * left).round() as u32;
+                let rolled = to + ((from - to) as f32 * left).round() as u64;
                 line.shown = rolled.min(line.shown);
                 line.roll = (rolled > to).then_some((from, age + 1));
             }
@@ -410,9 +412,9 @@ impl Board {
         let mut rows = Vec::new();
         let mut shown = Vec::new();
         let dump = self.key(Act::Dump);
-        for (i, (item, line)) in game.items.iter().zip(&self.lines).enumerate() {
-            kg += item.kg * line.shown;
-            parts.push((self.colors[i], item.kg * line.shown));
+        for (i, ((_, item), line)) in game.items.iter().zip(&self.lines).enumerate() {
+            kg += item.weight * line.shown;
+            parts.push((self.colors[i], item.weight * line.shown));
             if line.open <= 0.0 {
                 continue;
             }
@@ -423,13 +425,13 @@ impl Board {
             let hop = HOP.get(line.since as usize / 2).copied().unwrap_or(0);
             rows.push(Row {
                 icon: self.icons[i],
-                name: self.options.names.then(|| item.name.clone()),
+                name: self.options.names.then(|| item.kind.label.clone()),
                 count: self.options.number(line.shown),
                 color: self.colors[i],
-                ground: self.grounds[item.layer],
+                ground: self.grounds[item.kind.layer.unwrap_or(self.grounds.len() - 1)],
                 open: line.open,
-                glow: glow.max(0.0) * if item.rock { 0.45 } else { 1.0 },
-                hop: if item.rock { 0 } else { hop },
+                glow: glow.max(0.0) * if item.kind.rock { 0.45 } else { 1.0 },
+                hop: if item.kind.rock { 0 } else { hop },
                 key: dump.clone().filter(|_| dirt).map(|key| (key, "dump")),
                 picked: dirt && (line.roll.is_some() || self.full > 0),
             });
@@ -537,7 +539,8 @@ impl Board {
             return;
         }
         let layer = layers - 1;
-        let Some(item) = game.items.iter().find(|item| item.layer == layer) else {
+        let first = |item: &Item| item.layer == Some(layer);
+        let Some((_, item)) = game.items.iter().find(|(_, item)| first(&item.kind)) else {
             return;
         };
         // Down from the top edge, and up again.
@@ -545,7 +548,7 @@ impl Board {
         let y = -40 + (54.0 * ease(near)).round() as i32;
         let middle = panel.canvas().size()[0] / 2;
         let depth = format!("{} m", game.strata[layer].from);
-        panel.news(middle, y, self.grounds[layer], &item.name, &depth);
+        panel.news(middle, y, self.grounds[layer], &item.kind.label, &depth);
     }
 
     /// Pieces on their way to the hold.
@@ -568,7 +571,12 @@ impl Board {
         {
             let head = game.body.pos - DVec2::new(0.0, OVERHEAD);
             let [x, y] = panel.canvas().at(view.to_screen(head));
-            let text = format!("+{count} {}", game.items[item].name);
+            let label = game
+                .items
+                .iter()
+                .nth(item)
+                .map(|(_, item)| &*item.kind.label);
+            let text = format!("+{count} {}", label.unwrap_or_default());
             let x = x - panel.canvas().width(&text) / 2;
             // It pops up, and drifts off when nothing follows.
             let rise = 4.0 * ease(ticks as f32 / 8.0) + 8.0 * ease((ticks as f32 - 30.0) / 30.0);

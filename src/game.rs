@@ -8,6 +8,8 @@ use oxel_core::{
     Action, Dump, DumpError, Game, GameState, InputFrame, SaveError, SaveFile, SaveKind, Sim,
     Snapshot, SoundEvent, SoundId, TICK_DT,
 };
+use oxel_inventory::ItemId;
+use oxel_inventory::container::{Container, Stack};
 use oxel_tiles::{
     Aim, Body, Dig, Digs, Edits, Grid, Kind, Legs, Shape, Steer, Stride, TilePos, TileSet, Tool,
     first_solid, in_the_way,
@@ -15,8 +17,9 @@ use oxel_tiles::{
 use ron::value::RawValue;
 use serde::{Deserialize, Serialize};
 
+use crate::base::{Base, IMPACT, LANDING, Machine};
 use crate::grass::Grass;
-use crate::items::{self, Item};
+use crate::items::{self, Items, Plan, Recipe};
 use crate::map::Seen;
 use crate::world::{self, SURFACE, Stratum, WIDTH};
 
@@ -31,7 +34,7 @@ const HEAL: u64 = 300;
 /// The most pieces that lie around. The oldest go first.
 const LITTER: usize = 400;
 /// How many kilograms the hold takes.
-const CAPACITY: u32 = 500;
+const CAPACITY: u64 = 500;
 
 /// How the robot moves at full power. Its treads climb bare walls.
 const LEGS: Legs = Legs {
@@ -59,9 +62,15 @@ const CELL: f64 = 0.1;
 
 /// The sound of the jets, which goes on for as long as they burn. It and the
 /// next follow those of [`Noise`] in the sound bank.
-pub const BURN: SoundId = SoundId(8);
+pub const BURN: SoundId = SoundId(17);
 /// The sound of the treads on a wall.
-pub const TREADS: SoundId = SoundId(9);
+pub const TREADS: SoundId = SoundId(18);
+/// The sound of a furnace at work.
+pub const FIRE: SoundId = SoundId(19);
+/// The sound of the pod charging the battery.
+pub const CHARGE: SoundId = SoundId(20);
+/// The sound of the pod falling from the sky.
+pub const FALL: SoundId = SoundId(21);
 
 /// What the player can do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -94,6 +103,14 @@ pub enum Act {
     Torches,
     /// Throw out all the dirt in the hold.
     Dump,
+    /// Open the window of the station nearby, or do the main thing in it.
+    Use,
+    /// Do the other thing in a station's window.
+    Other,
+    /// Turn to the next page of a station's window.
+    Page,
+    /// Take the furnaces.
+    Furnace,
 }
 
 impl Action for Act {
@@ -112,6 +129,10 @@ impl Action for Act {
         Self::Back,
         Self::Torches,
         Self::Dump,
+        Self::Use,
+        Self::Other,
+        Self::Page,
+        Self::Furnace,
     ];
 
     fn index(self) -> u32 {
@@ -126,6 +147,8 @@ pub enum Held {
     Tool(Tool),
     /// It can be placed and shines.
     Torch,
+    /// It is built from an item in the hold.
+    Machine(Machine),
 }
 
 const fn tool(power: f64, tier: u32) -> Held {
@@ -137,11 +160,12 @@ const fn tool(power: f64, tier: u32) -> Held {
 }
 
 /// What the robot has at hand: the tools, weakest first, and what it can place.
-pub const KIT: [(&str, Held); 4] = [
+pub const KIT: [(&str, Held); 5] = [
     ("Pickaxe", tool(3.0, 0)),
     ("Drill", tool(16.0, 1)),
     ("Laser", tool(160.0, 2)),
     ("Torch", Held::Torch),
+    ("Furnace", Held::Machine(Machine::Furnace)),
 ];
 
 /// Something that happened this tick, for sounds and particles.
@@ -153,6 +177,8 @@ pub struct Event {
     pub at: DVec2,
     /// The tile it happened to.
     pub kind: Kind,
+    /// The item it happened to, if any.
+    pub item: Option<ItemId>,
 }
 
 /// A kind of [`Event`]. Its number is that of the sound it makes.
@@ -174,13 +200,31 @@ pub enum Noise {
     Dump,
     /// The battery ran out.
     Empty,
+    /// A window opened or turned a page.
+    Open,
+    /// A window closed.
+    Close,
+    /// Items moved between the hold and a station.
+    Move,
+    /// Something was built in the workshop, placed or packed up.
+    Build,
+    /// A rocket left with goods.
+    Launch,
+    /// The goods were paid.
+    Paid,
+    /// The pod hit the ground.
+    Land,
+    /// A furnace finished a batch.
+    Made,
+    /// What was asked for can't be done.
+    Refuse,
 }
 
-/// A piece of a tile on its way to the robot.
+/// An item on the ground or on its way to the robot.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Drop {
-    /// What it is a piece of.
-    pub kind: Kind,
+    /// What it is.
+    pub item: ItemId,
     /// Where it is and how it moves.
     pub body: Body,
 }
@@ -192,7 +236,11 @@ pub struct Mine {
     /// The layers of the ground, from the top down.
     pub strata: Vec<Stratum>,
     /// What there is to carry, lowest tier first.
-    pub items: Vec<Item>,
+    pub items: Items,
+    /// What a furnace makes.
+    pub recipes: Vec<Recipe>,
+    /// What the pod's workshop builds.
+    pub plans: Vec<Plan>,
     /// The ground.
     pub grid: Grid,
     /// Tiles that are cut but not broken yet.
@@ -213,8 +261,10 @@ pub struct Mine {
     pub digging: bool,
     /// Pieces that lie around or fly to the robot.
     pub drops: Vec<Drop>,
-    /// How many pieces of each kind are in the hold.
-    pub hold: BTreeMap<Kind, u32>,
+    /// What the robot carries.
+    pub hold: Container,
+    /// The pod and the machines.
+    pub base: Base,
     /// Whether a piece near the robot didn't fit in the hold this tick.
     pub full: bool,
     /// The deepest it has been, in tiles below the grass.
@@ -226,12 +276,13 @@ pub struct Mine {
     /// Whether it runs on its RTG alone, until that has charged a cell.
     pub low: bool,
     /// How much money it has.
-    pub money: u32,
+    pub money: u64,
     /// What happened in the last tick.
     pub events: Vec<Event>,
     torch: Kind,
-    grass: Grass,
-    noise: oxel_tiles::Noise,
+    dirt: ItemId,
+    pub(crate) grass: Grass,
+    pub(crate) noise: oxel_tiles::Noise,
 }
 
 impl Mine {
@@ -254,24 +305,46 @@ impl Mine {
     }
 
     /// How many kilograms are in the hold.
-    pub fn kg(&self) -> u32 {
-        let kg = |item: &Item| item.kg * self.hold.get(&item.kind).copied().unwrap_or(0);
-        self.items.iter().map(kg).sum()
+    pub fn kg(&self) -> u64 {
+        self.hold.weight(&self.items)
     }
 
     /// How many kilograms the hold takes.
-    pub fn capacity(&self) -> u32 {
-        CAPACITY
+    pub fn capacity(&self) -> u64 {
+        self.hold.limit().unwrap_or(u64::MAX)
     }
 
     /// The share of the battery that the jets use in a second.
     fn burn(&self) -> f64 {
-        let load = f64::from(self.kg()) / f64::from(self.capacity());
+        let load = self.kg() as f64 / self.capacity() as f64;
         JETS * (1.0 + LOAD * load)
     }
 
-    fn say(&mut self, noise: Noise, at: DVec2, kind: Kind) {
-        self.events.push(Event { noise, at, kind });
+    pub(crate) fn say(&mut self, noise: Noise, at: DVec2, kind: Kind) {
+        self.events.push(Event {
+            noise,
+            at,
+            kind,
+            item: None,
+        });
+    }
+
+    /// Like [`Mine::say`], about an item.
+    pub(crate) fn say_item(&mut self, noise: Noise, at: DVec2, item: ItemId) {
+        let kind = self.items.get(item).and_then(|item| item.kind.tile);
+        self.events.push(Event {
+            noise,
+            at,
+            kind: kind.unwrap_or(Kind::AIR),
+            item: Some(item),
+        });
+    }
+
+    /// The item that a broken tile leaves, if any.
+    fn piece(&self, kind: Kind) -> Option<ItemId> {
+        let kind = self.grass.piece(kind);
+        let mut items = self.items.iter();
+        items.find_map(|(id, item)| (item.kind.tile == Some(kind)).then_some(id))
     }
 
     /// Moves the robot and runs its battery.
@@ -340,6 +413,12 @@ impl Mine {
             return;
         };
         let kind = self.grid.get(pos).map_or(Kind::AIR, |cell| cell.front);
+        if self.holds_up(pos) {
+            if tick.is_multiple_of(9) {
+                self.say(Noise::TooHard, pos.center(), kind);
+            }
+            return;
+        }
         let done = self
             .digs
             .dig(&mut self.grid, &self.tiles, pos, tool, TICK_DT, tick);
@@ -347,13 +426,12 @@ impl Mine {
         match done {
             Dig::Broke(kind) => {
                 self.say(Noise::Break, pos.center(), kind);
-                if kind != self.torch {
+                if let Some(item) = self.piece(kind) {
                     let mut body = Body::standing(pos.center(), DVec2::splat(0.5));
                     // Each tile throws its piece its own way.
                     let throw = oxel_tiles::Noise::new(tick).unit(pos.x, pos.y) - 0.5;
                     body.vel = DVec2::new(throw * 8.0, -6.0);
-                    let kind = self.grass.piece(kind);
-                    self.drops.push(Drop { kind, body });
+                    self.drops.push(Drop { item, body });
                 }
             }
             Dig::Cut(_) if beat => self.say(Noise::Hit, pos.center(), kind),
@@ -366,6 +444,9 @@ impl Mine {
     /// free and there is something to hang it on.
     pub fn spot(&self) -> Option<TilePos> {
         let pos = self.pointed()?;
+        if self.base.stations.iter().any(|station| station.covers(pos)) {
+            return None;
+        }
         let cell = self.grid.get(pos)?;
         // A wall holds it, or a tile beside it.
         let hangs = cell.back != Kind::AIR
@@ -384,29 +465,26 @@ impl Mine {
 
     /// Throws out the dirt, for good.
     fn dump_dirt(&mut self) {
-        if self.hold.remove(&self.grass.dirt).is_some() {
-            self.say(Noise::Dump, self.body.pos, self.grass.dirt);
+        let count = self.hold.count(self.dirt);
+        if count > 0 && self.hold.take(self.dirt, count).is_ok() {
+            self.say_item(Noise::Dump, self.body.pos, self.dirt);
         }
     }
 
     fn collect(&mut self) {
         let to = self.body.pos;
-        let mut room = self.capacity().saturating_sub(self.kg());
         self.full = false;
         let mut drops = std::mem::take(&mut self.drops);
         drops.retain_mut(|drop| {
             let way = to - drop.body.pos;
             let far = way.length();
             let near = far < PULL;
-            let item = self.items.iter().find(|item| item.kind == drop.kind);
-            let kg = item.map_or(0, |item| item.kg);
+            let one = Stack::new(drop.item, 1);
             // What doesn't fit stays on the ground until it does.
-            self.full |= near && kg > room;
-            let fits = kg <= room;
-            if fits && far < 0.9 {
-                room -= kg;
-                *self.hold.entry(drop.kind).or_default() += 1;
-                self.say(Noise::Collect, drop.body.pos, drop.kind);
+            let fits = self.hold.room(&self.items, &one) > 0;
+            self.full |= near && !fits;
+            if fits && far < 0.9 && self.hold.put(&self.items, one).is_ok() {
+                self.say_item(Noise::Collect, drop.body.pos, drop.item);
                 return false;
             }
             if fits && near {
@@ -448,10 +526,16 @@ impl Game for Mine {
         let x = i32::from(WIDTH) / 2;
         let top = world::surface(noise, x);
         let feet = DVec2::new(f64::from(x), f64::from(top) - 3.0);
-        Ok(Self {
+        let items = items::items(&tiles, &strata)?;
+        let recipes = items::recipes(&items)?;
+        let mut game = Self {
             torch: world::kind(&tiles, "torch")?,
             grass: Grass::new(&tiles)?,
-            items: items::items(&tiles, &strata)?,
+            dirt: items::item(&items, "dirt")?,
+            plans: items::plans(&items)?,
+            base: Base::default(),
+            recipes,
+            items,
             strata,
             noise,
             grid,
@@ -465,7 +549,7 @@ impl Game for Mine {
             target: None,
             digging: false,
             drops: Vec::new(),
-            hold: BTreeMap::new(),
+            hold: Container::loose(Some(CAPACITY)),
             full: false,
             deepest: 0,
             seen: Seen::default(),
@@ -473,7 +557,9 @@ impl Game for Mine {
             low: false,
             money: 0,
             events: Vec::new(),
-        })
+        };
+        game.put_pod(LANDING);
+        Ok(game)
     }
 
     fn tick(
@@ -484,7 +570,17 @@ impl Game for Mine {
     ) -> anyhow::Result<()> {
         self.events.clear();
         self.aim.turn(input.look);
-        let take = [Act::Pick, Act::Drill, Act::Laser, Act::Torches];
+        if self.land() {
+            self.seen.look(TilePos::at(self.body.pos));
+            return Ok(());
+        }
+        let take = [
+            Act::Pick,
+            Act::Drill,
+            Act::Laser,
+            Act::Torches,
+            Act::Furnace,
+        ];
         if let Some(index) = take.into_iter().position(|act| input.pressed(act)) {
             self.held = index;
         }
@@ -510,6 +606,8 @@ impl Game for Mine {
             }
             Held::Torch if input.pressed(Act::Dig) => self.place(self.torch),
             Held::Torch => {}
+            Held::Machine(machine) if input.pressed(Act::Dig) => self.erect(machine),
+            Held::Machine(_) => {}
         }
         self.digs.heal(sim.tick.0, HEAL);
         if input.pressed(Act::Torch) {
@@ -518,6 +616,8 @@ impl Game for Mine {
         if input.pressed(Act::Dump) {
             self.dump_dirt();
         }
+        self.desk(input);
+        self.run_base();
         self.collect();
         self.grass.grow(&mut self.grid, &self.tiles, &mut sim.rng);
         Ok(())
@@ -532,17 +632,27 @@ impl Game for Mine {
             out.sounds.push(SoundEvent::at(sound, place(event.at)));
         }
         let rolls = self.stride.wall != 0 && self.body.vel.y != 0.0;
-        for (sound, on) in [(BURN, self.stride.flying), (TREADS, rolls)] {
+        let falls = self.base.landing > IMPACT;
+        for (sound, on) in [
+            (BURN, self.stride.flying),
+            (TREADS, rolls),
+            (CHARGE, self.base.charging),
+            (FALL, falls),
+        ] {
             if on {
                 let here = place(self.body.feet());
                 out.ambience.push(SoundEvent::at(sound, here));
             }
         }
+        for station in self.base.stations.iter().filter(|station| station.works()) {
+            let here = place(station.middle());
+            out.ambience.push(SoundEvent::at(FIRE, here));
+        }
     }
 
     const SAVES: Option<SaveKind> = Some(SaveKind {
         game: "overburden",
-        version: 2,
+        version: 3,
     });
 
     fn save(&self, _: &Sim, out: &mut GameState) -> Result<(), SaveError> {
@@ -550,6 +660,9 @@ impl Game for Mine {
         // so their names come along.
         let names: Vec<&str> = self.tiles.iter().map(|(_, def)| &*def.name).collect();
         out.put("tiles", &names)?;
+        // So do those of the items.
+        let names: Vec<&str> = self.items.iter().map(|(_, item)| &*item.name).collect();
+        out.put("items", &names)?;
         out.put("edits", &self.grid.edits())?;
         out.put("digs", &self.digs)?;
         out.put("body", &self.body)?;
@@ -559,6 +672,7 @@ impl Game for Mine {
         out.put("held", KIT[self.held].0)?;
         out.put("drops", &self.drops)?;
         out.put("hold", &self.hold)?;
+        out.put("base", &self.base)?;
         out.put("deepest", &self.deepest)?;
         out.put("seen", &self.seen.rows())?;
         out.put("power", &self.power)?;
@@ -595,23 +709,64 @@ impl Game for Mine {
         let held: String = state.get("held")?;
         game.held = KIT.iter().position(|(name, _)| *name == held).unwrap_or(0);
         game.drops = state.get("drops")?;
-        for drop in &mut game.drops {
-            drop.kind = now(drop.kind)?;
+        let names: Vec<String> = state.get("items")?;
+        let item = |id: ItemId| game.items.find(names.get(id.0 as usize)?);
+        game.drops.retain_mut(|drop| {
+            let now = item(drop.item);
+            drop.item = now.unwrap_or(drop.item);
+            now.is_some()
+        });
+        game.hold = state.get("hold")?;
+        game.hold.renumber(item);
+        game.base = state.get("base")?;
+        for station in &mut game.base.stations {
+            station.store.renumber(item);
         }
-        let hold: BTreeMap<Kind, u32> = state.get("hold")?;
-        game.hold = hold
-            .into_iter()
-            .map(|(kind, count)| Ok((now(kind)?, count)))
-            .collect::<anyhow::Result<_>>()?;
         game.deepest = state.get("deepest")?;
         game.seen = Seen::from_rows(&state.get::<Vec<String>>("seen")?)?;
         game.power = state.get("power")?;
         game.low = state.get("low")?;
         game.money = state.get("money")?;
+        if game.base.stations.is_empty() {
+            game.put_pod(0);
+            game.step_out();
+        }
         Ok(game)
     }
 
     fn migrate(save: &mut SaveFile) -> Result<(), SaveError> {
+        if save.version == 2 {
+            // It had no pod, and counted pieces by their kind of tile. Those
+            // had the names that the items have now.
+            let mut items = raw("[]");
+            for (name, value) in &mut save.state {
+                match name.as_str() {
+                    "tiles" => items.clone_from(value),
+                    "drops" => *value = raw(&value.get_ron().replace("kind:", "item:")),
+                    "hold" => {
+                        let old: BTreeMap<ItemId, u64> =
+                            ron::from_str(value.get_ron()).map_err(|source| {
+                                SaveError::Deserialize {
+                                    name: name.clone(),
+                                    source: Box::new(source),
+                                }
+                            })?;
+                        let slot = |(ItemId(item), count)| {
+                            format!("(stack: Some((item: ({item}), count: {count}))),")
+                        };
+                        let slots: String = old.into_iter().map(slot).collect();
+                        *value = raw(&format!(
+                            "(slots: [{slots}], loose: true, limit: Some({CAPACITY}))"
+                        ));
+                    }
+                    _ => {}
+                }
+            }
+            save.state.push(("items".to_owned(), items));
+            save.state.push(("base".to_owned(), raw("()")));
+            save.version = 3;
+            return Ok(());
+        }
         if save.version == 1 {
             // It had ladders, which leave open space, and no low power. What
             // was in hand was a number.
@@ -635,7 +790,7 @@ impl Game for Mine {
         Err(SaveError::NoMigration {
             game: save.game.clone(),
             found: save.version,
-            supported: 2,
+            supported: 3,
         })
     }
 
@@ -646,6 +801,8 @@ impl Game for Mine {
         out.resource("power", &self.power)?;
         out.resource("held", &self.held)?;
         out.resource("hold", &self.hold)?;
+        out.resource("money", &self.money)?;
+        out.resource("base", &self.base)?;
         out.resource("deepest", &self.deepest)?;
         out.resource("drops", &self.drops)?;
         out.resource("digs", &self.digs)?;

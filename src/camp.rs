@@ -1,0 +1,435 @@
+//! Life at the pod: landing, charging, selling, storing, building and the
+//! machines' work.
+
+use oxel_core::{InputFrame, TICK_DT};
+use oxel_inventory::ItemId;
+use oxel_inventory::container::Stack;
+use oxel_tiles::glam::DVec2;
+use oxel_tiles::{Body, Grid, Kind, Shape, TilePos, TileSet};
+
+use crate::base::{BURN, Desk, FLIGHT, FUEL, IMPACT, Machine, OUT, Order, Page, Rocket, Station};
+use crate::game::{Act, Drop, Mine, Noise};
+use crate::world::{self, WIDTH};
+
+/// How far from a station's edge the robot reaches it, in tiles.
+const NEAR: f64 = 1.5;
+/// How far it may go before the window closes.
+const LEAVE: f64 = 3.5;
+/// The share of the battery that the pod charges in a second.
+const CHARGER: f64 = 0.25;
+/// How far the robot is from where it places a machine, at most, in tiles.
+const ARM: f64 = 7.0;
+
+/// How far a point is from a station's edge, in tiles.
+fn gap(station: &Station, from: DVec2) -> f64 {
+    let [w, h] = station.machine.size();
+    let min = DVec2::new(f64::from(station.at.x), f64::from(station.at.y));
+    let max = min + DVec2::new(f64::from(w), f64::from(h));
+    from.distance(from.clamp(min, max))
+}
+
+/// Clears room for a machine with its top left tile at `at`, with solid ground
+/// below it.
+fn level(grid: &mut Grid, tiles: &TileSet, at: TilePos, size: [i32; 2], ground: Kind) {
+    let [w, h] = size;
+    for x in 0..w {
+        for y in 0..h {
+            grid.set_front(at.offset(x, y), Kind::AIR);
+        }
+        for y in h..h + 3 {
+            let pos = at.offset(x, y);
+            if !grid.solid(tiles, pos) {
+                grid.set_front(pos, ground);
+            }
+        }
+    }
+}
+
+impl Mine {
+    /// Where the pod stands: in the middle of the world, on the highest ground
+    /// below it.
+    fn pad(&self) -> TilePos {
+        let [w, h] = Machine::Pod.size();
+        let x = i32::from(WIDTH) / 2 - w / 2;
+        let tops = (x..x + w).map(|x| world::surface(self.noise, x));
+        let top = tops.min().unwrap_or(world::SURFACE);
+        TilePos { x, y: top - h }
+    }
+
+    /// Puts the pod on its pad. `landing` is how long it takes to get there.
+    pub(crate) fn put_pod(&mut self, landing: u32) {
+        let at = self.pad();
+        let dirt = self.grass.dirt;
+        level(&mut self.grid, &self.tiles, at, Machine::Pod.size(), dirt);
+        let pod = Station::new(Machine::Pod, at, &self.items, &self.recipes);
+        self.base.stations.insert(0, pod);
+        self.base.landing = landing;
+    }
+
+    /// Moves the robot to the pod's hatch if the pod's ground is where it was.
+    pub(crate) fn step_out(&mut self) {
+        let free = self.body.fits(&self.grid, &self.tiles, DVec2::ZERO);
+        if !free && let Some(pod) = self.base.stations.first() {
+            let foot = pod.foot() - DVec2::new(0.0, 0.01);
+            self.body = Body::standing(foot, self.body.half * 2.0);
+        }
+    }
+
+    /// Whether the robot is still in the pod.
+    pub fn landing(&self) -> bool {
+        self.base.landing > 0
+    }
+
+    /// Brings the pod down. Returns whether the robot is still in it.
+    pub(crate) fn land(&mut self) -> bool {
+        if self.base.landing == 0 {
+            return false;
+        }
+        self.base.landing -= 1;
+        let Some(pod) = self.base.stations.first() else {
+            return false;
+        };
+        let foot = pod.foot();
+        // It gets out of the hatch.
+        let half = self.body.half;
+        self.body = Body::standing(foot - DVec2::new(0.0, 0.01), half * 2.0);
+        if self.base.landing == IMPACT {
+            self.say(Noise::Land, foot, self.grass.dirt);
+        }
+        self.base.landing > 0
+    }
+
+    /// The station that Use would open, if the robot is at one.
+    pub fn nearby(&self) -> Option<usize> {
+        if self.landing() {
+            return None;
+        }
+        let from = self.body.pos;
+        let gaps = self.base.stations.iter().map(|station| gap(station, from));
+        let near = gaps.enumerate().filter(|&(_, gap)| gap <= NEAR);
+        // The one whose middle is nearest, since small ones stand by large ones.
+        near.min_by(|&(a, _), &(b, _)| {
+            let far = |i: usize| self.base.stations[i].middle().distance(from);
+            far(a).total_cmp(&far(b))
+        })
+        .map(|(index, _)| index)
+    }
+
+    /// Whether a station stands on this tile, which keeps it from being dug.
+    pub fn holds_up(&self, pos: TilePos) -> bool {
+        self.base.stations.iter().any(|s| s.stands_on(pos))
+    }
+
+    /// Where the machine in hand would go, by its top left tile, and whether it
+    /// can. It sits on the ground under the pointer.
+    pub fn site(&self, machine: Machine) -> (TilePos, bool) {
+        let [w, h] = machine.size();
+        let aim = TilePos::at(self.body.pos + self.aim.offset());
+        let mut at = aim.offset(-(w / 2), 1 - h);
+        let solid = |pos| self.grid.shape(&self.tiles, pos) != Shape::Open;
+        let carried = |at: TilePos| (0..w).all(|x| solid(at.offset(x, h)));
+        // It drops a little way to the ground.
+        for _ in 0..4 {
+            if carried(at) || (0..w).any(|x| solid(at.offset(x, h - 1))) {
+                break;
+            }
+            at = at.offset(0, 1);
+        }
+        let free = |pos: TilePos| {
+            let empty = (self.grid.get(pos)).is_some_and(|cell| cell.front == Kind::AIR);
+            empty && !self.base.stations.iter().any(|s| s.covers(pos))
+        };
+        let open = (0..w).all(|x| (0..h).all(|y| free(at.offset(x, y))));
+        let middle = DVec2::new(
+            f64::from(at.x) + f64::from(w) / 2.0,
+            f64::from(at.y) + f64::from(h) / 2.0,
+        );
+        let near = middle.distance(self.body.pos) <= ARM;
+        (at, open && near && carried(at))
+    }
+
+    /// The item that placing a machine takes.
+    pub fn kit(&self, machine: Machine) -> Option<ItemId> {
+        let mut items = self.items.iter();
+        items.find_map(|(id, item)| (item.kind.builds == Some(machine)).then_some(id))
+    }
+
+    /// Places the machine in hand.
+    pub(crate) fn erect(&mut self, machine: Machine) {
+        let (at, fits) = self.site(machine);
+        let paid = fits
+            && self
+                .kit(machine)
+                .is_some_and(|kit| self.hold.take(kit, 1).is_ok());
+        let station = Station::new(machine, at, &self.items, &self.recipes);
+        let middle = station.middle();
+        if paid {
+            self.base.stations.push(station);
+        }
+        let noise = if paid { Noise::Build } else { Noise::Refuse };
+        self.say(noise, middle, Kind::AIR);
+    }
+
+    /// Does what the keys and the mouse ask of the windows.
+    pub(crate) fn desk(&mut self, input: &InputFrame<Act>) {
+        if let Some(desk) = self.base.desk {
+            let near = |station: &Station| gap(station, self.body.pos) <= LEAVE;
+            if !self.base.stations.get(desk.station).is_some_and(near) {
+                self.order(Order::Close);
+            }
+        }
+        let order = match self.base.desk {
+            None => {
+                if input.pressed(Act::Use)
+                    && let Some(station) = self.nearby()
+                {
+                    self.base.desk = Some(Desk {
+                        station,
+                        page: Page::default(),
+                        plan: 0,
+                    });
+                    self.say(Noise::Open, self.body.pos, Kind::AIR);
+                }
+                None
+            }
+            Some(desk) => {
+                let pod = self.base.opened().map(|s| s.machine) == Some(Machine::Pod);
+                let turn = Page::ALL[(desk.page as usize + 1) % Page::ALL.len()];
+                if input.pressed(Act::Use) {
+                    Some(match desk.page {
+                        Page::Sell if pod => Order::SellAll,
+                        Page::Build if pod => Order::Build(desk.plan),
+                        _ => Order::PutAll,
+                    })
+                } else if input.pressed(Act::Other) {
+                    let some = !pod || desk.page == Page::Store;
+                    some.then_some(Order::TakeAll)
+                } else if input.pressed(Act::Page) && pod {
+                    Some(Order::Turn(turn))
+                } else {
+                    None
+                }
+            }
+        };
+        let said = input.command.and_then(Order::read);
+        for order in [order, said].into_iter().flatten() {
+            self.order(order);
+        }
+    }
+
+    /// Follows an order in the window that is open.
+    fn order(&mut self, order: Order) {
+        let Some(mut desk) = self.base.desk else {
+            return;
+        };
+        let Some(station) = self.base.stations.get_mut(desk.station) else {
+            self.base.desk = None;
+            return;
+        };
+        let pod = station.machine == Machine::Pod;
+        let items = &self.items;
+        let done = match order {
+            Order::Close => {
+                self.base.desk = None;
+                self.say(Noise::Close, self.body.pos, Kind::AIR);
+                return;
+            }
+            Order::Turn(page) => {
+                desk.page = page;
+                self.base.desk = Some(desk);
+                pod.then_some(Noise::Open)
+            }
+            Order::Pick(plan) => {
+                desk.plan = plan.min(self.plans.len().saturating_sub(1));
+                self.base.desk = Some(desk);
+                pod.then_some(Noise::Move)
+            }
+            Order::Put(item) => {
+                let moved = self.hold.move_to(items, &mut station.store, item, u64::MAX);
+                (moved > 0).then_some(Noise::Move)
+            }
+            Order::PutAll => {
+                let moved = self.hold.move_all(items, &mut station.store);
+                (moved > 0).then_some(Noise::Move)
+            }
+            Order::Take(item) => {
+                let moved = station.store.move_to(items, &mut self.hold, item, u64::MAX);
+                (moved > 0).then_some(Noise::Move)
+            }
+            Order::TakeAll if pod => {
+                let moved = station.store.move_all(items, &mut self.hold);
+                (moved > 0).then_some(Noise::Move)
+            }
+            Order::TakeAll => {
+                let made = station.store.get(OUT).map(|stack| stack.item);
+                let moved = made.map_or(0, |item| {
+                    station.store.move_to(items, &mut self.hold, item, u64::MAX)
+                });
+                (moved > 0).then_some(Noise::Move)
+            }
+            Order::Sell(item) => {
+                let sold = pod && self.sell(Some(item));
+                sold.then_some(Noise::Launch)
+            }
+            Order::SellAll => {
+                let sold = pod && self.sell(None);
+                sold.then_some(Noise::Launch)
+            }
+            Order::Build(plan) => {
+                let built = pod && self.build(plan);
+                built.then_some(Noise::Build)
+            }
+            Order::PackUp => {
+                let packed = !pod && self.pack_up(desk.station);
+                packed.then_some(Noise::Build)
+            }
+        };
+        self.say(done.unwrap_or(Noise::Refuse), self.body.pos, Kind::AIR);
+    }
+
+    /// What everything in the hold sells for.
+    pub fn price(&self) -> u64 {
+        let price = |stack: &Stack| self.worth(stack.item).saturating_mul(stack.count);
+        self.hold.stacks().map(price).fold(0, u64::saturating_add)
+    }
+
+    /// What one of an item sells for.
+    pub fn worth(&self, item: ItemId) -> u64 {
+        self.items.get(item).map_or(0, |item| item.kind.worth)
+    }
+
+    /// Sells an item, or everything that is worth something.
+    fn sell(&mut self, item: Option<ItemId>) -> bool {
+        let sold: Vec<Stack> = self
+            .hold
+            .stacks()
+            .filter(|stack| item.is_none_or(|item| item == stack.item))
+            .filter(|stack| self.worth(stack.item) > 0)
+            .copied()
+            .collect();
+        for stack in &sold {
+            if self.hold.take(stack.item, stack.count).is_ok() {
+                let price = self.worth(stack.item).saturating_mul(stack.count);
+                self.base.waiting = self.base.waiting.saturating_add(price);
+            }
+        }
+        !sold.is_empty()
+    }
+
+    /// Builds a plan into the hold, with what is in the hold and the pod.
+    fn build(&mut self, plan: usize) -> bool {
+        let Some(plan) = self.plans.get(plan) else {
+            return false;
+        };
+        let Some(pod) = self.base.stations.first_mut() else {
+            return false;
+        };
+        let (mut hold, mut store) = (self.hold.clone(), pod.store.clone());
+        for &(item, count) in &plan.takes {
+            let carried = hold.count(item).min(count);
+            if hold.take(item, carried).is_err() || store.take(item, count - carried).is_err() {
+                return false;
+            }
+        }
+        if hold.put(&self.items, Stack::new(plan.makes, 1)).is_err() {
+            return false;
+        }
+        (self.hold, pod.store) = (hold, store);
+        true
+    }
+
+    /// How many of an item the workshop can use: in the hold and in the pod.
+    pub fn supply(&self, item: ItemId) -> u64 {
+        let pod = self.base.stations.first();
+        self.hold.count(item) + pod.map_or(0, |pod| pod.store.count(item))
+    }
+
+    /// Takes a machine down. What doesn't fit in the hold falls to the ground.
+    fn pack_up(&mut self, index: usize) -> bool {
+        let station = self.base.stations.remove(index);
+        self.base.desk = None;
+        let kit = self.kit(station.machine).map(|kit| Stack::new(kit, 1));
+        let inside = station.store.stacks().copied();
+        for stack in kit.into_iter().chain(inside) {
+            let left = stack.count - self.hold.put_some(&self.items, stack);
+            for _ in 0..left {
+                let body = Body::standing(station.middle(), DVec2::splat(0.5));
+                let item = stack.item;
+                self.drops.push(Drop { item, body });
+            }
+        }
+        true
+    }
+
+    /// Everything that goes on by itself: machines, the charger and rockets.
+    pub(crate) fn run_base(&mut self) {
+        let mut made = Vec::new();
+        for station in &mut self.base.stations {
+            if station.machine != Machine::Furnace {
+                continue;
+            }
+            let recipe = station.recipe(&self.recipes).copied();
+            let ready = recipe.filter(|recipe| {
+                let takes = recipe.takes;
+                let batch = Stack::new(recipe.makes.0, recipe.makes.1);
+                station.store.count(takes.0) >= takes.1
+                    && station.store.can_make(&self.items, &[batch])
+            });
+            if ready.is_some() && station.heat == 0 && station.store.take_from(FUEL, 1).is_some() {
+                station.heat = BURN;
+            }
+            let hot = station.heat > 0;
+            // A fire goes on burning when there is nothing to do.
+            station.heat = station.heat.saturating_sub(1);
+            match ready {
+                Some(recipe) if hot => {
+                    station.done += 1;
+                    if station.done >= recipe.ticks {
+                        station.done = 0;
+                        let (item, count) = recipe.takes;
+                        let batch = Stack::new(recipe.makes.0, recipe.makes.1);
+                        if station.store.take(item, count).is_ok()
+                            && station.store.make(&self.items, batch).is_ok()
+                        {
+                            made.push((station.middle(), batch.item));
+                        }
+                    }
+                }
+                Some(_) => {}
+                None => station.done = 0,
+            }
+        }
+        for (at, item) in made {
+            self.say_item(Noise::Made, at, item);
+        }
+        self.charge();
+        self.fly_rocket();
+    }
+
+    fn charge(&mut self) {
+        let pod = self.base.stations.first();
+        let near = pod.is_some_and(|pod| gap(pod, self.body.pos) <= NEAR);
+        self.base.charging = near && self.power < 1.0 && !self.stride.flying;
+        if self.base.charging {
+            self.power = (self.power + CHARGER * TICK_DT).min(1.0);
+        }
+    }
+
+    fn fly_rocket(&mut self) {
+        match &mut self.base.rocket {
+            Some(rocket) => {
+                rocket.age += 1;
+                if rocket.age >= FLIGHT {
+                    self.money = self.money.saturating_add(rocket.money);
+                    self.base.rocket = None;
+                    self.say(Noise::Paid, self.body.pos, Kind::AIR);
+                }
+            }
+            None if self.base.waiting > 0 => {
+                let money = std::mem::take(&mut self.base.waiting);
+                self.base.rocket = Some(Rocket { age: 0, money });
+            }
+            None => {}
+        }
+    }
+}

@@ -32,7 +32,7 @@ const AUTOSAVES: [u32; 5] = [0, 1, 5, 10, 30];
 /// The menu's sounds, which follow the game's in the sound bank.
 #[derive(Clone, Copy)]
 enum Noise {
-    Move = 10,
+    Move = 22,
     Pick,
     Back,
 }
@@ -40,7 +40,7 @@ enum Noise {
 const SAMPLE: u32 = overburden::game::Noise::Break as u32;
 
 /// The actions in the order the player reads them.
-const ACTS: [(Act, &str); 14] = [
+const ACTS: [(Act, &str); 18] = [
     (Act::Left, "Move left"),
     (Act::Right, "Move right"),
     (Act::Up, "Climb up a wall"),
@@ -49,10 +49,14 @@ const ACTS: [(Act, &str); 14] = [
     (Act::Dig, "Dig or place"),
     (Act::Torch, "Place a torch"),
     (Act::Dump, "Dump dirt"),
+    (Act::Use, "Open, or the main button"),
+    (Act::Other, "The second button"),
+    (Act::Page, "Next page of a window"),
     (Act::Pick, "Take the pickaxe"),
     (Act::Drill, "Take the drill"),
     (Act::Laser, "Take the laser"),
     (Act::Torches, "Take the torches"),
+    (Act::Furnace, "Take the furnaces"),
     (Act::Next, "Next tool"),
     (Act::Back, "Previous tool"),
 ];

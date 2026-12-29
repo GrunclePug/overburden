@@ -85,6 +85,7 @@ pub fn ground(name: &str) -> Ground {
         "dirt" => (0x6f4a2c, 0x3a2415),
         "deepstone" => (0x53658c, 0x252f47),
         "granite" => (0x834d5f, 0x2c1720),
+        "made" => (0x5c3628, 0x24120d),
         _ => (0x868d9c, 0x3f434f),
     };
     Ground {
@@ -522,11 +523,11 @@ impl<'a> Panel<'a> {
     }
 
     /// A bar filled with `(colour, amount)` parts out of `most`.
-    pub fn bar(&mut self, x: i32, y: i32, w: i32, parts: &[(u32, u32)], most: u32, full: bool) {
+    pub fn bar(&mut self, x: i32, y: i32, w: i32, parts: &[(u32, u64)], most: u64, full: bool) {
         const TALL: i32 = 9;
         self.well(x, y, w, TALL, PIT);
-        let place = |amount: u32| {
-            let share = f64::from(amount) / f64::from(most.max(1));
+        let place = |amount: u64| {
+            let share = amount as f64 / most.max(1) as f64;
             (share.min(1.0) * f64::from(w)).round() as i32
         };
         let mut sum = 0;

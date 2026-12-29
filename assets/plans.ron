@@ -1,0 +1,4 @@
+// What the pod's workshop builds, and what each one costs.
+[
+    (makes: "furnace", about: "Burns coal to make bricks and bars", takes: [("stone", 60), ("coal", 10)]),
+]

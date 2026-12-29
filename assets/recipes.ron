@@ -1,0 +1,7 @@
+// What a furnace makes. `seconds` is how long one batch takes at full heat.
+[
+    (takes: ("dirt", 4), makes: ("brick", 1), seconds: 2.0),
+    (takes: ("copper", 2), makes: ("copper_bar", 1), seconds: 3.0),
+    (takes: ("iron", 2), makes: ("iron_bar", 1), seconds: 5.0),
+    (takes: ("gold", 2), makes: ("gold_bar", 1), seconds: 6.0),
+]

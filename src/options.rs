@@ -74,7 +74,7 @@ impl Options {
     }
 
     /// A number as the player wants it.
-    pub fn number(&self, number: u32) -> String {
+    pub fn number(&self, number: u64) -> String {
         if self.short {
             short(number)
         } else {
@@ -84,7 +84,7 @@ impl Options {
 }
 
 /// A number with a comma after every three digits.
-pub fn commas(number: u32) -> String {
+pub fn commas(number: u64) -> String {
     let digits = number.to_string();
     let mut text = String::new();
     for (i, digit) in digits.chars().enumerate() {
@@ -97,7 +97,7 @@ pub fn commas(number: u32) -> String {
 }
 
 /// A number in three digits and a letter, once it has five.
-fn short(number: u32) -> String {
+fn short(number: u64) -> String {
     let (unit, letter) = match number {
         0..10_000 => return commas(number),
         10_000..1_000_000 => (1000, 'k'),

@@ -32,14 +32,18 @@ const BINDINGS: &[(Input, Act)] = &[
     (Input::Key(KeyCode::Digit2), Act::Drill),
     (Input::Key(KeyCode::Digit3), Act::Laser),
     (Input::Key(KeyCode::Digit4), Act::Torches),
+    (Input::Key(KeyCode::Digit5), Act::Furnace),
     (Input::Key(KeyCode::KeyX), Act::Dump),
+    (Input::Key(KeyCode::KeyE), Act::Use),
+    (Input::Key(KeyCode::KeyR), Act::Other),
+    (Input::Key(KeyCode::Tab), Act::Page),
     (Input::Wheel(false), Act::Next),
     (Input::Wheel(true), Act::Back),
 ];
 
-/// Sounds as recipes: those of [`overburden::game::Noise`], the two loops that
+/// Sounds as recipes: those of [`overburden::game::Noise`], the loops that
 /// follow them there, and the menu's.
-const SOUNDS: [&str; 13] = [
+const SOUNDS: [&str; 25] = [
     // Hit
     "Synth(seconds: 0.07, gain: 0.35, layers: [
         Layer(source: Noise(seed: 3), envelope: Envelope(attack: 0.001, hold: 0.0, release: 0.06), lowpass: Some(1500.0)),
@@ -79,6 +83,54 @@ const SOUNDS: [&str; 13] = [
         Layer(source: Sine(hz: 330.0, end_hz: Some(70.0)), envelope: Envelope(attack: 0.004, hold: 0.08, release: 0.4)),
         Layer(source: Noise(seed: 21), envelope: Envelope(attack: 0.002, hold: 0.02, release: 0.2), gain: 0.4, lowpass: Some(1200.0)),
     ])",
+    // Open
+    "Synth(seconds: 0.16, gain: 0.3, layers: [
+        Layer(source: Sine(hz: 300.0, end_hz: Some(520.0)), envelope: Envelope(attack: 0.004, hold: 0.03, release: 0.12)),
+        Layer(source: Noise(seed: 51), envelope: Envelope(attack: 0.002, hold: 0.01, release: 0.1), gain: 0.4, lowpass: Some(1800.0)),
+    ])",
+    // Close
+    "Synth(seconds: 0.14, gain: 0.28, layers: [
+        Layer(source: Sine(hz: 500.0, end_hz: Some(260.0)), envelope: Envelope(attack: 0.003, hold: 0.02, release: 0.11)),
+        Layer(source: Noise(seed: 52), envelope: Envelope(attack: 0.002, hold: 0.01, release: 0.08), gain: 0.4, lowpass: Some(1500.0)),
+    ])",
+    // Move
+    "Synth(seconds: 0.12, gain: 0.32, layers: [
+        Layer(source: Noise(seed: 53), envelope: Envelope(attack: 0.002, hold: 0.02, release: 0.09), lowpass: Some(2400.0)),
+        Layer(source: Sine(hz: 240.0, end_hz: Some(300.0)), envelope: Envelope(attack: 0.002, hold: 0.02, release: 0.08), gain: 0.6),
+    ])",
+    // Build
+    "Synth(seconds: 0.4, gain: 0.45, layers: [
+        Layer(source: Sine(hz: 150.0, end_hz: Some(70.0)), envelope: Envelope(attack: 0.001, hold: 0.03, release: 0.2)),
+        Layer(source: Sine(hz: 980.0, end_hz: Some(940.0)), envelope: Envelope(attack: 0.001, hold: 0.02, release: 0.3), gain: 0.35),
+        Layer(source: Noise(seed: 54), envelope: Envelope(attack: 0.001, hold: 0.02, release: 0.12), gain: 0.7, lowpass: Some(2600.0)),
+    ])",
+    // Launch
+    "Synth(seconds: 2.2, gain: 0.5, layers: [
+        Layer(source: Noise(seed: 55), envelope: Envelope(attack: 0.12, hold: 0.5, release: 1.5), lowpass: Some(800.0)),
+        Layer(source: Noise(seed: 56), envelope: Envelope(attack: 0.05, hold: 0.3, release: 1.2), gain: 0.3, lowpass: Some(3400.0)),
+        Layer(source: Sine(hz: 70.0, end_hz: Some(180.0)), envelope: Envelope(attack: 0.1, hold: 0.6, release: 1.4), gain: 0.5),
+    ])",
+    // Paid
+    "Synth(seconds: 0.5, gain: 0.3, layers: [
+        Layer(source: Sine(hz: 1318.0), envelope: Envelope(attack: 0.002, hold: 0.03, release: 0.16)),
+        Layer(source: Sine(hz: 1975.0), envelope: Envelope(attack: 0.09, hold: 0.03, release: 0.36), gain: 0.9),
+    ])",
+    // Land
+    "Synth(seconds: 1.3, gain: 0.85, layers: [
+        Layer(source: Noise(seed: 57), envelope: Envelope(attack: 0.002, hold: 0.08, release: 1.1), lowpass: Some(420.0)),
+        Layer(source: Sine(hz: 74.0, end_hz: Some(28.0)), envelope: Envelope(attack: 0.002, hold: 0.1, release: 0.8), gain: 1.0),
+        Layer(source: Noise(seed: 58), envelope: Envelope(attack: 0.001, hold: 0.02, release: 0.3), gain: 0.5, lowpass: Some(2600.0)),
+    ])",
+    // Made
+    "Synth(seconds: 0.35, gain: 0.26, layers: [
+        Layer(source: Sine(hz: 880.0, end_hz: Some(860.0)), envelope: Envelope(attack: 0.001, hold: 0.01, release: 0.32)),
+        Layer(source: Sine(hz: 2230.0), envelope: Envelope(attack: 0.001, hold: 0.0, release: 0.18), gain: 0.4),
+    ])",
+    // Refuse
+    "Synth(seconds: 0.2, gain: 0.3, layers: [
+        Layer(source: Sine(hz: 170.0, end_hz: Some(140.0)), envelope: Envelope(attack: 0.004, hold: 0.08, release: 0.1)),
+        Layer(source: Sine(hz: 255.0, end_hz: Some(210.0)), envelope: Envelope(attack: 0.004, hold: 0.08, release: 0.1), gain: 0.5),
+    ])",
     // The jets, for as long as they burn
     "Synth(seconds: 1.6, loop_fade: 0.3, gain: 0.42, layers: [
         Layer(source: Noise(seed: 31), envelope: Envelope(attack: 0.0, hold: 1.6, release: 0.0), lowpass: Some(620.0)),
@@ -90,6 +142,23 @@ const SOUNDS: [&str; 13] = [
         Layer(source: Sine(hz: 96.0), envelope: Envelope(attack: 0.0, hold: 1.0, release: 0.0)),
         Layer(source: Sine(hz: 193.0), envelope: Envelope(attack: 0.0, hold: 1.0, release: 0.0), gain: 0.4),
         Layer(source: Noise(seed: 41), envelope: Envelope(attack: 0.0, hold: 1.0, release: 0.0), gain: 0.5, lowpass: Some(500.0)),
+    ])",
+    // A furnace at work
+    "Synth(seconds: 2.0, loop_fade: 0.4, gain: 0.2, layers: [
+        Layer(source: Noise(seed: 61), envelope: Envelope(attack: 0.0, hold: 2.0, release: 0.0), lowpass: Some(340.0)),
+        Layer(source: Noise(seed: 62), envelope: Envelope(attack: 0.0, hold: 2.0, release: 0.0), gain: 0.12, lowpass: Some(2400.0)),
+    ])",
+    // The pod charging the battery
+    "Synth(seconds: 1.0, loop_fade: 0.2, gain: 0.12, layers: [
+        Layer(source: Sine(hz: 220.0), envelope: Envelope(attack: 0.0, hold: 1.0, release: 0.0)),
+        Layer(source: Sine(hz: 441.0), envelope: Envelope(attack: 0.0, hold: 1.0, release: 0.0), gain: 0.5),
+        Layer(source: Sine(hz: 663.0), envelope: Envelope(attack: 0.0, hold: 1.0, release: 0.0), gain: 0.2),
+    ])",
+    // The pod falling from the sky
+    "Synth(seconds: 1.6, loop_fade: 0.3, gain: 0.7, layers: [
+        Layer(source: Noise(seed: 63), envelope: Envelope(attack: 0.0, hold: 1.6, release: 0.0), lowpass: Some(900.0)),
+        Layer(source: Noise(seed: 64), envelope: Envelope(attack: 0.0, hold: 1.6, release: 0.0), gain: 0.3, lowpass: Some(4200.0)),
+        Layer(source: Sine(hz: 54.0), envelope: Envelope(attack: 0.0, hold: 1.6, release: 0.0), gain: 0.5),
     ])",
     // The menu: move, pick, go back
     "Synth(seconds: 0.03, gain: 0.12, layers: [

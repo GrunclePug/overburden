@@ -1,13 +1,19 @@
-// What the robot can carry, in the order the ground gives it up: every layer's
-// rock and then its ores, as in layers.ron. `kg` and `worth` are for one piece.
+// Everything the robot can carry, lowest tier first. What comes out of the
+// ground names its tile, in the order of layers.ron: every layer's rock and
+// then its ores. What is made comes after that. `kg` and `worth` are for one.
 [
-    (tile: "dirt", name: "Dirt", kg: 1, worth: 0),
-    (tile: "stone", name: "Stone", kg: 2, worth: 1),
-    (tile: "coal", name: "Coal", kg: 1, worth: 2),
-    (tile: "copper", name: "Copper ore", kg: 3, worth: 4),
-    (tile: "deepstone", name: "Deepstone", kg: 3, worth: 2),
-    (tile: "iron", name: "Iron ore", kg: 4, worth: 11),
-    (tile: "gold", name: "Gold ore", kg: 8, worth: 60),
-    (tile: "granite", name: "Granite", kg: 4, worth: 3),
-    (tile: "crystal", name: "Crystal", kg: 4, worth: 140),
+    (name: "dirt", label: "Dirt", tile: Some("dirt"), kg: 1, worth: 0),
+    (name: "stone", label: "Stone", tile: Some("stone"), kg: 2, worth: 1),
+    (name: "coal", label: "Coal", tile: Some("coal"), kg: 1, worth: 2),
+    (name: "copper", label: "Copper ore", tile: Some("copper"), kg: 3, worth: 4),
+    (name: "deepstone", label: "Deepstone", tile: Some("deepstone"), kg: 3, worth: 2),
+    (name: "iron", label: "Iron ore", tile: Some("iron"), kg: 4, worth: 11),
+    (name: "gold", label: "Gold ore", tile: Some("gold"), kg: 8, worth: 60),
+    (name: "granite", label: "Granite", tile: Some("granite"), kg: 4, worth: 3),
+    (name: "crystal", label: "Crystal", tile: Some("crystal"), kg: 4, worth: 140),
+    (name: "brick", label: "Brick", kg: 3, worth: 3),
+    (name: "copper_bar", label: "Copper bar", kg: 5, worth: 14),
+    (name: "iron_bar", label: "Iron bar", kg: 6, worth: 38),
+    (name: "gold_bar", label: "Gold bar", kg: 12, worth: 190),
+    (name: "furnace", label: "Furnace", kg: 80, worth: 0, builds: Some(Furnace)),
 ]

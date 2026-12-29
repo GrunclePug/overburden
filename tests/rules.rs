@@ -1,14 +1,21 @@
 //! The rules, without a window.
 
+use overburden::base::LANDING;
 use overburden::game::{Act, KIT, Mine, Noise};
 use oxel_core::{InputScript, SimRunner};
-use oxel_tiles::{Kind, TilePos};
+use oxel_inventory::ItemId;
+use oxel_inventory::container::Stack;
+use oxel_tiles::glam::DVec2;
+use oxel_tiles::{Body, Kind, TilePos};
 
 type Runner = SimRunner<Mine>;
 
-/// A new game with the robot on the ground.
+/// A new game with the robot on the ground, a little way from its pod.
 fn start() -> Runner {
     let mut runner = Runner::new(7).unwrap();
+    play(&mut runner, u64::from(LANDING), "[]");
+    let pod = runner.game.base.stations[0].foot();
+    runner.game.body = Body::standing(pod + DVec2::new(12.0, -6.0), DVec2::new(1.25, 2.4));
     play(&mut runner, 60, "[]");
     assert!(runner.game.body.grounded);
     runner
@@ -29,6 +36,17 @@ fn play(runner: &mut Runner, ticks: u64, segments: &str) -> Vec<Noise> {
     noises
 }
 
+fn item(runner: &Runner, name: &str) -> ItemId {
+    runner.game.items.find(name).unwrap()
+}
+
+/// Puts items in the hold.
+fn give(runner: &mut Runner, name: &str, count: u64) {
+    let stack = Stack::new(item(runner, name), count);
+    let game = &mut runner.game;
+    game.hold.put(&game.items, stack).unwrap();
+}
+
 fn front(runner: &Runner, pos: TilePos) -> Kind {
     runner.game.grid.get(pos).unwrap().front
 }
@@ -45,14 +63,14 @@ fn digging_down_fills_the_hold() {
     );
     assert!(runner.game.body.feet().y > top + 3.0);
     let collected = noises.iter().filter(|&&n| n == Noise::Collect).count();
-    let hold: u32 = runner.game.hold.values().sum();
+    let hold: u64 = runner.game.hold.stacks().map(|stack| stack.count).sum();
     assert!(collected > 3, "{collected}");
-    assert_eq!(collected, hold as usize);
+    assert_eq!(collected as u64, hold);
     let names: Vec<_> = runner
         .game
         .hold
-        .keys()
-        .map(|&kind| &runner.game.tiles.get(kind).name)
+        .stacks()
+        .map(|stack| &*runner.game.items.get(stack.item).unwrap().name)
         .collect();
     assert_eq!(names, ["dirt"], "grass breaks into dirt");
 }
@@ -155,11 +173,10 @@ fn treads_climb_out_of_a_pit_for_free_even_on_an_empty_battery() {
 
 #[test]
 fn jets_use_the_battery_and_a_full_hold_makes_them_use_more() {
-    let fly = |kg: u32| {
+    let fly = |kg: u64| {
         let mut runner = start();
-        let dirt = runner.game.tiles.find("dirt").unwrap();
         if kg > 0 {
-            runner.game.hold.insert(dirt, kg);
+            give(&mut runner, "dirt", kg);
         }
         let from = runner.game.body.pos.y;
         let up = "[(from: 0, to: 0, press: [Jump]), (from: 0, to: 179, hold: [Jump])]";
@@ -199,9 +216,9 @@ fn bury(runner: &mut Runner, kind: &str) {
 #[test]
 fn a_full_hold_leaves_the_rest_on_the_ground_until_dirt_is_dumped() {
     let mut runner = start();
-    let [dirt, gold] = ["dirt", "gold"].map(|name| runner.game.tiles.find(name).unwrap());
+    let [dirt, gold] = ["dirt", "gold"].map(|name| item(&runner, name));
     let room = runner.game.capacity() - 4;
-    runner.game.hold.insert(dirt, room);
+    give(&mut runner, "dirt", room);
     assert_eq!(runner.game.kg(), room, "a piece of dirt weighs a kilogram");
     bury(&mut runner, "gold");
     let dig = "[(from: 0, to: 0, look: (-32, 64), press: [Laser]), (from: 1, to: 29, hold: [Dig])]";
@@ -212,8 +229,8 @@ fn a_full_hold_leaves_the_rest_on_the_ground_until_dirt_is_dumped() {
     let noises = play(&mut runner, 60, "[(from: 0, to: 0, press: [Dump])]");
     let dumps = noises.iter().filter(|&&n| n == Noise::Dump).count();
     assert_eq!(dumps, 1);
-    assert!(!runner.game.hold.contains_key(&dirt));
-    assert!(runner.game.hold[&gold] > 0 && !runner.game.full);
+    assert!(runner.game.hold.count(dirt) == 0);
+    assert!(runner.game.hold.count(gold) > 0 && !runner.game.full);
 
     let noises = play(&mut runner, 1, "[(from: 0, to: 0, press: [Dump])]");
     assert!(!noises.contains(&Noise::Dump), "there is no dirt left");

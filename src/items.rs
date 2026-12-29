@@ -1,76 +1,180 @@
-//! What the robot can carry.
+//! What the robot can carry, and what can be made of it.
 
 use anyhow::{Context as _, ensure};
+use oxel_inventory::ItemId;
+use oxel_inventory::container::{Catalog, Item as Entry};
 use oxel_tiles::{Kind, TileSet};
 use serde::Deserialize;
 
+use crate::base::Machine;
 use crate::world::{self, Stratum};
 
 /// An item as `items.ron` writes it.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ItemDef {
-    tile: String,
     name: String,
-    kg: u32,
-    worth: u32,
+    label: String,
+    #[serde(default)]
+    tile: Option<String>,
+    kg: u64,
+    worth: u64,
+    #[serde(default)]
+    builds: Option<Machine>,
 }
 
-/// Something the robot can carry.
+/// What the game knows about an item beside its name and weight.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Item {
-    /// The tile it is a piece of.
-    pub kind: Kind,
     /// Its name, for the player.
-    pub name: String,
-    /// The layer it comes from, as an index into [`crate::game::Mine::strata`].
-    pub layer: usize,
+    pub label: String,
+    /// The tile it is a piece of, if it comes out of the ground.
+    pub tile: Option<Kind>,
+    /// The layer it comes from, as an index into [`crate::game::Mine::strata`],
+    /// or `None` if it is made.
+    pub layer: Option<usize>,
     /// Whether it is that layer's rock and not something found in it.
     pub rock: bool,
-    /// What one piece weighs.
-    pub kg: u32,
-    /// What one piece sells for.
-    pub worth: u32,
+    /// What one sells for.
+    pub worth: u64,
+    /// What placing it builds.
+    pub builds: Option<Machine>,
 }
+
+/// Every item there is, lowest tier first. Weights are in kilograms.
+pub type Items = Catalog<Item>;
 
 /// Everything there is to carry, lowest tier first.
 ///
 /// # Errors
 ///
-/// Returns an error if `items.ron` doesn't list what the layers are made of,
-/// in their order.
-pub fn items(tiles: &TileSet, strata: &[Stratum]) -> anyhow::Result<Vec<Item>> {
+/// Returns an error if `items.ron` doesn't begin with what the layers are made
+/// of, in their order.
+pub fn items(tiles: &TileSet, strata: &[Stratum]) -> anyhow::Result<Items> {
     let defs: Vec<ItemDef> =
         ron::from_str(include_str!("../assets/items.ron")).context("parse items.ron")?;
-    let found = strata.iter().enumerate().flat_map(|(layer, stratum)| {
+    let mut found = strata.iter().enumerate().flat_map(|(layer, stratum)| {
         let ores = stratum.ores.iter().map(move |&ore| (layer, ore, false));
         std::iter::once((layer, stratum.rock, true)).chain(ores)
     });
-    let found: Vec<_> = found.collect();
-    ensure!(
-        found.len() == defs.len(),
-        "layers.ron has {} kinds of ground and items.ron {}",
-        found.len(),
-        defs.len()
-    );
-    defs.into_iter()
-        .zip(found)
-        .map(|(def, (layer, kind, rock))| {
-            ensure!(
-                world::kind(tiles, &def.tile)? == kind,
-                "items.ron has {:?} where layers.ron has {:?}",
-                def.tile,
-                tiles.get(kind).name
-            );
-            ensure!(def.kg > 0, "{:?} weighs nothing", def.tile);
-            Ok(Item {
-                kind,
-                name: def.name,
-                layer,
-                rock,
-                kg: def.kg,
+    let mut items = Vec::new();
+    for def in defs {
+        ensure!(def.kg > 0, "{:?} weighs nothing", def.name);
+        let tile = def.tile.as_deref();
+        let tile = tile.map(|name| world::kind(tiles, name)).transpose()?;
+        let from = found.next();
+        ensure!(
+            tile == from.map(|(_, kind, _)| kind),
+            "items.ron and layers.ron don't agree at {:?}",
+            def.name
+        );
+        items.push(Entry {
+            name: def.name,
+            weight: def.kg,
+            stack: None,
+            kind: Item {
+                label: def.label,
+                tile,
+                layer: from.map(|(layer, _, _)| layer),
+                rock: from.is_some_and(|(_, _, rock)| rock),
                 worth: def.worth,
-            })
+                builds: def.builds,
+            },
+        });
+    }
+    ensure!(
+        found.next().is_none(),
+        "items.ron lacks something in the ground"
+    );
+    Catalog::new(items).context("read items.ron")
+}
+
+/// Looks up an item that the game depends on.
+pub(crate) fn item(items: &Items, name: &str) -> anyhow::Result<ItemId> {
+    items
+        .find(name)
+        .with_context(|| format!("no item {name:?}"))
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RecipeDef {
+    takes: (String, u64),
+    makes: (String, u64),
+    seconds: f64,
+}
+
+/// Something a furnace makes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Recipe {
+    /// What it is made of, and how many go into one batch.
+    pub takes: (ItemId, u64),
+    /// What comes out of one batch.
+    pub makes: (ItemId, u64),
+    /// How many ticks a batch takes.
+    pub ticks: u32,
+}
+
+/// What a furnace makes, lowest tier first.
+///
+/// # Errors
+///
+/// Returns an error if `recipes.ron` is not a list of recipes for `items`.
+pub fn recipes(items: &Items) -> anyhow::Result<Vec<Recipe>> {
+    let defs: Vec<RecipeDef> =
+        ron::from_str(include_str!("../assets/recipes.ron")).context("parse recipes.ron")?;
+    let count = |(name, count): (String, u64)| {
+        ensure!(count > 0, "a recipe has no {name:?}");
+        Ok((item(items, &name)?, count))
+    };
+    let recipe = |def: RecipeDef| {
+        ensure!((0.1..3600.0).contains(&def.seconds), "{} s", def.seconds);
+        Ok(Recipe {
+            takes: count(def.takes)?,
+            makes: count(def.makes)?,
+            ticks: (def.seconds * 60.0) as u32,
         })
-        .collect()
+    };
+    defs.into_iter().map(recipe).collect()
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PlanDef {
+    makes: String,
+    about: String,
+    takes: Vec<(String, u64)>,
+}
+
+/// Something the pod's workshop builds.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Plan {
+    /// What it builds, one at a time.
+    pub makes: ItemId,
+    /// What that is for, in a few words.
+    pub about: String,
+    /// What it costs.
+    pub takes: Vec<(ItemId, u64)>,
+}
+
+/// What the pod's workshop builds.
+///
+/// # Errors
+///
+/// Returns an error if `plans.ron` is not a list of plans for `items`.
+pub fn plans(items: &Items) -> anyhow::Result<Vec<Plan>> {
+    let defs: Vec<PlanDef> =
+        ron::from_str(include_str!("../assets/plans.ron")).context("parse plans.ron")?;
+    let plan = |def: PlanDef| {
+        let takes = def
+            .takes
+            .iter()
+            .map(|(name, n)| Ok((item(items, name)?, *n)));
+        Ok(Plan {
+            makes: item(items, &def.makes)?,
+            about: def.about,
+            takes: takes.collect::<anyhow::Result<_>>()?,
+        })
+    };
+    defs.into_iter().map(plan).collect()
 }

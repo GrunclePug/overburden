@@ -3,6 +3,8 @@
 //! Nothing here knows about a window, a GPU or sound. The binary draws a
 //! [`game::Mine`] and plays its events.
 
+pub mod base;
+mod camp;
 pub mod game;
 mod grass;
 pub mod items;

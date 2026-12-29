@@ -2,9 +2,10 @@
 
 use oxel_2d::glam::{DVec2, Vec2};
 use oxel_2d::{Art, Frame, Hud, Keys, Pointer, Scene, Shell, Sprite, SpriteId, srgb_rgb};
-use oxel_core::{Rng, Sim, libm};
+use oxel_core::{Command, Rng, Sim, libm};
 use oxel_tiles::{Kind, Lamp};
 
+use overburden::base::Order;
 use overburden::game::{Act, Held, KIT, Mine, Noise};
 use overburden::world::{HEIGHT, SURFACE, WIDTH};
 
@@ -35,6 +36,8 @@ pub struct MineScene {
     cracks: Vec<SpriteId>,
     /// A colour for the pieces of each kind of tile.
     colors: Vec<[f32; 4]>,
+    /// And one for each item.
+    pieces: Vec<[f32; 4]>,
     chips: Vec<Chip>,
     rng: Rng,
     tick: u64,
@@ -59,6 +62,11 @@ fn color(name: &str) -> [f32; 4] {
         "iron" => [0xe6, 0xcb, 0xb6],
         "gold" => [0xff, 0xd0, 0x40],
         "crystal" => [0xc0, 0x88, 0xff],
+        "brick" => [0xb5, 0x5a, 0x40],
+        "copper_bar" => [0xf0, 0x90, 0x50],
+        "iron_bar" => [0xc9, 0xd2, 0xdc],
+        "gold_bar" => [0xff, 0xd0, 0x40],
+        "furnace" => [0x7d, 0x88, 0x9a],
         _ => [0xb9, 0x82, 0x46],
     };
     srgb_rgb(r, g, b)
@@ -176,7 +184,7 @@ impl MineScene {
         let mut turn = libm::atan2(look.y, look.x);
         let mut out = 1.0;
         let placing = match KIT[game.held].1 {
-            Held::Tool(_) => None,
+            Held::Tool(_) | Held::Machine(_) => None,
             Held::Torch => Some(self.torch),
         };
         if let Some(id) = placing {
@@ -235,6 +243,10 @@ impl Scene for MineScene {
     type Game = Mine;
     type Options = Options;
 
+    fn escape(&self, game: &Mine) -> Option<Command> {
+        game.base.desk.map(|_| Order::Close.into())
+    }
+
     fn new(art: &Art, game: &Mine, sim: &Sim) -> anyhow::Result<Self> {
         let cracks = (0..4).map(|i| art.sprite(&format!("crack_{i}")));
         Ok(Self {
@@ -250,6 +262,11 @@ impl Scene for MineScene {
             chunk: art.sprite("chunk")?,
             cracks: cracks.collect::<Result<_, _>>()?,
             colors: game.tiles.iter().map(|(_, def)| color(&def.name)).collect(),
+            pieces: game
+                .items
+                .iter()
+                .map(|(_, item)| color(&item.name))
+                .collect(),
             chips: Vec::new(),
             rng: Rng::new(sim.seed()),
             tick: 0,
@@ -356,7 +373,7 @@ impl Scene for MineScene {
         }
         // What placing would add, half there.
         let ghost = match KIT[game.held].1 {
-            Held::Tool(_) => None,
+            Held::Tool(_) | Held::Machine(_) => None,
             Held::Torch => Some(self.torch),
         };
         if let (Some(id), Some(spot)) = (ghost, game.spot()) {
@@ -369,7 +386,7 @@ impl Scene for MineScene {
         }
         for drop in &game.drops {
             let how = Sprite {
-                tint: self.colors[usize::from(drop.kind.0)],
+                tint: self.pieces[drop.item.0 as usize],
                 ..Sprite::default()
             };
             frame.sprite(self.chunk, drop.body.drawn(alpha), how);
