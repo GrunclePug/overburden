@@ -3,12 +3,13 @@
 
 use oxel_core::{InputFrame, TICK_DT};
 use oxel_inventory::ItemId;
-use oxel_inventory::container::Stack;
+use oxel_inventory::container::{Container, Stack};
 use oxel_tiles::glam::DVec2;
 use oxel_tiles::{Body, Grid, Kind, Shape, TilePos, TileSet};
 
 use crate::base::{BURN, Desk, FLIGHT, FUEL, IMPACT, Machine, OUT, Order, Page, Rocket, Station};
 use crate::game::{Act, Drop, Mine, Noise};
+use crate::items::Product;
 use crate::world::{self, WIDTH};
 
 /// How far from a station's edge the robot reaches it, in tiles.
@@ -316,25 +317,55 @@ impl Mine {
         !sold.is_empty()
     }
 
-    /// Builds a plan into the hold, with what is in the hold and the pod.
-    fn build(&mut self, plan: usize) -> bool {
-        let Some(plan) = self.plans.get(plan) else {
-            return false;
-        };
-        let Some(pod) = self.base.stations.first_mut() else {
-            return false;
-        };
-        let (mut hold, mut store) = (self.hold.clone(), pod.store.clone());
+    /// Whether the robot has this thing in [`KIT`] at hand. Tools have to be
+    /// built first.
+    pub fn owns(&self, index: usize) -> bool {
+        self.tools.get(index).copied().unwrap_or(true)
+    }
+
+    /// Whether a plan makes a tool that the robot already has.
+    pub fn built(&self, plan: usize) -> bool {
+        let makes = self.plans.get(plan).map(|plan| plan.makes);
+        matches!(makes, Some(Product::Tool(tool)) if self.owns(tool))
+    }
+
+    /// Whether a plan can be built now.
+    pub fn can_build(&self, plan: usize) -> bool {
+        self.after_building(plan).is_some()
+    }
+
+    /// The hold and the pod's store after building a plan, if it can be.
+    fn after_building(&self, index: usize) -> Option<(Container, Container)> {
+        let plan = self.plans.get(index)?;
+        if self.built(index) || self.money < plan.coins {
+            return None;
+        }
+        let mut hold = self.hold.clone();
+        let mut store = self.base.stations.first()?.store.clone();
         for &(item, count) in &plan.takes {
             let carried = hold.count(item).min(count);
-            if hold.take(item, carried).is_err() || store.take(item, count - carried).is_err() {
-                return false;
-            }
+            hold.take(item, carried).ok()?;
+            store.take(item, count - carried).ok()?;
         }
-        if hold.put(&self.items, Stack::new(plan.makes, 1)).is_err() {
+        if let Product::Item(item) = plan.makes {
+            hold.put(&self.items, Stack::new(item, 1)).ok()?;
+        }
+        Some((hold, store))
+    }
+
+    /// Builds a plan with what is in the hold and the pod.
+    fn build(&mut self, index: usize) -> bool {
+        let Some((hold, store)) = self.after_building(index) else {
             return false;
+        };
+        let plan = &self.plans[index];
+        self.money -= plan.coins;
+        if let Product::Tool(tool) = plan.makes {
+            self.tools[tool] = true;
+            self.held = tool;
         }
-        (self.hold, pod.store) = (hold, store);
+        self.hold = hold;
+        self.base.stations[0].store = store;
         true
     }
 

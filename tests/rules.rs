@@ -1,8 +1,8 @@
 //! The rules, without a window.
 
-use overburden::base::LANDING;
-use overburden::game::{Act, KIT, Mine, Noise};
-use oxel_core::{InputScript, SimRunner};
+use overburden::base::{FLIGHT, LANDING, Order, Page};
+use overburden::game::{Act, KIT, Mine, Noise, TOOLS};
+use oxel_core::{Command, InputScript, SimRunner};
 use oxel_inventory::ItemId;
 use oxel_inventory::container::Stack;
 use oxel_tiles::glam::DVec2;
@@ -10,10 +10,12 @@ use oxel_tiles::{Body, Kind, TilePos};
 
 type Runner = SimRunner<Mine>;
 
-/// A new game with the robot on the ground, a little way from its pod.
+/// A new game with the robot on the ground, a little way from its pod, and
+/// with every tool.
 fn start() -> Runner {
     let mut runner = Runner::new(7).unwrap();
     play(&mut runner, u64::from(LANDING), "[]");
+    runner.game.tools = [true; TOOLS];
     let pod = runner.game.base.stations[0].foot();
     runner.game.body = Body::standing(pod + DVec2::new(12.0, -6.0), DVec2::new(1.25, 2.4));
     play(&mut runner, 60, "[]");
@@ -119,6 +121,38 @@ fn torches_need_something_to_hang_on() {
     assert_eq!(noises, [Noise::Place]);
 }
 
+/// A save as version 2 wrote it: no pod, and pieces counted by kind of tile.
+fn before_the_pod(runner: &Runner) -> String {
+    let text = runner.save().unwrap();
+    let cut = |text: String, name: &str, new: &str| {
+        let from = text.find(&format!("(\"{name}\",")).unwrap();
+        let to = text[from..]
+            .find("),\n")
+            .map_or(text.len(), |to| from + to + 3);
+        format!("{}{new}{}", &text[..from], &text[to..])
+    };
+    let text = cut(text, "items", "");
+    let text = cut(text, "base", "");
+    let text = cut(text, "tools", "");
+    let kind = |name: &str| runner.game.tiles.find(name).unwrap().0;
+    let [dirt, gold] = ["dirt", "gold"].map(kind);
+    let hold = format!("(\"hold\", {{({dirt}): 54, ({gold}): 2}}),\n");
+    cut(text, "hold", &hold).replace("version: 3", "version: 2")
+}
+
+#[test]
+fn a_world_from_before_the_pod_gets_one() {
+    let runner = start();
+    let old = Runner::load(&before_the_pod(&runner)).unwrap();
+    let count = |name: &str| old.game.hold.count(item(&old, name));
+    assert_eq!((count("dirt"), count("gold")), (54, 2));
+    assert_eq!(old.game.kg(), 70);
+    assert_eq!(old.game.body, runner.game.body);
+    assert!(!old.game.landing());
+    assert_eq!(old.game.tools, [true; TOOLS]);
+    assert_eq!(old.game.base.stations, runner.game.base.stations);
+}
+
 #[test]
 fn a_world_from_before_the_treads_loads_without_its_ladders() {
     let mut runner = start();
@@ -127,7 +161,7 @@ fn a_world_from_before_the_treads_loads_without_its_ladders() {
     let torch = runner.game.tiles.find("torch").unwrap();
     runner.game.grid.set_front(spot, torch);
     // What version 1 wrote, with a ladder where the torch is.
-    let mut text = runner.save().unwrap();
+    let mut text = before_the_pod(&runner);
     for (new, old) in [
         ("version: 2", "version: 1"),
         ("\"torch\"", "\"ladder\""),
@@ -166,8 +200,12 @@ fn treads_climb_out_of_a_pit_for_free_even_on_an_empty_battery() {
     play(&mut runner, 240, "[(from: 0, to: 239, hold: [Right])]");
     assert!(runner.game.low && runner.game.stride.wall == 1);
     assert!(runner.game.body.feet().y < top + 10.0, "slow, but halfway");
-    play(&mut runner, 140, "[(from: 0, to: 139, hold: [Right])]");
-    assert!(runner.game.body.feet().y <= top, "over the top");
+    // It goes on over the edge, and downhill from there.
+    let out = |runner: &mut Runner| {
+        play(runner, 10, "[(from: 0, to: 9, hold: [Right])]");
+        runner.game.body.feet().y <= top
+    };
+    assert!((0..16).any(|_| out(&mut runner)), "over the top");
     assert!(!runner.game.low, "the RTG charged a cell on the way");
 }
 
@@ -262,4 +300,162 @@ fn depth_starts_at_the_grass() {
     );
     assert!(runner.game.depth() > 5);
     assert_eq!(runner.game.deepest, runner.game.depth());
+}
+
+/// A new game with the robot at its pod and the window open.
+fn at_the_pod() -> Runner {
+    let mut runner = Runner::new(7).unwrap();
+    play(&mut runner, u64::from(LANDING) + 5, "[]");
+    assert_eq!(press(&mut runner, "Use"), [Noise::Open]);
+    runner
+}
+
+fn press(runner: &mut Runner, act: &str) -> Vec<Noise> {
+    play(runner, 2, &format!("[(from: 0, to: 0, press: [{act}])]"))
+}
+
+fn ask(runner: &mut Runner, order: Order) -> Vec<Noise> {
+    let Command { kind, a, b } = order.into();
+    let command = format!("Some((kind: {kind}, a: {a}, b: {b}))");
+    play(
+        runner,
+        2,
+        &format!("[(from: 0, to: 0, command: {command})]"),
+    )
+}
+
+fn count(runner: &Runner, name: &str) -> u64 {
+    runner.game.hold.count(item(runner, name))
+}
+
+#[test]
+fn a_new_game_begins_with_the_landing() {
+    let mut runner = Runner::new(7).unwrap();
+    let held = "[(from: 0, to: 299, hold: [Right, Dig, Use, Jump])]";
+    let noises = play(&mut runner, 300, held);
+    assert_eq!(noises, [Noise::Land], "nothing can be done in the pod");
+    assert!(runner.game.landing());
+    play(&mut runner, 60, "[]");
+    assert!(!runner.game.landing() && runner.game.body.grounded);
+    assert_eq!(runner.game.nearby(), Some(0));
+}
+
+#[test]
+fn every_order_survives_the_input() {
+    let item = ItemId(3);
+    for order in [
+        Order::Close,
+        Order::Turn(Page::Sell),
+        Order::Turn(Page::Store),
+        Order::Turn(Page::Build),
+        Order::Put(item),
+        Order::PutAll,
+        Order::Take(item),
+        Order::TakeAll,
+        Order::Sell(item),
+        Order::SellAll,
+        Order::Pick(2),
+        Order::Build(1),
+        Order::PackUp,
+    ] {
+        assert_eq!(Order::read(order.into()), Some(order));
+    }
+}
+
+#[test]
+fn goods_are_paid_when_the_rocket_is_gone() {
+    let mut runner = at_the_pod();
+    for (name, count) in [("dirt", 10), ("stone", 20), ("copper", 5)] {
+        give(&mut runner, name, count);
+    }
+    let copper = item(&runner, "copper");
+    assert_eq!(ask(&mut runner, Order::Sell(copper)), [Noise::Launch]);
+    assert_eq!(press(&mut runner, "Use"), [Noise::Launch]);
+    assert_eq!(runner.game.money, 0);
+    assert_eq!(count(&runner, "dirt"), 10, "nobody buys dirt");
+    assert_eq!(count(&runner, "stone"), 0);
+    let noises = play(&mut runner, u64::from(FLIGHT), "[]");
+    assert_eq!(noises, [Noise::Paid]);
+    assert_eq!(runner.game.money, 20);
+    play(&mut runner, u64::from(FLIGHT), "[]");
+    assert_eq!(runner.game.money, 40, "the next one took the rest");
+    assert_eq!(press(&mut runner, "Use"), [Noise::Refuse]);
+}
+
+#[test]
+fn the_window_closes_when_the_robot_leaves() {
+    let mut runner = at_the_pod();
+    let noises = play(&mut runner, 60, "[(from: 0, to: 59, hold: [Right])]");
+    assert_eq!(noises, [Noise::Close]);
+    assert_eq!(runner.game.base.desk, None);
+}
+
+#[test]
+fn a_furnace_is_built_placed_run_and_packed_up() {
+    let mut runner = at_the_pod();
+    ask(&mut runner, Order::Turn(Page::Build));
+    assert_eq!(press(&mut runner, "Use"), [Noise::Refuse], "it costs");
+    // Part of what it takes is in the pod.
+    give(&mut runner, "stone", 50);
+    ask(&mut runner, Order::PutAll);
+    give(&mut runner, "stone", 15);
+    give(&mut runner, "coal", 14);
+    assert_eq!(press(&mut runner, "Use"), [Noise::Build]);
+    let left = ["furnace", "stone", "coal"].map(|name| count(&runner, name));
+    assert_eq!(left, [1, 0, 4]);
+    assert_eq!(runner.game.supply(item(&runner, "stone")), 5);
+    ask(&mut runner, Order::Close);
+
+    // On the grass to the right, after a walk.
+    play(&mut runner, 60, "[(from: 0, to: 24, hold: [Right])]");
+    let place =
+        "[(from: 0, to: 0, look: (16, 0), press: [Furnace]), (from: 1, to: 1, press: [Dig])]";
+    assert_eq!(play(&mut runner, 5, place), [Noise::Build]);
+    assert_eq!(count(&runner, "furnace"), 0);
+    let ground = runner.game.base.stations[1].at.offset(1, 3);
+    assert!(runner.game.holds_up(ground));
+
+    // Two bars need four pieces of ore and one of coal.
+    give(&mut runner, "copper", 5);
+    assert_eq!(press(&mut runner, "Use"), [Noise::Open]);
+    assert_eq!(press(&mut runner, "Use"), [Noise::Move]);
+    assert_eq!((count(&runner, "copper"), count(&runner, "coal")), (0, 0));
+    let noises = play(&mut runner, 400, "[]");
+    assert_eq!(noises, [Noise::Made, Noise::Made]);
+    assert_eq!(press(&mut runner, "Other"), [Noise::Move]);
+    assert_eq!(count(&runner, "copper_bar"), 2);
+
+    assert_eq!(ask(&mut runner, Order::PackUp), [Noise::Build]);
+    let back = ["furnace", "copper", "coal"].map(|name| count(&runner, name));
+    assert_eq!(back, [1, 1, 3]);
+    assert_eq!(runner.game.base.stations.len(), 1);
+}
+
+#[test]
+fn a_tool_is_built_once() {
+    let mut runner = at_the_pod();
+    assert_eq!(press(&mut runner, "Drill"), [Noise::Refuse]);
+    assert_eq!(press(&mut runner, "Next"), []);
+    assert_eq!(runner.game.held, 3, "past the tools it doesn't have");
+    give(&mut runner, "copper_bar", 9);
+    give(&mut runner, "brick", 4);
+    runner.game.money = 249;
+    assert_eq!(ask(&mut runner, Order::Build(1)), [Noise::Refuse]);
+    runner.game.money = 300;
+    assert!(runner.game.can_build(1) && !runner.game.built(1));
+    assert_eq!(ask(&mut runner, Order::Build(1)), [Noise::Build]);
+    assert_eq!((runner.game.money, runner.game.held), (50, 1));
+    assert_eq!(count(&runner, "copper_bar"), 1);
+    assert!(runner.game.built(1) && !runner.game.can_build(1));
+    let again = Runner::load(&runner.save().unwrap()).unwrap();
+    assert_eq!(again.game.tools, [true, true, false]);
+}
+
+#[test]
+fn the_pod_charges_the_battery() {
+    let mut runner = at_the_pod();
+    (runner.game.power, runner.game.low) = (0.0, true);
+    play(&mut runner, 270, "[]");
+    assert!(runner.game.power >= 1.0 && !runner.game.low);
+    assert!(!runner.game.base.charging);
 }

@@ -1,4 +1,7 @@
-// What the pod's workshop builds, and what each one costs.
+// What the pod's workshop builds, and what each thing costs. A tool is built
+// once and stays with the robot.
 [
-    (makes: "furnace", about: "Burns coal to make bricks and bars", takes: [("stone", 60), ("coal", 10)]),
+    (makes: Item("furnace"), about: "Burns coal to make bricks and bars", takes: [("stone", 60), ("coal", 10)]),
+    (makes: Tool("Drill"), about: "Digs five times as fast, and through deepstone", coins: 250, takes: [("copper_bar", 8), ("brick", 4)]),
+    (makes: Tool("Laser"), about: "Cuts through anything down to granite", coins: 5000, takes: [("iron_bar", 20), ("gold_bar", 5)]),
 ]

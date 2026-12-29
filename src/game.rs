@@ -168,6 +168,9 @@ pub const KIT: [(&str, Held); 5] = [
     ("Furnace", Held::Machine(Machine::Furnace)),
 ];
 
+/// How many of [`KIT`] are tools.
+pub const TOOLS: usize = 3;
+
 /// Something that happened this tick, for sounds and particles.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Event {
@@ -255,6 +258,8 @@ pub struct Mine {
     pub left: bool,
     /// What is in hand, as an index into [`KIT`].
     pub held: usize,
+    /// Which tools the robot has. They come first in [`KIT`].
+    pub tools: [bool; TOOLS],
     /// The tile that digging would hit, if any.
     pub target: Option<TilePos>,
     /// Whether the robot is digging at `target`.
@@ -546,6 +551,7 @@ impl Game for Mine {
             aim: Aim { x: 32, y: 0 },
             left: false,
             held: 0,
+            tools: [true, false, false],
             target: None,
             digging: false,
             drops: Vec::new(),
@@ -582,13 +588,17 @@ impl Game for Mine {
             Act::Furnace,
         ];
         if let Some(index) = take.into_iter().position(|act| input.pressed(act)) {
-            self.held = index;
+            if self.owns(index) {
+                self.held = index;
+            } else {
+                self.say(Noise::Refuse, self.body.pos, Kind::AIR);
+            }
         }
-        if input.pressed(Act::Next) {
-            self.held = (self.held + 1) % KIT.len();
-        }
-        if input.pressed(Act::Back) {
-            self.held = (self.held + KIT.len() - 1) % KIT.len();
+        for (act, step) in [(Act::Next, 1), (Act::Back, KIT.len() - 1)] {
+            if input.pressed(act) {
+                let after = (1..=KIT.len()).map(|by| (self.held + by * step) % KIT.len());
+                self.held = after.into_iter().find(|&i| self.owns(i)).unwrap_or(0);
+            }
         }
         self.drive(input);
         self.left = self.aim.x < 0;
@@ -670,6 +680,9 @@ impl Game for Mine {
         out.put("aim", &self.aim)?;
         out.put("left", &self.left)?;
         out.put("held", KIT[self.held].0)?;
+        let owned = |&index: &usize| self.owns(index);
+        let tools = (0..TOOLS).filter(owned).map(|index| KIT[index].0);
+        out.put("tools", &tools.collect::<Vec<_>>())?;
         out.put("drops", &self.drops)?;
         out.put("hold", &self.hold)?;
         out.put("base", &self.base)?;
@@ -707,6 +720,8 @@ impl Game for Mine {
         game.aim = state.get("aim")?;
         game.left = state.get("left")?;
         let held: String = state.get("held")?;
+        let tools: Vec<String> = state.get("tools")?;
+        game.tools = std::array::from_fn(|index| tools.iter().any(|name| name == KIT[index].0));
         game.held = KIT.iter().position(|(name, _)| *name == held).unwrap_or(0);
         game.drops = state.get("drops")?;
         let names: Vec<String> = state.get("items")?;
@@ -735,6 +750,25 @@ impl Game for Mine {
     }
 
     fn migrate(save: &mut SaveFile) -> Result<(), SaveError> {
+        if save.version == 1 {
+            // It had ladders, which leave open space, and no low power. What
+            // was in hand was a number.
+            for (name, value) in &mut save.state {
+                let text = value.get_ron();
+                let new = match name.as_str() {
+                    "tiles" => text.replace("\"ladder\"", "\"air\""),
+                    "held" => {
+                        let names = ["Pickaxe", "Drill", "Laser", "Pickaxe", "Torch"];
+                        let at = text.trim().parse::<usize>().unwrap_or(0);
+                        format!("{:?}", names.get(at).unwrap_or(&names[0]))
+                    }
+                    _ => continue,
+                };
+                *value = raw(&new);
+            }
+            save.state.push(("low".to_owned(), raw("false")));
+            save.version = 2;
+        }
         if save.version == 2 {
             // It had no pod, and counted pieces by their kind of tile. Those
             // had the names that the items have now.
@@ -764,27 +798,10 @@ impl Game for Mine {
             }
             save.state.push(("items".to_owned(), items));
             save.state.push(("base".to_owned(), raw("()")));
+            // Every tool came for free.
+            let tools = "[\"Pickaxe\", \"Drill\", \"Laser\"]";
+            save.state.push(("tools".to_owned(), raw(tools)));
             save.version = 3;
-            return Ok(());
-        }
-        if save.version == 1 {
-            // It had ladders, which leave open space, and no low power. What
-            // was in hand was a number.
-            for (name, value) in &mut save.state {
-                let text = value.get_ron();
-                let new = match name.as_str() {
-                    "tiles" => text.replace("\"ladder\"", "\"air\""),
-                    "held" => {
-                        let names = ["Pickaxe", "Drill", "Laser", "Pickaxe", "Torch"];
-                        let at = text.trim().parse::<usize>().unwrap_or(0);
-                        format!("{:?}", names.get(at).unwrap_or(&names[0]))
-                    }
-                    _ => continue,
-                };
-                *value = raw(&new);
-            }
-            save.state.push(("low".to_owned(), raw("false")));
-            save.version = 2;
             return Ok(());
         }
         Err(SaveError::NoMigration {

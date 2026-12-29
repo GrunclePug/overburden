@@ -7,6 +7,7 @@ use oxel_tiles::{Kind, TileSet};
 use serde::Deserialize;
 
 use crate::base::Machine;
+use crate::game::KIT;
 use crate::world::{self, Stratum};
 
 /// An item as `items.ron` writes it.
@@ -141,19 +142,38 @@ pub fn recipes(items: &Items) -> anyhow::Result<Vec<Recipe>> {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct PlanDef {
-    makes: String,
+    makes: ProductDef,
     about: String,
+    #[serde(default)]
+    coins: u64,
     takes: Vec<(String, u64)>,
+}
+
+#[derive(Debug, Deserialize)]
+enum ProductDef {
+    Item(String),
+    Tool(String),
+}
+
+/// What a plan makes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Product {
+    /// One of an item, into the hold.
+    Item(ItemId),
+    /// A tool, by its index in [`KIT`]. It is built once.
+    Tool(usize),
 }
 
 /// Something the pod's workshop builds.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Plan {
     /// What it builds, one at a time.
-    pub makes: ItemId,
+    pub makes: Product,
     /// What that is for, in a few words.
     pub about: String,
-    /// What it costs.
+    /// What it costs in money.
+    pub coins: u64,
+    /// And in items.
     pub takes: Vec<(ItemId, u64)>,
 }
 
@@ -170,9 +190,17 @@ pub fn plans(items: &Items) -> anyhow::Result<Vec<Plan>> {
             .takes
             .iter()
             .map(|(name, n)| Ok((item(items, name)?, *n)));
+        let makes = match &def.makes {
+            ProductDef::Item(name) => Product::Item(item(items, name)?),
+            ProductDef::Tool(name) => {
+                let tool = KIT.iter().position(|(tool, _)| tool == name);
+                Product::Tool(tool.with_context(|| format!("no tool {name:?}"))?)
+            }
+        };
         Ok(Plan {
-            makes: item(items, &def.makes)?,
+            makes,
             about: def.about,
+            coins: def.coins,
             takes: takes.collect::<anyhow::Result<_>>()?,
         })
     };
