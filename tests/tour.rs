@@ -41,5 +41,5 @@ fn the_tour_always_ends_in_the_same_state() {
 fn a_loaded_game_goes_on_as_if_it_had_not_stopped() {
     // In the falling pod, with its window open, with tiles half dug, on the wall
     // and with goods on their way.
-    assert!(play(&[50, 370, 700, 1555, 3300, 3560]) == play(&[]));
+    assert!(play(&[50, 370, 700, 1555, 3300, 3700]) == play(&[]));
 }

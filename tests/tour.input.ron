@@ -3,7 +3,7 @@
 // The aim starts 2 tiles to the right; look counts are sixteenths of a tile.
 InputScript(
     seed: 7,
-    ticks: 3672,
+    ticks: 3868,
     segments: [
         // Out of the pod, and a look at what it does.
         (from: 340, to: 340, press: [Use]),
@@ -16,9 +16,9 @@ InputScript(
         (from: 490, to: 3000, hold: [Dig]),
         // Up the shaft's left wall and back home.
         (from: 3010, to: 3010, press: [Torch], look: (0, -64)),
-        (from: 3020, to: 3432, hold: [Left]),
+        (from: 3020, to: 3628, hold: [Left]),
         // Everything goes to the ship, and it is paid.
-        (from: 3462, to: 3462, press: [Use]),
-        (from: 3492, to: 3492, press: [Use]),
+        (from: 3658, to: 3658, press: [Use]),
+        (from: 3688, to: 3688, press: [Use]),
     ],
 )
