@@ -97,7 +97,13 @@ impl Page {
                 Set::Strip,
                 Set::Pickups,
             ],
-            Self::Video => &[Set::Window, Set::Zoom, Set::Vsync, Set::Bright],
+            Self::Video => &[
+                Set::Window,
+                Set::Zoom,
+                Set::Vsync,
+                Set::Jolts,
+                Set::Bright,
+            ],
             Self::Sound => &[Set::Volume, Set::Effects, Set::MuteAway],
         }
     }
@@ -119,6 +125,7 @@ enum Set {
     Window,
     Zoom,
     Vsync,
+    Jolts,
     Bright,
     Volume,
     Effects,
@@ -161,6 +168,7 @@ impl Set {
             Self::Window => "Window",
             Self::Zoom => "Zoom",
             Self::Vsync => "V-sync",
+            Self::Jolts => "Shakes and flashes",
             Self::Bright => "Cave brightness",
             Self::Volume => "Everything",
             Self::Effects => "Digging and machines",
@@ -183,6 +191,7 @@ impl Set {
             Self::Window => "Borderless covers the whole screen.",
             Self::Zoom => "How big the world is. - and = change it while you play.",
             Self::Vsync => "Stops the picture from tearing. Off can feel quicker.",
+            Self::Jolts => "What a blast does to the whole picture.",
             Self::Bright => "Turn this up until you can just make out the coal on the left.",
             Self::Volume | Self::Effects => {
                 "Plays a short sound when you let go, so you can hear the level."
@@ -230,6 +239,7 @@ impl Set {
                 Some(zoom) => format!("{zoom}x"),
             }),
             Self::Vsync => Widget::Switch(runner.vsync),
+            Self::Jolts => Widget::Switch(game.jolts),
             Self::Bright => Widget::Slide(game.bright),
             Self::Volume => Widget::Slide(runner.volume),
             Self::Effects => Widget::Slide(runner.effects),
@@ -257,6 +267,7 @@ impl Set {
             Self::Short => game.short = !game.short,
             Self::Strip => game.strip = !game.strip,
             Self::Pickups => game.pickups = !game.pickups,
+            Self::Jolts => game.jolts = !game.jolts,
             Self::Window => runner.fullscreen = !runner.fullscreen,
             Self::Zoom => runner.zoom = cycle_size(runner.zoom, by, 8),
             Self::Vsync => runner.vsync = !runner.vsync,
@@ -295,6 +306,7 @@ impl Set {
             Self::Short => game.short = fresh.short,
             Self::Strip => game.strip = fresh.strip,
             Self::Pickups => game.pickups = fresh.pickups,
+            Self::Jolts => game.jolts = fresh.jolts,
             Self::Window => runner.fullscreen = plain.fullscreen,
             Self::Zoom => runner.zoom = plain.zoom,
             Self::Vsync => runner.vsync = plain.vsync,

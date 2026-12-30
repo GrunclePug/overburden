@@ -42,6 +42,8 @@ pub struct Options {
     pub tips: bool,
     /// Whether one click starts digging and another stops it.
     pub click: bool,
+    /// Whether blasts shake the picture and light it up.
+    pub jolts: bool,
     /// How bright unlit caves are, from 0 to 1.
     pub bright: f32,
 }
@@ -57,6 +59,7 @@ impl Default for Options {
             pickups: true,
             tips: true,
             click: false,
+            jolts: true,
             bright: 0.5,
         }
     }
