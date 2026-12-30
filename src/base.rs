@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::items::{Items, Recipe};
 use crate::lift::Lift;
+use crate::rig::bins;
 
 /// How many kilograms the pod stores.
 const STORE: u64 = 2000;
@@ -41,6 +42,12 @@ pub enum Machine {
     Furnace,
     /// It carries the robot up and down a shaft. See [`crate::lift`].
     Winch,
+    /// It finds things out. See [`crate::research`].
+    Lab,
+    /// It digs up the ore around it. See [`crate::rig`].
+    Rig,
+    /// It burns coal to charge the robot.
+    Post,
 }
 
 impl Machine {
@@ -50,6 +57,9 @@ impl Machine {
             Self::Pod => "Drop pod",
             Self::Furnace => "Furnace",
             Self::Winch => "Winch",
+            Self::Lab => "Research station",
+            Self::Rig => "Auto drill",
+            Self::Post => "Charging post",
         }
     }
 
@@ -59,6 +69,9 @@ impl Machine {
             Self::Pod => [6, 7],
             Self::Furnace => [3, 3],
             Self::Winch => [4, 5],
+            Self::Lab => [5, 4],
+            Self::Rig => [3, 4],
+            Self::Post => [2, 3],
         }
     }
 }
@@ -71,19 +84,25 @@ pub struct Station {
     /// Its top left tile.
     pub at: TilePos,
     /// What is in it. A furnace has the slots [`IN`], [`FUEL`] and [`OUT`], and
-    /// a winch one for everything that its next length takes.
+    /// a winch one for everything that its next length takes. An auto drill and
+    /// a charging post keep coal in [`crate::rig::TANK`], and the drill what it
+    /// digs up in the others.
     pub store: Container,
     /// Ticks of heat left from the coal that burns now.
     pub heat: u32,
-    /// Ticks of work done on the batch in the furnace.
+    /// Ticks of work done on the batch in the furnace. In an auto drill and a
+    /// charging post it isn't 0 while they work.
     pub done: u32,
     /// The car of a winch.
     #[serde(default)]
     pub lift: Option<Lift>,
+    /// The tile that an auto drill digs at.
+    #[serde(default)]
+    pub goal: Option<TilePos>,
 }
 
 impl Station {
-    /// A pod or a furnace with nothing in it. For winches there is
+    /// Any station but a winch with nothing in it. For those there is
     /// [`Station::winch`].
     pub fn new(machine: Machine, at: TilePos, items: &Items, recipes: &[Recipe]) -> Self {
         let store = match machine {
@@ -97,6 +116,8 @@ impl Station {
                     Slot::new(Rule::Output, Some(MADE)),
                 ])
             }
+            Machine::Rig | Machine::Post => bins(machine, items),
+            Machine::Lab => Container::fixed(Vec::new()),
         };
         Self {
             machine,
@@ -105,7 +126,19 @@ impl Station {
             heat: 0,
             done: 0,
             lift: None,
+            goal: None,
         }
+    }
+
+    /// Makes a furnace take what `recipes` do, with everything left in it.
+    pub(crate) fn refit_slots(&mut self, items: &Items, recipes: &[Recipe]) {
+        let new = Self::new(self.machine, self.at, items, recipes).store;
+        let slots = new.slots().iter().zip(self.store.slots());
+        let slots = slots.map(|(new, old)| Slot {
+            stack: old.stack.clone(),
+            ..new.clone()
+        });
+        self.store = Container::fixed(slots.collect());
     }
 
     /// Its middle, in tiles.
@@ -139,9 +172,14 @@ impl Station {
         recipes.iter().find(|recipe| recipe.takes.0 == ore)
     }
 
-    /// Whether a furnace is making something.
+    /// Whether a furnace, an auto drill or a charging post is at work.
     pub fn works(&self) -> bool {
-        self.heat > 0 && self.done > 0
+        match self.machine {
+            Machine::Furnace => self.heat > 0 && self.done > 0,
+            Machine::Rig => self.goal.is_some() && self.done > 0,
+            Machine::Post => self.done > 0,
+            Machine::Pod | Machine::Winch | Machine::Lab => false,
+        }
     }
 }
 
@@ -169,7 +207,8 @@ pub struct Desk {
     pub station: usize,
     /// The page of the pod's that shows.
     pub page: Page,
-    /// The plan that is picked on the build page.
+    /// The plan that is picked on the build page, or the topic at a research
+    /// station.
     pub plan: usize,
 }
 
@@ -229,7 +268,7 @@ pub enum Order {
     Sell(ItemId),
     /// Sell the hold.
     SellAll,
-    /// Pick a plan.
+    /// Pick a plan, or a topic at a research station.
     Pick(usize),
     /// Build the plan with this number into the hold.
     Build(usize),
@@ -237,6 +276,8 @@ pub enum Order {
     PackUp,
     /// Send a winch's car this many tiles below its foot.
     Go(u32),
+    /// Study the topic with this number at a research station.
+    Study(usize),
 }
 
 impl From<Order> for Command {
@@ -255,6 +296,7 @@ impl From<Order> for Command {
             Order::Build(plan) => (9, small(plan)),
             Order::PackUp => (10, 0),
             Order::Go(to) => (11, to),
+            Order::Study(topic) => (12, small(topic)),
         };
         Self { kind, a, b: 0 }
     }
@@ -277,6 +319,7 @@ impl Order {
             9 => Self::Build(a as usize),
             10 => Self::PackUp,
             11 => Self::Go(a),
+            12 => Self::Study(a as usize),
             _ => return None,
         })
     }

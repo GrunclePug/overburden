@@ -5,7 +5,7 @@ use oxel_inventory::ItemId;
 use oxel_inventory::container::Stack;
 
 use overburden::base::{FUEL, Machine, Page, Station};
-use overburden::game::{Act, Held, KIT, Mine};
+use overburden::game::{Act, Held, KEYS, KIT, Mine};
 use overburden::items::Product;
 
 use crate::stock::{Goods, label};
@@ -217,10 +217,9 @@ impl Step {
             // The window itself points at the page.
             Self::Turn(_) => return None,
             Self::Hold(machine) => {
-                let act = match machine {
-                    Machine::Winch => Act::Winch,
-                    _ => Act::Furnace,
-                };
+                let held = Held::Machine(machine);
+                let mut bar = game.bar().into_iter();
+                let act = KEYS[bar.position(|i| KIT[i].1 == held)?];
                 let name = machine.label().to_lowercase();
                 format!("Press {} to take the {name}", goods.key(act)?)
             }

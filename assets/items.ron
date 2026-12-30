@@ -15,6 +15,12 @@
     (name: "copper_bar", label: "Copper bar", kg: 5, worth: 14),
     (name: "iron_bar", label: "Iron bar", kg: 6, worth: 38),
     (name: "gold_bar", label: "Gold bar", kg: 12, worth: 190),
+    (name: "steel", label: "Steel", kg: 6, worth: 115),
+    (name: "lens", label: "Crystal lens", kg: 3, worth: 480),
+    (name: "charge", label: "Blasting charge", kg: 4, worth: 0),
     (name: "furnace", label: "Furnace", kg: 80, worth: 0, builds: Some(Furnace)),
     (name: "winch", label: "Winch", kg: 120, worth: 0, builds: Some(Winch)),
+    (name: "lab", label: "Research station", kg: 150, worth: 0, builds: Some(Lab)),
+    (name: "rig", label: "Auto drill", kg: 100, worth: 0, builds: Some(Rig)),
+    (name: "post", label: "Charging post", kg: 60, worth: 0, builds: Some(Post)),
 ]

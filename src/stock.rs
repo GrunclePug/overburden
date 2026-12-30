@@ -32,8 +32,14 @@ pub fn color(name: &str) -> u32 {
         "copper_bar" => 0xff9c58,
         "iron_bar" => 0xc9d2dc,
         "gold_bar" => 0xffe070,
+        "steel" => 0x8fb4d8,
+        "lens" => 0xe6c8ff,
+        "charge" => 0xff6a55,
         "furnace" => 0x7d889a,
         "winch" => 0xb87a3c,
+        "lab" => 0x6cecff,
+        "rig" => 0xf7a64c,
+        "post" => 0xffd75e,
         _ => 0x9aa3b2,
     }
 }
@@ -69,7 +75,9 @@ impl Goods {
         let colors = game.items.iter().map(|(_, item)| color(&item.name));
         let layers = game.strata.iter();
         let layers = layers.map(|layer| ground(&game.tiles.get(layer.rock).name));
-        let kit = ["pick", "drill", "laser", "torch", "furnace", "winch"];
+        let kit = [
+            "pick", "drill", "laser", "torch", "charge", "furnace", "winch", "lab", "rig", "post",
+        ];
         let kit = kit.iter().map(|name| art.sprite(&format!("icon_{name}")));
         Ok(Self {
             icons: icons.collect::<Result<_, _>>()?,

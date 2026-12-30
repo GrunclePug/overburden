@@ -18,9 +18,11 @@ use ron::value::RawValue;
 use serde::{Deserialize, Serialize};
 
 use crate::base::{Base, IMPACT, LANDING, Machine};
+use crate::blast::Charge;
 use crate::grass::Grass;
 use crate::items::{self, Items, Length, Plan, Recipe};
 use crate::map::Seen;
+use crate::research::{self, Perks, Topic};
 use crate::world::{self, SURFACE, Stratum, WIDTH};
 
 /// How far the robot reaches, in tiles.
@@ -33,10 +35,13 @@ const SIZE: DVec2 = DVec2::new(1.25, 2.4);
 const HEAL: u64 = 300;
 /// The most pieces that lie around. The oldest go first.
 const LITTER: usize = 400;
-/// How many kilograms the hold takes.
+/// How many kilograms the hold took in the first saves.
 const CAPACITY: u64 = 500;
+/// How many tiles down a shaft daylight still reaches the solar panels.
+const DAYLIGHT: usize = 8;
 
-/// How the robot moves at full power. Its treads climb bare walls.
+/// How the robot moves at full power with the jets it comes with. Its treads
+/// climb bare walls.
 const LEGS: Legs = Legs {
     speed: 11.0,
     accel: 90.0,
@@ -49,30 +54,28 @@ const LEGS: Legs = Legs {
     thrust: 55.0,
     rise: 13.0,
 };
-/// The share of its speed that the robot keeps on the RTG alone.
-const LIMP: f64 = 0.5;
 /// The share of the battery that the jets use in a second with an empty hold.
 const JETS: f64 = 0.11;
-/// How much more they use with a full one, as a share of that.
-const LOAD: f64 = 0.8;
-/// The share of the battery that the RTG charges in a second.
-const RTG: f64 = 0.02;
 /// The charge that ends low power: one of the battery's ten cells.
 const CELL: f64 = 0.1;
 
 /// The sound of the jets, which goes on for as long as they burn. It and the
 /// next follow those of [`Noise`] in the sound bank.
-pub const BURN: SoundId = SoundId(19);
+pub const BURN: SoundId = SoundId(21);
 /// The sound of the treads on a wall.
-pub const TREADS: SoundId = SoundId(20);
+pub const TREADS: SoundId = SoundId(22);
 /// The sound of a furnace at work.
-pub const FIRE: SoundId = SoundId(21);
-/// The sound of the pod charging the battery.
-pub const CHARGE: SoundId = SoundId(22);
+pub const FIRE: SoundId = SoundId(23);
+/// The sound of the pod or a post charging the battery.
+pub const CHARGE: SoundId = SoundId(24);
 /// The sound of the pod falling from the sky.
-pub const FALL: SoundId = SoundId(23);
+pub const FALL: SoundId = SoundId(25);
 /// The sound of a winch at work.
-pub const WINCH: SoundId = SoundId(24);
+pub const WINCH: SoundId = SoundId(26);
+/// The sound of an auto drill at work.
+pub const BORE: SoundId = SoundId(27);
+/// The sound of a burning fuse.
+pub const HISS: SoundId = SoundId(28);
 
 /// What the player can do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -111,11 +114,34 @@ pub enum Act {
     Other,
     /// Turn to the next page of a station's window.
     Page,
-    /// Take the furnaces.
-    Furnace,
-    /// Take the winches.
-    Winch,
+    /// Take the fifth thing of [`Mine::bar`]. What there is to put down comes
+    /// after the torches.
+    Fifth,
+    /// Take the sixth.
+    Sixth,
+    /// Take the seventh.
+    Seventh,
+    /// Take the eighth.
+    Eighth,
+    /// Take the ninth.
+    Ninth,
+    /// Take the tenth.
+    Tenth,
 }
+
+/// What takes the things in [`Mine::bar`], from the left.
+pub const KEYS: [Act; 10] = [
+    Act::Pick,
+    Act::Drill,
+    Act::Laser,
+    Act::Torches,
+    Act::Fifth,
+    Act::Sixth,
+    Act::Seventh,
+    Act::Eighth,
+    Act::Ninth,
+    Act::Tenth,
+];
 
 impl Action for Act {
     const ALL: &'static [Self] = &[
@@ -136,8 +162,12 @@ impl Action for Act {
         Self::Use,
         Self::Other,
         Self::Page,
-        Self::Furnace,
-        Self::Winch,
+        Self::Fifth,
+        Self::Sixth,
+        Self::Seventh,
+        Self::Eighth,
+        Self::Ninth,
+        Self::Tenth,
     ];
 
     fn index(self) -> u32 {
@@ -152,6 +182,8 @@ pub enum Held {
     Tool(Tool),
     /// It can be placed and shines.
     Torch,
+    /// It can be placed, and blows up.
+    Charge,
     /// It is built from an item in the hold.
     Machine(Machine),
 }
@@ -165,13 +197,17 @@ const fn tool(power: f64, tier: u32) -> Held {
 }
 
 /// What the robot has at hand: the tools, weakest first, and what it can place.
-pub const KIT: [(&str, Held); 6] = [
+pub const KIT: [(&str, Held); 10] = [
     ("Pickaxe", tool(3.0, 0)),
     ("Drill", tool(16.0, 1)),
     ("Laser", tool(160.0, 2)),
     ("Torch", Held::Torch),
+    ("Blasting charge", Held::Charge),
     ("Furnace", Held::Machine(Machine::Furnace)),
     ("Winch", Held::Machine(Machine::Winch)),
+    ("Research station", Held::Machine(Machine::Lab)),
+    ("Auto drill", Held::Machine(Machine::Rig)),
+    ("Charging post", Held::Machine(Machine::Post)),
 ];
 
 /// How many of [`KIT`] are tools.
@@ -231,6 +267,10 @@ pub enum Noise {
     Stop,
     /// A winch got longer.
     Extend,
+    /// The research station found something out.
+    Study,
+    /// A blasting charge went off.
+    Blast,
 }
 
 /// An item on the ground or on its way to the robot.
@@ -250,12 +290,19 @@ pub struct Mine {
     pub strata: Vec<Stratum>,
     /// What there is to carry, lowest tier first.
     pub items: Items,
-    /// What a furnace makes.
+    /// What a furnace makes, with what is known now.
     pub recipes: Vec<Recipe>,
+    pub(crate) all_recipes: Vec<Recipe>,
     /// What the pod's workshop builds.
     pub plans: Vec<Plan>,
     /// How far a winch goes, from the length it comes with.
     pub lengths: Vec<Length>,
+    /// What the research station can find out, row by row from the top.
+    pub topics: Vec<Topic>,
+    /// Which of [`Mine::topics`] are known.
+    pub studied: Vec<bool>,
+    /// What that gives the robot and its machines.
+    pub perks: Perks,
     /// The ground.
     pub grid: Grid,
     /// Tiles that are cut but not broken yet.
@@ -278,6 +325,8 @@ pub struct Mine {
     pub digging: bool,
     /// Pieces that lie around or fly to the robot.
     pub drops: Vec<Drop>,
+    /// Blasting charges with burning fuses.
+    pub charges: Vec<Charge>,
     /// What the robot carries.
     pub hold: Container,
     /// The pod and the machines.
@@ -298,6 +347,7 @@ pub struct Mine {
     pub events: Vec<Event>,
     torch: Kind,
     dirt: ItemId,
+    pub(crate) charge: ItemId,
     pub(crate) grass: Grass,
     pub(crate) noise: oxel_tiles::Noise,
 }
@@ -334,7 +384,25 @@ impl Mine {
     /// The share of the battery that the jets use in a second.
     fn burn(&self) -> f64 {
         let load = self.kg() as f64 / self.capacity() as f64;
-        JETS * (1.0 + LOAD * load)
+        JETS * (1.0 + self.perks.load * load) / self.perks.battery
+    }
+
+    /// Whether the solar panels charge the battery now.
+    pub fn sunned(&self) -> bool {
+        if self.perks.solar <= 0.0 {
+            return false;
+        }
+        let head = TilePos::at(self.body.pos - DVec2::new(0.0, self.body.half.y));
+        let above = (0..head.y).map(|y| TilePos { x: head.x, y });
+        let mut under = 0;
+        for pos in above {
+            if self.grid.solid(&self.tiles, pos) {
+                return false;
+            }
+            let wall = self.grid.get(pos).map_or(Kind::AIR, |cell| cell.back);
+            under += usize::from(wall != Kind::AIR);
+        }
+        under <= DAYLIGHT
     }
 
     pub(crate) fn say(&mut self, noise: Noise, at: DVec2, kind: Kind) {
@@ -358,7 +426,7 @@ impl Mine {
     }
 
     /// The item that a broken tile leaves, if any.
-    fn piece(&self, kind: Kind) -> Option<ItemId> {
+    pub(crate) fn piece(&self, kind: Kind) -> Option<ItemId> {
         let kind = self.grass.piece(kind);
         let mut items = self.items.iter();
         items.find_map(|(id, item)| (item.kind.tile == Some(kind)).then_some(id))
@@ -385,10 +453,15 @@ impl Mine {
             grip: !rides && !(tool && input.held(Act::Dig)),
             thrust: input.held(Act::Jump) && !self.low,
         };
-        let mut legs = LEGS;
+        let perks = self.perks;
+        let mut legs = Legs {
+            thrust: perks.thrust,
+            rise: perks.rise,
+            ..LEGS
+        };
         if self.low {
-            legs.speed *= LIMP;
-            legs.wall *= LIMP;
+            legs.speed *= perks.limp;
+            legs.wall *= perks.limp;
         }
         let jumped = self.stride.walk(
             &mut self.body,
@@ -403,7 +476,8 @@ impl Mine {
             self.say(Noise::Jump, self.body.feet(), Kind::AIR);
         }
         let used = if self.stride.flying { self.burn() } else { 0.0 };
-        self.power = (self.power + (RTG - used) * TICK_DT).clamp(0.0, 1.0);
+        let sun = if self.sunned() { perks.solar } else { 0.0 };
+        self.power = (self.power + (perks.rtg + sun - used) * TICK_DT).clamp(0.0, 1.0);
         if self.power <= 0.0 && !self.low {
             self.low = true;
             self.say(Noise::Empty, self.body.pos, Kind::AIR);
@@ -553,14 +627,21 @@ impl Game for Mine {
         let feet = DVec2::new(f64::from(x), f64::from(top) - 3.0);
         let items = items::items(&tiles, &strata)?;
         let recipes = items::recipes(&items)?;
+        let plans = items::plans(&items)?;
+        let topics = research::topics(&items, &recipes, &plans)?;
         let mut game = Self {
             torch: world::kind(&tiles, "torch")?,
             grass: Grass::new(&tiles)?,
             dirt: items::item(&items, "dirt")?,
-            plans: items::plans(&items)?,
+            charge: items::item(&items, "charge")?,
+            plans,
             lengths: items::lengths(&items)?,
             base: Base::default(),
-            recipes,
+            recipes: Vec::new(),
+            all_recipes: recipes,
+            studied: vec![false; topics.len()],
+            topics,
+            perks: Perks::default(),
             items,
             strata,
             noise,
@@ -576,6 +657,7 @@ impl Game for Mine {
             target: None,
             digging: false,
             drops: Vec::new(),
+            charges: Vec::new(),
             hold: Container::loose(Some(CAPACITY)),
             full: false,
             deepest: 0,
@@ -585,6 +667,7 @@ impl Game for Mine {
             money: 0,
             events: Vec::new(),
         };
+        game.apply();
         game.put_pod(LANDING);
         Ok(game)
     }
@@ -601,19 +684,10 @@ impl Game for Mine {
             self.seen.look(TilePos::at(self.body.pos));
             return Ok(());
         }
-        let take = [
-            Act::Pick,
-            Act::Drill,
-            Act::Laser,
-            Act::Torches,
-            Act::Furnace,
-            Act::Winch,
-        ];
-        if let Some(index) = take.into_iter().position(|act| input.pressed(act)) {
-            if self.owns(index) {
-                self.held = index;
-            } else {
-                self.say(Noise::Refuse, self.body.pos, Kind::AIR);
+        if let Some(at) = KEYS.into_iter().position(|act| input.pressed(act)) {
+            match self.bar().get(at) {
+                Some(&index) if self.owns(index) => self.held = index,
+                _ => self.say(Noise::Refuse, self.body.pos, Kind::AIR),
             }
         }
         for (act, step) in [(Act::Next, 1), (Act::Back, KIT.len() - 1)] {
@@ -621,6 +695,10 @@ impl Game for Mine {
                 let after = (1..=KIT.len()).map(|by| (self.held + by * step) % KIT.len());
                 self.held = after.into_iter().find(|&i| self.owns(i)).unwrap_or(0);
             }
+        }
+        if !self.owns(self.held) {
+            // The last one was put down.
+            self.held = (0..TOOLS).rev().find(|&i| self.owns(i)).unwrap_or(0);
         }
         self.drive(input);
         self.left = self.aim.x < 0;
@@ -637,7 +715,8 @@ impl Game for Mine {
                 }
             }
             Held::Torch if input.pressed(Act::Dig) => self.place(self.torch),
-            Held::Torch => {}
+            Held::Charge if input.pressed(Act::Dig) => self.light(),
+            Held::Torch | Held::Charge => {}
             Held::Machine(machine) if input.pressed(Act::Dig) => self.erect(machine),
             Held::Machine(_) => {}
         }
@@ -649,7 +728,8 @@ impl Game for Mine {
             self.dump_dirt();
         }
         self.desk(input);
-        self.run_base();
+        self.run_base(sim.tick.0);
+        self.run_charges(sim.tick.0);
         self.collect();
         self.grass.grow(&mut self.grid, &self.tiles, &mut sim.rng);
         Ok(())
@@ -683,14 +763,24 @@ impl Game for Mine {
             }
         }
         for station in self.base.stations.iter().filter(|station| station.works()) {
+            let sound = match station.machine {
+                Machine::Rig => BORE,
+                // The robot hears itself charge.
+                Machine::Post => continue,
+                _ => FIRE,
+            };
             let here = place(station.middle());
-            out.ambience.push(SoundEvent::at(FIRE, here));
+            out.ambience.push(SoundEvent::at(sound, here));
+        }
+        for charge in &self.charges {
+            let here = place(charge.at.center());
+            out.ambience.push(SoundEvent::at(HISS, here));
         }
     }
 
     const SAVES: Option<SaveKind> = Some(SaveKind {
         game: "overburden",
-        version: 4,
+        version: 5,
     });
 
     fn save(&self, _: &Sim, out: &mut GameState) -> Result<(), SaveError> {
@@ -712,6 +802,11 @@ impl Game for Mine {
         let tools = (0..TOOLS).filter(owned).map(|index| KIT[index].0);
         out.put("tools", &tools.collect::<Vec<_>>())?;
         out.put("drops", &self.drops)?;
+        out.put("charges", &self.charges)?;
+        let known = self.topics.iter().zip(&self.studied);
+        let known = known.filter(|(_, known)| **known);
+        let names: Vec<&str> = known.map(|(topic, _)| &*topic.name).collect();
+        out.put("studied", &names)?;
         out.put("hold", &self.hold)?;
         out.put("base", &self.base)?;
         out.put("deepest", &self.deepest)?;
@@ -752,6 +847,7 @@ impl Game for Mine {
         game.tools = std::array::from_fn(|index| tools.iter().any(|name| name == KIT[index].0));
         game.held = KIT.iter().position(|(name, _)| *name == held).unwrap_or(0);
         game.drops = state.get("drops")?;
+        game.charges = state.get("charges")?;
         let names: Vec<String> = state.get("items")?;
         let item = |id: ItemId| game.items.find(names.get(id.0 as usize)?);
         game.drops.retain_mut(|drop| {
@@ -770,6 +866,10 @@ impl Game for Mine {
             game.refit(station);
         }
         game.base.stations = stations;
+        let names: Vec<String> = state.get("studied")?;
+        let known = |topic: &Topic| names.contains(&topic.name);
+        game.studied = game.topics.iter().map(known).collect();
+        game.apply();
         game.deepest = state.get("deepest")?;
         game.seen = Seen::from_rows(&state.get::<Vec<String>>("seen")?)?;
         game.power = state.get("power")?;
@@ -839,12 +939,19 @@ impl Game for Mine {
         if save.version == 3 {
             // It had no winches, which is as good as having built none.
             save.version = 4;
+        }
+        if save.version == 4 {
+            // It had neither research nor blasting charges.
+            for name in ["studied", "charges"] {
+                save.state.push((name.to_owned(), raw("[]")));
+            }
+            save.version = 5;
             return Ok(());
         }
         Err(SaveError::NoMigration {
             game: save.game.clone(),
             found: save.version,
-            supported: 4,
+            supported: 5,
         })
     }
 
@@ -857,6 +964,8 @@ impl Game for Mine {
         out.resource("hold", &self.hold)?;
         out.resource("money", &self.money)?;
         out.resource("base", &self.base)?;
+        out.resource("studied", &self.studied)?;
+        out.resource("charges", &self.charges)?;
         out.resource("deepest", &self.deepest)?;
         out.resource("drops", &self.drops)?;
         out.resource("digs", &self.digs)?;

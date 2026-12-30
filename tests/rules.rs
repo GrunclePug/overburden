@@ -428,8 +428,7 @@ fn a_furnace_is_built_placed_run_and_packed_up() {
 
     // On the grass to the right, after a walk.
     play(&mut runner, 60, "[(from: 0, to: 24, hold: [Right])]");
-    let place =
-        "[(from: 0, to: 0, look: (16, 0), press: [Furnace]), (from: 1, to: 1, press: [Dig])]";
+    let place = "[(from: 0, to: 0, look: (16, 0), press: [Fifth]), (from: 1, to: 1, press: [Dig])]";
     assert_eq!(play(&mut runner, 5, place), [Noise::Build]);
     assert_eq!(count(&runner, "furnace"), 0);
     let ground = runner.game.base.stations[1].at.offset(1, 3);

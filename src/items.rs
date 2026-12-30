@@ -103,6 +103,8 @@ struct RecipeDef {
     takes: (String, u64),
     makes: (String, u64),
     seconds: f64,
+    #[serde(default)]
+    by_hand: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -168,6 +170,8 @@ pub struct Recipe {
     pub makes: (ItemId, u64),
     /// How many ticks a batch takes.
     pub ticks: u32,
+    /// Whether what it takes is too good to be put in with everything else.
+    pub by_hand: bool,
 }
 
 /// What a furnace makes, lowest tier first.
@@ -188,6 +192,7 @@ pub fn recipes(items: &Items) -> anyhow::Result<Vec<Recipe>> {
             takes: count(def.takes)?,
             makes: count(def.makes)?,
             ticks: (def.seconds * 60.0) as u32,
+            by_hand: def.by_hand,
         })
     };
     defs.into_iter().map(recipe).collect()
@@ -197,10 +202,16 @@ pub fn recipes(items: &Items) -> anyhow::Result<Vec<Recipe>> {
 #[serde(deny_unknown_fields)]
 struct PlanDef {
     makes: ProductDef,
+    #[serde(default = "one")]
+    count: u64,
     about: String,
     #[serde(default)]
     coins: u64,
     takes: Vec<(String, u64)>,
+}
+
+fn one() -> u64 {
+    1
 }
 
 #[derive(Debug, Deserialize)]
@@ -221,8 +232,10 @@ pub enum Product {
 /// Something the pod's workshop builds.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Plan {
-    /// What it builds, one at a time.
+    /// What it builds.
     pub makes: Product,
+    /// How many of it at a time.
+    pub count: u64,
     /// What that is for, in a few words.
     pub about: String,
     /// What it costs in money.
@@ -253,6 +266,7 @@ pub fn plans(items: &Items) -> anyhow::Result<Vec<Plan>> {
         };
         Ok(Plan {
             makes,
+            count: def.count,
             about: def.about,
             coins: def.coins,
             takes: takes.collect::<anyhow::Result<_>>()?,

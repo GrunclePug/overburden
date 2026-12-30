@@ -10,9 +10,11 @@ use overburden::base::{BURN, Desk, FLIGHT, FUEL, IN, Machine, OUT, Order, Page, 
 use overburden::game::{Act, Mine};
 use overburden::items::{Plan, Product, Recipe};
 
+use crate::feeders;
 use crate::hud::ease;
 use crate::panel::{CREAM, GOLD, Panel, RED, ROW, Row, WHITE, ink, over, places};
 use crate::stock::{Goods, Line, Purse, label, short};
+use crate::tree::{self, Tree};
 use crate::widgets::{DIM, Hand, Press, wrap};
 use crate::winch::Winch;
 
@@ -292,6 +294,9 @@ pub struct Windows {
     pod: SpriteId,
     furnace: SpriteId,
     winch: (SpriteId, Winch),
+    lab: (SpriteId, Tree),
+    /// The pictures of an auto drill and a charging post.
+    feeders: [SpriteId; 2],
     /// The station whose window is open.
     open: Option<(usize, Machine)>,
     /// Ticks since then.
@@ -314,11 +319,13 @@ pub struct Windows {
 }
 
 impl Windows {
-    pub fn new(art: &Art) -> Result<Self, ArtError> {
+    pub fn new(art: &Art, game: &Mine) -> Result<Self, ArtError> {
         Ok(Self {
             pod: art.sprite("icon_pod")?,
             furnace: art.sprite("icon_furnace")?,
             winch: (art.sprite("icon_winch")?, Winch::default()),
+            lab: (art.sprite("icon_lab")?, Tree::new(art, game)?),
+            feeders: [art.sprite("icon_rig")?, art.sprite("icon_post")?],
             open: None,
             age: 0,
             page: Page::Sell,
@@ -340,6 +347,7 @@ impl Windows {
             self.list = None;
             return;
         };
+        self.lab.1.tick(game);
         self.sure = self.sure.saturating_sub(1);
         self.age = self.age.saturating_add(1);
         self.before.1 = self.before.1.saturating_add(1);
@@ -416,6 +424,9 @@ impl Windows {
             Machine::Pod => place(canvas, POD, LEAST, hold),
             Machine::Furnace => place(canvas, FURNACE, FURNACE[1], hold),
             Machine::Winch => place(canvas, WINCH, LOW, hold),
+            Machine::Lab => place(canvas, tree::SIZE, LEAST, hold),
+            Machine::Rig => place(canvas, feeders::RIG, feeders::RIG[1], hold),
+            Machine::Post => place(canvas, feeders::POST, feeders::POST[1], hold),
         })
     }
 
@@ -478,6 +489,9 @@ impl Windows {
             Machine::Pod => self.pod,
             Machine::Furnace => self.furnace,
             Machine::Winch => self.winch.0,
+            Machine::Lab => self.lab.0,
+            Machine::Rig => self.feeders[0],
+            Machine::Post => self.feeders[1],
         };
         panel.sprite(icon, x + 10, y + 7);
         panel.text(x + 31, y + 12, station.machine.label(), CREAM);
@@ -489,7 +503,17 @@ impl Windows {
             return;
         }
         if !pod {
-            self.furnace(panel, sight, touch, rect);
+            let pack = [x + w - 30 - esc, y + 6];
+            match station.machine {
+                Machine::Lab => self.lab.1.draw(panel, sight, touch, rect),
+                Machine::Rig => feeders::rig(panel, sight, touch, rect),
+                Machine::Post => feeders::post(panel, sight, touch, rect),
+                _ => {
+                    self.furnace(panel, sight, touch, rect);
+                    return;
+                }
+            }
+            self.pack(panel, touch, pack, false);
             return;
         }
         self.tabs(panel, goods, touch, [x, y, w]);

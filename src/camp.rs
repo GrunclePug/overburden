@@ -7,10 +7,13 @@ use oxel_inventory::container::{Container, Stack};
 use oxel_tiles::glam::DVec2;
 use oxel_tiles::{Body, Grid, Kind, Shape, TilePos, TileSet};
 
-use crate::base::{BURN, Desk, FLIGHT, FUEL, IMPACT, Machine, OUT, Order, Page, Rocket, Station};
-use crate::game::{Act, Drop, Mine, Noise};
+use crate::base::{
+    BURN, Desk, FLIGHT, FUEL, IMPACT, IN, Machine, OUT, Order, Page, Rocket, Station,
+};
+use crate::game::{Act, Drop, Held, KIT, Mine, Noise, TOOLS};
 use crate::items::Product;
 use crate::lift::TALL;
+use crate::rig::TANK;
 use crate::world::{self, WIDTH};
 
 /// How far from a station's edge the robot reaches it, in tiles.
@@ -216,11 +219,13 @@ impl Mine {
             Some(desk) => {
                 let machine = self.base.opened().map(|s| s.machine);
                 let pod = machine == Some(Machine::Pod);
+                let lab = machine == Some(Machine::Lab);
                 let turn = Page::ALL[(desk.page as usize + 1) % Page::ALL.len()];
                 if input.pressed(Act::Use) {
                     Some(match desk.page {
                         Page::Sell if pod => Order::SellAll,
                         Page::Build if pod => Order::Build(desk.plan),
+                        _ if lab => Order::Study(desk.plan),
                         _ => Order::PutAll,
                     })
                 } else if input.pressed(Act::Other) && machine == Some(Machine::Winch) {
@@ -245,10 +250,12 @@ impl Mine {
     /// whose shaft the robot is at.
     fn open_up(&mut self) {
         if let Some(station) = self.nearby() {
+            let lab = self.base.stations[station].machine == Machine::Lab;
+            let plan = if lab { self.next_topic() } else { 0 };
             self.base.desk = Some(Desk {
                 station,
                 page: Page::default(),
-                plan: 0,
+                plan,
             });
             self.say(Noise::Open, self.body.pos, Kind::AIR);
         } else if let Some(winch) = self.callable()
@@ -283,9 +290,15 @@ impl Mine {
                 pod.then_some(Noise::Open)
             }
             Order::Pick(plan) => {
-                desk.plan = plan.min(self.plans.len().saturating_sub(1));
+                let lab = machine == Machine::Lab;
+                let all = if lab {
+                    self.topics.len()
+                } else {
+                    self.plans.len()
+                };
+                desk.plan = plan.min(all.saturating_sub(1));
                 self.base.desk = Some(desk);
-                pod.then_some(Noise::Move)
+                (pod || lab).then_some(Noise::Move)
             }
             Order::Put(item) => {
                 let moved = self.hold.move_to(items, &mut station.store, item, u64::MAX);
@@ -295,15 +308,19 @@ impl Mine {
                 let mut moved = 0;
                 if machine == Machine::Furnace {
                     // The best of what there is, before the dirt gets in.
-                    for recipe in self.recipes.iter().rev() {
-                        let (item, count) = recipe.takes;
-                        if self.hold.count(item) >= count {
-                            let store = &mut station.store;
-                            moved += self.hold.move_to(items, store, item, u64::MAX);
-                        }
+                    let known = self.recipes.iter().filter(|recipe| !recipe.by_hand);
+                    let ores: Vec<_> = known.map(|recipe| recipe.takes).collect();
+                    let enough = |&&(item, n): &&(ItemId, u64)| self.hold.count(item) >= n;
+                    let best = ores.iter().rev().filter(enough).chain(ores.iter().rev());
+                    let best: Vec<ItemId> = best.map(|take| take.0).collect();
+                    let coal = items.find("coal");
+                    for item in best.into_iter().chain(coal) {
+                        let store = &mut station.store;
+                        moved += self.hold.move_to(items, store, item, u64::MAX);
                     }
+                } else {
+                    moved = self.hold.move_all(items, &mut station.store);
                 }
-                moved += self.hold.move_all(items, &mut station.store);
                 (moved > 0).then_some(Noise::Move)
             }
             Order::Take(item) => {
@@ -314,12 +331,21 @@ impl Mine {
                 let moved = station.store.move_all(items, &mut self.hold);
                 (moved > 0).then_some(Noise::Move)
             }
-            Order::TakeAll if machine == Machine::Winch => None,
             Order::TakeAll => {
-                let made = station.store.get(OUT).map(|stack| stack.item);
-                let moved = made.map_or(0, |item| {
-                    station.store.move_to(items, &mut self.hold, item, u64::MAX)
-                });
+                let made = match machine {
+                    Machine::Furnace => OUT..OUT + 1,
+                    Machine::Rig => TANK + 1..station.store.slots().len(),
+                    _ => 0..0,
+                };
+                let mut moved = 0;
+                for slot in made {
+                    let Some(stack) = station.store.get(slot).cloned() else {
+                        continue;
+                    };
+                    let count = self.hold.put_some(items, stack);
+                    station.store.take_from(slot, count);
+                    moved += count;
+                }
                 (moved > 0).then_some(Noise::Move)
             }
             Order::Sell(item) => {
@@ -345,6 +371,12 @@ impl Mine {
             Order::Go(to) => {
                 let goes = self.send(desk.station, to);
                 goes.then_some(Noise::Move)
+            }
+            Order::Study(topic) => {
+                if machine == Machine::Lab && self.study(topic) {
+                    return;
+                }
+                None
             }
         };
         if matches!(order, Order::Put(_) | Order::PutAll) && self.extend(desk.station) {
@@ -383,15 +415,45 @@ impl Mine {
     }
 
     /// Whether the robot has this thing in [`KIT`] at hand. Tools have to be
-    /// built first.
+    /// built first, and there has to be one of what is placed in the hold.
     pub fn owns(&self, index: usize) -> bool {
-        self.tools.get(index).copied().unwrap_or(true)
+        let tool = self.tools.get(index).copied();
+        tool.unwrap_or_else(|| self.stock(index) != Some(0))
+    }
+
+    /// How many the hold has of this thing in [`KIT`], if it runs out.
+    pub fn stock(&self, index: usize) -> Option<u64> {
+        let item = match KIT.get(index)?.1 {
+            Held::Tool(_) | Held::Torch => return None,
+            Held::Charge => Some(self.charge),
+            Held::Machine(machine) => self.kit(machine),
+        };
+        Some(item.map_or(0, |item| self.hold.count(item)))
+    }
+
+    /// What is at hand, as indices into [`KIT`]: a place for every tool, the
+    /// torches, and what there is to put down. [`KEYS`] take them in this order.
+    pub fn bar(&self) -> Vec<usize> {
+        let shows = |&index: &usize| index < TOOLS || self.owns(index);
+        (0..KIT.len()).filter(shows).collect()
     }
 
     /// Whether a plan makes a tool that the robot already has.
     pub fn built(&self, plan: usize) -> bool {
         let makes = self.plans.get(plan).map(|plan| plan.makes);
         matches!(makes, Some(Product::Tool(tool)) if self.owns(tool))
+    }
+
+    /// The hold and the pod's store without all of this, if it is there.
+    pub(crate) fn without(&self, takes: &[(ItemId, u64)]) -> Option<(Container, Container)> {
+        let mut hold = self.hold.clone();
+        let mut store = self.base.stations.first()?.store.clone();
+        for &(item, count) in takes {
+            let carried = hold.count(item).min(count);
+            hold.take(item, carried).ok()?;
+            store.take(item, count - carried).ok()?;
+        }
+        Some((hold, store))
     }
 
     /// Whether a plan can be built now.
@@ -402,18 +464,12 @@ impl Mine {
     /// The hold and the pod's store after building a plan, if it can be.
     fn after_building(&self, index: usize) -> Option<(Container, Container)> {
         let plan = self.plans.get(index)?;
-        if self.built(index) || self.money < plan.coins {
+        if self.built(index) || self.secret(index).is_some() || self.money < plan.coins {
             return None;
         }
-        let mut hold = self.hold.clone();
-        let mut store = self.base.stations.first()?.store.clone();
-        for &(item, count) in &plan.takes {
-            let carried = hold.count(item).min(count);
-            hold.take(item, carried).ok()?;
-            store.take(item, count - carried).ok()?;
-        }
+        let (mut hold, store) = self.without(&plan.takes)?;
         if let Product::Item(item) = plan.makes {
-            hold.put(&self.items, Stack::new(item, 1)).ok()?;
+            hold.put(&self.items, Stack::new(item, plan.count)).ok()?;
         }
         Some((hold, store))
     }
@@ -470,7 +526,12 @@ impl Mine {
     }
 
     /// Everything that goes on by itself: machines, the charger and rockets.
-    pub(crate) fn run_base(&mut self) {
+    pub(crate) fn run_base(&mut self, tick: u64) {
+        for index in 0..self.base.stations.len() {
+            if self.base.stations[index].machine == Machine::Rig {
+                self.run_rig(index, tick);
+            }
+        }
         let mut made = Vec::new();
         for station in &mut self.base.stations {
             if station.machine != Machine::Furnace {
@@ -494,10 +555,12 @@ impl Mine {
                     station.done += 1;
                     if station.done >= recipe.ticks {
                         station.done = 0;
-                        let (item, count) = recipe.takes;
+                        let count = recipe.takes.1;
                         let batch = Stack::new(recipe.makes.0, recipe.makes.1);
-                        if station.store.take(item, count).is_ok()
-                            && station.store.make(&self.items, batch).is_ok()
+                        // While the ore is still in its slot, a bar that could go
+                        // there too can only come out.
+                        if station.store.make(&self.items, batch).is_ok()
+                            && station.store.take_from(IN, count).is_some()
                         {
                             made.push((station.middle(), batch.item));
                         }
@@ -515,9 +578,11 @@ impl Mine {
     }
 
     fn charge(&mut self) {
-        let pod = self.base.stations.first();
-        let near = pod.is_some_and(|pod| gap(pod, self.body.pos) <= NEAR);
-        self.base.charging = near && self.power < 1.0 && !self.stride.flying;
+        let (from, wants) = (self.body.pos, self.power < 1.0 && !self.stride.flying);
+        let near = move |station: &Station| wants && gap(station, from) <= NEAR;
+        let pod = self.base.stations.first().is_some_and(near);
+        let post = self.run_posts(|station| !pod && near(station));
+        self.base.charging = pod || post;
         if self.base.charging {
             self.power = (self.power + CHARGER * TICK_DT).min(1.0);
         }

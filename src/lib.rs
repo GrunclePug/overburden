@@ -4,10 +4,13 @@
 //! [`game::Mine`] and plays its events.
 
 pub mod base;
+pub mod blast;
 mod camp;
 pub mod game;
 mod grass;
 pub mod items;
 pub mod lift;
 pub mod map;
+pub mod research;
+pub mod rig;
 pub mod world;

@@ -1,8 +1,13 @@
 // What the pod's workshop builds, and what each thing costs. A tool is built
-// once and stays with the robot.
+// once and stays with the robot. Some of it has to be found out first: see
+// research.ron.
 [
     (makes: Item("furnace"), about: "Burns coal to make bricks and bars", takes: [("stone", 60), ("coal", 10)]),
     (makes: Tool("Drill"), about: "Five times as fast, even in deepstone", coins: 250, takes: [("copper_bar", 8), ("brick", 4)]),
     (makes: Item("winch"), about: "An elevator for a shaft you dug", coins: 200, takes: [("copper_bar", 10), ("brick", 10)]),
-    (makes: Tool("Laser"), about: "Cuts through anything down to granite", coins: 5000, takes: [("iron_bar", 20), ("gold_bar", 5)]),
+    (makes: Item("lab"), about: "Finds out how to do everything better", coins: 250, takes: [("copper_bar", 8), ("brick", 16)]),
+    (makes: Item("charge"), count: 3, about: "Place it, and stand back", takes: [("coal", 9), ("copper_bar", 1)]),
+    (makes: Item("post"), about: "Burns coal to charge the robot anywhere", coins: 100, takes: [("copper_bar", 8), ("brick", 10)]),
+    (makes: Item("rig"), about: "Digs up all the ore around it", coins: 300, takes: [("copper_bar", 12), ("brick", 8)]),
+    (makes: Tool("Laser"), about: "Cuts through anything down to granite", coins: 3000, takes: [("iron_bar", 20), ("gold_bar", 5)]),
 ]

@@ -2,6 +2,7 @@
 
 mod chart;
 mod elevator;
+mod feeders;
 mod furnace;
 mod hud;
 mod menu;
@@ -12,9 +13,11 @@ mod scene;
 mod smoke;
 mod steps;
 mod stock;
+mod tree;
 mod widgets;
 mod winch;
 mod windows;
+mod works;
 
 use std::process::ExitCode;
 
@@ -40,8 +43,12 @@ const BINDINGS: &[(Input, Act)] = &[
     (Input::Key(KeyCode::Digit2), Act::Drill),
     (Input::Key(KeyCode::Digit3), Act::Laser),
     (Input::Key(KeyCode::Digit4), Act::Torches),
-    (Input::Key(KeyCode::Digit5), Act::Furnace),
-    (Input::Key(KeyCode::Digit6), Act::Winch),
+    (Input::Key(KeyCode::Digit5), Act::Fifth),
+    (Input::Key(KeyCode::Digit6), Act::Sixth),
+    (Input::Key(KeyCode::Digit7), Act::Seventh),
+    (Input::Key(KeyCode::Digit8), Act::Eighth),
+    (Input::Key(KeyCode::Digit9), Act::Ninth),
+    (Input::Key(KeyCode::Digit0), Act::Tenth),
     (Input::Key(KeyCode::KeyX), Act::Dump),
     (Input::Key(KeyCode::KeyE), Act::Use),
     (Input::Key(KeyCode::KeyR), Act::Other),
@@ -52,7 +59,7 @@ const BINDINGS: &[(Input, Act)] = &[
 
 /// Sounds as recipes: those of [`overburden::game::Noise`], the loops that
 /// follow them there, and the menu's.
-const SOUNDS: [&str; 28] = [
+const SOUNDS: [&str; 32] = [
     // Hit
     "Synth(seconds: 0.07, gain: 0.35, layers: [
         Layer(source: Noise(seed: 3), envelope: Envelope(attack: 0.001, hold: 0.0, release: 0.06), lowpass: Some(1500.0)),
@@ -152,6 +159,19 @@ const SOUNDS: [&str; 28] = [
         Layer(source: Sine(hz: 190.0, end_hz: Some(420.0)), envelope: Envelope(attack: 0.02, hold: 0.4, release: 0.3), gain: 0.5),
         Layer(source: Sine(hz: 1174.0), envelope: Envelope(attack: 0.5, hold: 0.02, release: 0.36), gain: 0.4),
     ])",
+    // Study
+    "Synth(seconds: 1.3, gain: 0.34, layers: [
+        Layer(source: Sine(hz: 523.0), envelope: Envelope(attack: 0.004, hold: 0.05, release: 0.5)),
+        Layer(source: Sine(hz: 784.0), envelope: Envelope(attack: 0.12, hold: 0.05, release: 0.6), gain: 0.8),
+        Layer(source: Sine(hz: 1046.0), envelope: Envelope(attack: 0.26, hold: 0.08, release: 0.9), gain: 0.7),
+        Layer(source: Sine(hz: 2093.0), envelope: Envelope(attack: 0.3, hold: 0.02, release: 0.5), gain: 0.14),
+    ])",
+    // Blast
+    "Synth(seconds: 1.8, gain: 0.95, layers: [
+        Layer(source: Noise(seed: 81), envelope: Envelope(attack: 0.001, hold: 0.09, release: 1.5), lowpass: Some(520.0)),
+        Layer(source: Sine(hz: 96.0, end_hz: Some(24.0)), envelope: Envelope(attack: 0.001, hold: 0.12, release: 1.0), gain: 1.0),
+        Layer(source: Noise(seed: 82), envelope: Envelope(attack: 0.001, hold: 0.03, release: 0.32), gain: 0.55, lowpass: Some(3600.0)),
+    ])",
     // The jets, for as long as they burn
     "Synth(seconds: 1.6, loop_fade: 0.3, gain: 0.42, layers: [
         Layer(source: Noise(seed: 31), envelope: Envelope(attack: 0.0, hold: 1.6, release: 0.0), lowpass: Some(620.0)),
@@ -186,6 +206,17 @@ const SOUNDS: [&str; 28] = [
         Layer(source: Sine(hz: 84.0), envelope: Envelope(attack: 0.0, hold: 1.2, release: 0.0)),
         Layer(source: Sine(hz: 169.0), envelope: Envelope(attack: 0.0, hold: 1.2, release: 0.0), gain: 0.45),
         Layer(source: Noise(seed: 73), envelope: Envelope(attack: 0.0, hold: 1.2, release: 0.0), gain: 0.45, lowpass: Some(760.0)),
+    ])",
+    // An auto drill at work
+    "Synth(seconds: 0.8, loop_fade: 0.12, gain: 0.2, layers: [
+        Layer(source: Sine(hz: 112.0), envelope: Envelope(attack: 0.0, hold: 0.8, release: 0.0)),
+        Layer(source: Sine(hz: 227.0), envelope: Envelope(attack: 0.0, hold: 0.8, release: 0.0), gain: 0.4),
+        Layer(source: Noise(seed: 83), envelope: Envelope(attack: 0.0, hold: 0.8, release: 0.0), gain: 0.7, lowpass: Some(1400.0)),
+    ])",
+    // A burning fuse
+    "Synth(seconds: 0.7, loop_fade: 0.1, gain: 0.2, layers: [
+        Layer(source: Noise(seed: 84), envelope: Envelope(attack: 0.0, hold: 0.7, release: 0.0), lowpass: Some(5200.0)),
+        Layer(source: Noise(seed: 85), envelope: Envelope(attack: 0.0, hold: 0.7, release: 0.0), gain: 0.5, lowpass: Some(1100.0)),
     ])",
     // The menu: move, pick, go back
     "Synth(seconds: 0.03, gain: 0.12, layers: [

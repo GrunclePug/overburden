@@ -6,7 +6,7 @@ use oxel_2d::{Art, ArtError, Canvas, Hud, Keys, SpriteId, View};
 use oxel_core::libm;
 
 use overburden::base::{Machine, Station};
-use overburden::game::{Act, Held, KIT, Mine, Noise};
+use overburden::game::{Act, KIT, Mine, Noise};
 use overburden::items::Item;
 use overburden::lift::{TALL, Trip};
 use overburden::world::HEIGHT;
@@ -178,7 +178,7 @@ impl Board {
         Ok(Self {
             stuff: Stuff::new(art)?,
             goods: Goods::new(art, game)?,
-            windows: Windows::new(art)?,
+            windows: Windows::new(art, game)?,
             face: art.sprite("face")?,
             bolt: art.sprite("bolt")?,
             mini: art.sprite("mini")?,
@@ -682,31 +682,27 @@ impl Board {
         const STEP: i32 = 30;
         const TOOLS: usize = 3;
         let [width, height] = panel.canvas().size();
-        let kit = &self.goods.kit;
-        let wide = kit.len() as i32 * STEP - 4 + 7 + 18;
+        let bar = game.bar();
+        let wide = bar.len() as i32 * STEP - 4 + 7 + 18;
         // Clear of a hold that reaches all the way down.
         let beside = width - self.hold_width(self.prices) - 12 - wide;
         let (x, y) = (((width - wide) / 2).min(beside), height - 49 + slide);
         panel.frame(x, y, wide, 44);
         let calm = self.full == 0 && !game.low;
         let mut at = x + 9;
-        for (i, &icon) in kit.iter().enumerate() {
-            if i == TOOLS {
+        for (place, i) in bar.into_iter().enumerate() {
+            let icon = self.goods.kit[i];
+            if place == TOOLS {
                 let outline = panel.outline();
                 panel.rect(at - 1, y + 9, 1, 26, outline);
                 panel.veil(at, y + 9, 1, 26, WHITE, 0.1);
                 at += 7;
             }
             let (held, ticks) = self.held;
-            let left = match KIT[i].1 {
-                Held::Machine(machine) => {
-                    Some(game.kit(machine).map_or(0, |kit| game.hold.count(kit)))
-                }
-                Held::Tool(_) | Held::Torch => None,
-            };
+            let left = game.stock(i);
             let slot = Slot {
                 icon: game.owns(i).then_some(icon),
-                number: i + 1,
+                number: (place + 1) % 10,
                 picked: game.held == i,
                 hop: i32::from(held == i && (1..6).contains(&ticks)),
                 count: left.map(|left| self.goods.number(left)),

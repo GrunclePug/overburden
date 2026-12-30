@@ -131,6 +131,7 @@ impl Chart {
                 Machine::Pod => &POD,
                 Machine::Furnace => &FURNACE,
                 Machine::Winch => &WINCH,
+                Machine::Lab | Machine::Rig | Machine::Post => &FURNACE,
             };
             let foot = station.foot();
             let left = (foot.x / scale) as i32 - 3;
