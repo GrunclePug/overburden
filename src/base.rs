@@ -1,5 +1,7 @@
 //! What stands in the world: the drop pod and the machines the robot builds.
 
+use std::collections::BTreeMap;
+
 use oxel_core::Command;
 use oxel_inventory::ItemId;
 use oxel_inventory::container::{Container, Rule, Slot};
@@ -182,7 +184,7 @@ impl Station {
 /// A page of the pod's window.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Page {
-    /// Sell the hold.
+    /// Sell the hold, and what storage has too much of.
     #[default]
     Sell,
     /// Store things and take them out.
@@ -235,6 +237,9 @@ pub struct Base {
     pub charging: bool,
     /// The winch whose car the robot stands in.
     pub riding: Option<usize>,
+    /// How many of an item stay when the rest is sold. Of the others, storage
+    /// sells nothing.
+    pub keeps: BTreeMap<ItemId, u64>,
 }
 
 impl Base {
@@ -265,10 +270,14 @@ pub enum Order {
     Take(ItemId),
     /// Take out everything that fits. From a furnace, what it made.
     TakeAll,
-    /// Sell all of an item in the hold.
+    /// Sell what [`Mine::surplus`] says of an item.
+    ///
+    /// [`Mine::surplus`]: crate::game::Mine::surplus
     Sell(ItemId),
-    /// Sell the hold.
+    /// Sell that of everything.
     SellAll,
+    /// Keep this many of an item when the rest is sold, or all that storage has.
+    Keep(ItemId, Option<u32>),
     /// Pick a plan, or a topic at a research station.
     Pick(usize),
     /// Build the plan with this number into the hold.
@@ -299,6 +308,10 @@ impl From<Order> for Command {
             Order::PackUp => (10, 0),
             Order::Go(to) => (11, to),
             Order::Study(topic) => (12, small(topic)),
+            Order::Keep(item, keep) => {
+                b = keep.map_or(0, |keep| keep.saturating_add(1));
+                (14, item.0)
+            }
             Order::Lock(item) => {
                 b = u32::from(item.is_some());
                 (13, item.map_or(0, |item| item.0))
@@ -327,6 +340,7 @@ impl Order {
             11 => Self::Go(a),
             12 => Self::Study(a as usize),
             13 => Self::Lock((command.b == 1).then_some(ItemId(a))),
+            14 => Self::Keep(ItemId(a), command.b.checked_sub(1)),
             _ => return None,
         })
     }

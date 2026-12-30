@@ -251,6 +251,19 @@ impl Panel<'_> {
         w
     }
 
+    /// A small square to click, 13 pixels wide, with a sign on it.
+    pub fn tick(&mut self, x: i32, y: i32, sign: &str, on: bool, near: bool) {
+        self.round([x, y, 13, 13], 2, ink(if on { 0x54496a } else { 0x2b2532 }));
+        if on {
+            self.rect(x + 1, y, 11, 1, 0x7a6d92);
+        }
+        if near && on {
+            self.veil(x, y, 13, 13, WHITE, 0.25);
+        }
+        let half = self.canvas().width(sign) / 2;
+        self.text(x + 7 - half, y + 2, sign, if on { CREAM } else { 0x6d6478 });
+    }
+
     /// A page of a window to turn to, 19 pixels tall.
     pub fn page(&mut self, [x, y, w]: [i32; 3], text: &str, on: bool, near: bool) {
         if on {

@@ -165,7 +165,7 @@ fn a_world_from_before_the_winches_loads() {
         ("(\"charges\", []),", ""),
         ("(\"studied\", []),", ""),
         (", lift: None)", ")"),
-        (", riding: None)", ")"),
+        (", riding: None, keeps: {})", ")"),
     ] {
         assert!(text.contains(new), "{new}");
         text = text.replace(new, old);
@@ -375,6 +375,9 @@ fn every_order_survives_the_input() {
         Order::TakeAll,
         Order::Sell(item),
         Order::SellAll,
+        Order::Keep(item, Some(0)),
+        Order::Keep(item, Some(100)),
+        Order::Keep(item, None),
         Order::Pick(2),
         Order::Build(1),
         Order::PackUp,
@@ -407,6 +410,32 @@ fn goods_are_paid_when_the_rocket_is_gone() {
     assert_eq!(runner.game.money, 40, "the next one took the rest");
     press(&mut runner, "Use");
     assert_eq!(press(&mut runner, "Use"), [Noise::Refuse]);
+}
+
+#[test]
+fn storage_sells_what_is_above_the_number_to_keep() {
+    let mut runner = at_the_pod();
+    let [copper, coal, dirt] = ["copper", "coal", "dirt"].map(|name| item(&runner, name));
+    let stored = |runner: &Runner| runner.game.stored(copper);
+    give(&mut runner, "copper", 90);
+    ask(&mut runner, Order::PutAll);
+    give(&mut runner, "copper", 10);
+    give(&mut runner, "coal", 5);
+    give(&mut runner, "dirt", 5);
+    let sells = |runner: &Runner| [copper, coal, dirt].map(|item| runner.game.surplus(item));
+    assert_eq!(sells(&runner), [10, 5, 0], "only the hold at first");
+    for (keep, left) in [(Some(250), 0), (Some(95), 5), (Some(40), 60), (None, 10)] {
+        ask(&mut runner, Order::Keep(copper, keep));
+        assert_eq!(sells(&runner), [left, 5, 0], "{keep:?}");
+    }
+    ask(&mut runner, Order::Keep(copper, Some(40)));
+    let mut runner = Runner::load(&runner.save().unwrap()).unwrap();
+    assert_eq!(runner.game.price(), 60 * 4 + 5 * 2);
+    assert_eq!(ask(&mut runner, Order::SellAll), [Noise::Launch]);
+    assert_eq!((stored(&runner), count(&runner, "copper")), (40, 0));
+    assert_eq!(count(&runner, "dirt"), 5);
+    play(&mut runner, 2 * u64::from(FLIGHT), "[]");
+    assert_eq!(runner.game.money, 250);
 }
 
 #[test]

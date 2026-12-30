@@ -365,6 +365,17 @@ impl Mine {
                 }
                 sold.then_some(Noise::Launch)
             }
+            Order::Keep(item, keep) => {
+                let known = pod && items.get(item).is_some();
+                if known {
+                    let keeps = &mut self.base.keeps;
+                    match keep {
+                        Some(keep) => keeps.insert(item, u64::from(keep)),
+                        None => keeps.remove(&item),
+                    };
+                }
+                known.then_some(Noise::Move)
+            }
             Order::Build(plan) => {
                 let built = pod && self.build(plan);
                 built.then_some(Noise::Build)
@@ -390,10 +401,22 @@ impl Mine {
         self.say(done.unwrap_or(Noise::Refuse), self.body.pos, Kind::AIR);
     }
 
-    /// What everything in the hold sells for.
+    /// How many of an item are for sale: everything above what is to be kept.
+    /// Nothing leaves storage until the player says how many should stay.
+    pub fn surplus(&self, item: ItemId) -> u64 {
+        if self.worth(item) == 0 {
+            return 0;
+        }
+        match self.base.keeps.get(&item) {
+            Some(&keep) => self.supply(item).saturating_sub(keep),
+            None => self.hold.count(item),
+        }
+    }
+
+    /// What all of that sells for.
     pub fn price(&self) -> u64 {
-        let price = |stack: &Stack| self.worth(stack.item).saturating_mul(stack.count);
-        self.hold.stacks().map(price).fold(0, u64::saturating_add)
+        let price = |(item, _)| self.worth(item).saturating_mul(self.surplus(item));
+        self.items.iter().map(price).fold(0, u64::saturating_add)
     }
 
     /// What one of an item sells for.
@@ -401,22 +424,20 @@ impl Mine {
         self.items.get(item).map_or(0, |item| item.kind.worth)
     }
 
-    /// Sells an item, or everything that is worth something.
+    /// Sells an item, or everything there is too much of.
     fn sell(&mut self, item: Option<ItemId>) -> bool {
-        let sold: Vec<Stack> = self
-            .hold
-            .stacks()
-            .filter(|stack| item.is_none_or(|item| item == stack.item))
-            .filter(|stack| self.worth(stack.item) > 0)
-            .copied()
-            .collect();
-        for stack in &sold {
-            if self.hold.take(stack.item, stack.count).is_ok() {
-                let price = self.worth(stack.item).saturating_mul(stack.count);
-                self.base.waiting = self.base.waiting.saturating_add(price);
-            }
-        }
-        !sold.is_empty()
+        let all = self.items.iter().map(|(id, _)| id);
+        let sold = all.filter(|&id| item.is_none_or(|item| item == id));
+        let sold: Vec<_> = sold.map(|id| (id, self.surplus(id))).collect();
+        let Some((hold, store)) = self.without(&sold) else {
+            return false;
+        };
+        let price = |&(item, count): &(ItemId, u64)| self.worth(item).saturating_mul(count);
+        let price = sold.iter().map(price).fold(0, u64::saturating_add);
+        self.hold = hold;
+        self.base.stations[0].store = store;
+        self.base.waiting = self.base.waiting.saturating_add(price);
+        price > 0
     }
 
     /// Whether the robot has this thing in [`KIT`] at hand. Tools have to be

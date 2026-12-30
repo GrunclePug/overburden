@@ -46,6 +46,8 @@ const TOP: i32 = 60;
 pub const FOOT: i32 = 38;
 /// The least height the pod's window needs for its lists.
 const LEAST: i32 = 220;
+/// How wide a number is with a button on each side of it.
+const STEPPER: i32 = 56;
 /// How tall a plan is with the gap below it, and each more line of its text.
 const CARD: i32 = 36;
 const LINE: i32 = 14;
@@ -143,7 +145,6 @@ pub fn give(game: &Mine, goods: &Goods, item: ItemId) -> Option<Offer> {
     let desk = game.base.desk?;
     let station = game.base.opened()?;
     let have = game.hold.count(item);
-    let many = |count| count_of(&goods.number(count), label(game, item));
     let pod = station.machine == Machine::Pod;
     if pod && desk.page == Page::Build || have == 0 {
         return None;
@@ -152,14 +153,39 @@ pub fn give(game: &Mine, goods: &Goods, item: ItemId) -> Option<Offer> {
         return Some(tree::wants(game, goods, desk.plan, item));
     }
     Some(if pod && desk.page == Page::Sell {
-        if game.worth(item) > 0 {
-            Ok((Order::Sell(item), format!("Sell {}", many(have))))
-        } else {
-            Err("Nobody buys this".to_owned())
-        }
+        sale(game, goods, item)
     } else {
         put(game, goods, desk.station, item)
     })
+}
+
+/// What a click does that sells an item.
+fn sale(game: &Mine, goods: &Goods, item: ItemId) -> Offer {
+    let count = game.surplus(item);
+    if count > 0 {
+        let some = count_of(&goods.number(count), label(game, item));
+        return Ok((Order::Sell(item), format!("Sell {some}")));
+    }
+    Err(match game.base.keeps.get(&item) {
+        _ if game.worth(item) == 0 => "Nobody buys this".to_owned(),
+        Some(&keep) => format!("You keep {} of these", goods.number(keep)),
+        None => "Storage keeps all of these. Lower it with -".to_owned(),
+    })
+}
+
+/// How many of an item the player can choose to keep.
+const KEEPS: [u64; 11] = [0, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10_000];
+
+/// The next smaller and the next larger choice, with `None` for everything in
+/// storage. From there it goes to the first that leaves some of `supply` over.
+fn nearest(keep: Option<u64>, supply: u64) -> (Option<Option<u64>>, Option<Option<u64>>) {
+    let most = keep.unwrap_or(supply.max(1));
+    let less = KEEPS.iter().rev().find(|&&step| step < most);
+    let more = KEEPS.iter().find(|&&step| step > most);
+    (
+        less.map(|&step| Some(step)),
+        keep.is_some().then_some(more.copied()),
+    )
 }
 
 /// What a click does that puts an item in a station.
@@ -754,7 +780,7 @@ impl Windows {
         panel.rows(x, y, w, &rows, ROW);
     }
 
-    /// The hold and what it is worth.
+    /// Everything that sells, how much of it stays and what the rest is worth.
     fn sell(
         &mut self,
         panel: &mut Panel<'_>,
@@ -765,9 +791,10 @@ impl Windows {
     ) {
         let [x, y, w, h] = rect;
         let Sight { goods, game, .. } = sight;
-        let items: Vec<(ItemId, &Line)> = (game.items.iter().map(|(id, _)| id))
-            .zip(carried)
-            .filter(|(_, line)| line.open > 0.0)
+        let lines = carried.iter().zip(&self.store);
+        let items: Vec<(ItemId, Line)> = (game.items.iter().map(|(id, _)| id))
+            .zip(lines.map(|(here, there)| here.with(*there)))
+            .filter(|&(id, line)| line.open > 0.0 && game.worth(id) > 0)
             .collect();
         let (left, top, tall) = (x + 9, y + TOP + 13, h - TOP - FOOT - 13);
         let most = ((tall - 13) / ROW).max(1) as usize;
@@ -775,56 +802,111 @@ impl Windows {
         let hidden = items.len().saturating_sub(most);
         let wide = w - 18 - if hidden > 0 { 7 } else { 0 };
         self.list = Some(([left, top, w - 18, tall], hidden));
-        for (text, inset) in [("Count", 116), ("Each", 64), ("Total", 6)] {
-            panel.text_to(left + wide - inset, y + TOP - 1, text, DIM);
+        let end = left + wide;
+        // How far the columns are from the right.
+        let (have, keep, each) = if wide > 306 {
+            (164, 88, Some(56))
+        } else {
+            (124, 50, None)
+        };
+        let columns = [("Have", Some(have)), ("Each", each), ("Total", Some(6))];
+        for (text, inset) in columns {
+            let Some(inset) = inset else { continue };
+            panel.text_to(end - inset, y + TOP - 1, text, DIM);
         }
+        panel.text_mid(end - keep - STEPPER / 2, y + TOP - 1, "Keep", DIM);
         panel.well(left, top, w - 18, tall, 0x100d16);
         if hidden > 0 {
             let bar = [left + wide + 3, top, tall];
             panel.scrollbar(bar, shown.start, most, items.len());
         }
+        let mut ids = Vec::new();
         let mut rows = Vec::new();
         for &(id, line) in &items[shown] {
-            let Some(mut row) = goods.row(game, id, line, true) else {
+            let Some(mut row) = goods.row(game, id, &line, true) else {
                 continue;
             };
-            let worth = game.worth(id);
-            row.inset = 116;
-            row.dim = worth == 0;
-            row.prices = if worth == 0 {
-                vec![("Stays".to_owned(), 6)]
-            } else {
-                let total = goods.number(worth.saturating_mul(line.shown));
-                vec![(format!("${worth}"), 64), (format!("${total}"), 6)]
+            let (worth, sells) = (game.worth(id), game.surplus(id));
+            let total = match worth.saturating_mul(sells) {
+                0 => "-".to_owned(),
+                total => format!("${}", short(total)),
             };
-            rows.push((row, give(game, goods, id)));
+            row.inset = have;
+            row.count = short(line.shown);
+            row.dim = sells == 0;
+            let one = each.map(|inset| (format!("${worth}"), inset));
+            row.prices = one.into_iter().chain([(total, 6)]).collect();
+            ids.push(id);
+            rows.push(row);
+        }
+        let from = end - keep - STEPPER;
+        let mut keeps = Vec::new();
+        let at = places(&rows, left, top, ROW);
+        for ((&id, row), [_, line]) in ids.iter().zip(&mut rows).zip(at) {
+            if row.open <= 0.95 {
+                continue;
+            }
+            keeps.push((id, line + 1));
+            if !touch.hand.over([from, line, STEPPER, ROW]) {
+                row.picked = touch.take_up([left, line - 1, wide, ROW], sale(game, goods, id));
+            }
         }
         if rows.is_empty() {
             let middle = (x + w / 2, top + tall / 2);
-            panel.text_mid(middle.0, middle.1 - 12, "The hold is empty", CREAM);
+            panel.text_mid(middle.0, middle.1 - 12, "Nothing to sell yet", CREAM);
             let text = "Dig something up and bring it here";
             panel.text_mid(middle.0, middle.1 + 4, text, DIM);
         } else {
-            Self::rows(panel, touch, [left, top, wide], rows);
+            panel.rows(left, top, wide, &rows, ROW);
+        }
+        for (id, line) in keeps {
+            Self::stepper(panel, sight, touch, id, [from, line]);
         }
         let price = game.price();
-        let sum = goods.number(price);
         let money = (price > 0).then(|| Extra {
             icon: goods.coin,
             side: 9,
-            text: sum.clone(),
+            text: goods.number(price),
         });
         let order = (price > 0).then_some(Order::SellAll);
         // A rocket that is leaving takes the other half.
         let idle = game.base.rocket.is_none() && game.base.waiting == 0;
         let half = if idle { Half::Both } else { Half::Left };
-        let long = panel.canvas().width("Sell the hold") + panel.canvas().width(&sum);
-        let long = idle || long + 48 <= (rect[2] - 28) / 2;
-        let text = if long { "Sell the hold" } else { "Sell it" };
-        let text = (text, goods.key(Act::Use), money.into_iter().collect());
+        let text = ("Sell", goods.key(Act::Use), money.into_iter().collect());
         Self::button(panel, touch, rect, half, text, order);
         if !idle {
             Self::rocket(panel, goods, game, rect);
+        }
+    }
+
+    /// How many of an item stay when the rest is sold, to raise and to lower.
+    fn stepper(
+        panel: &mut Panel<'_>,
+        sight: Sight<'_>,
+        touch: &mut Touch,
+        item: ItemId,
+        [x, y]: [i32; 2],
+    ) {
+        let Sight { goods, game, .. } = sight;
+        let keep = game.base.keeps.get(&item).copied();
+        let text = keep.map_or("All".to_owned(), short);
+        let color = if keep.is_some() { CREAM } else { DIM };
+        panel.text_mid(x + STEPPER / 2, y + 2, &text, color);
+        let (less, more) = nearest(keep, game.supply(item));
+        let name = many(label(game, item));
+        for (at, sign, to) in [(x, "-", less), (x + STEPPER - 13, "+", more)] {
+            let place = [at, y, 13, 13];
+            if let Some(to) = to {
+                let text = match to {
+                    Some(0) => format!("Sell all the {name}"),
+                    Some(to) => format!("Keep {} {name} and sell the rest", goods.number(to)),
+                    None => format!("Storage keeps all its {name}"),
+                };
+                let to = to.map(|to| u32::try_from(to).unwrap_or(u32::MAX - 1));
+                touch.take_up(place, Ok((Order::Keep(item, to), text)));
+            }
+            let near = touch.hand.over(place);
+            panel.tick(at, y, sign, to.is_some(), near);
         }
     }
 

@@ -872,6 +872,9 @@ impl Game for Mine {
         for station in &mut game.base.stations {
             station.store.renumber(item);
         }
+        let keeps = std::mem::take(&mut game.base.keeps);
+        let keeps = keeps.into_iter();
+        game.base.keeps = keeps.filter_map(|(id, n)| Some((item(id)?, n))).collect();
         if let Some(pod) = game.base.stations.first_mut() {
             // It had a limit once.
             pod.store.set_limit(None);

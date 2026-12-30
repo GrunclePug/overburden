@@ -181,6 +181,16 @@ impl Line {
         }
     }
 
+    /// Both of them in one row.
+    pub fn with(self, other: Self) -> Self {
+        Self {
+            shown: self.shown + other.shown,
+            open: self.open.max(other.open),
+            since: self.since.min(other.since),
+            roll: self.roll.or(other.roll),
+        }
+    }
+
     /// How brightly it still shines after getting more, from 0 to 1.
     pub fn glow(&self) -> f32 {
         (1.0 - self.since as f32 / GLOW as f32).max(0.0)
