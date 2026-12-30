@@ -9,15 +9,10 @@ use overburden::node::{Node, SIZE};
 
 use crate::smoke::{PIXEL, dot};
 
-/// How much the light around it matters to a node. It is lit like the rock, but
-/// can still be made out in the dark. Coal is black, so it needs more help.
-const LIT: f32 = 0.9;
-const COAL: f32 = 0.72;
-
 /// The pictures of all nodes: the pieces of ore, over the rock of their tiles.
 pub struct Hearts {
-    /// For each ore its picture, and how much the light matters to it.
-    looks: Vec<(Kind, SpriteId, f32)>,
+    /// For each ore.
+    looks: Vec<(Kind, SpriteId)>,
 }
 
 impl Hearts {
@@ -25,13 +20,12 @@ impl Hearts {
         let mut looks = Vec::new();
         for ore in game.strata.iter().flat_map(|layer| &layer.ores) {
             let name = &game.tiles.get(*ore).name;
-            let lit = if name == "coal" { COAL } else { LIT };
-            looks.push((*ore, art.sprite(&format!("node_{name}"))?, lit));
+            looks.push((*ore, art.sprite(&format!("node_{name}"))?));
         }
         Ok(Self { looks })
     }
 
-    /// Draws them over the ground.
+    /// Draws them over the ground, in the same light.
     pub fn draw(&self, game: &Mine, frame: &mut Frame<'_>) {
         let (first, last) = frame.view.tiles();
         let [w, h] = SIZE;
@@ -39,13 +33,9 @@ impl Hearts {
             let at = node.at;
             let inside =
                 at.x + w >= first.x && at.x <= last.x && at.y + h >= first.y && at.y <= last.y;
-            let look = self.looks.iter().find(|(ore, ..)| *ore == node.ore);
-            if let Some(&(_, look, lit)) = look.filter(|_| inside) {
-                let how = Sprite {
-                    lit,
-                    ..Sprite::default()
-                };
-                frame.sprite(look, node.middle(), how);
+            let look = self.looks.iter().find(|(ore, _)| *ore == node.ore);
+            if let Some(&(_, look)) = look.filter(|_| inside) {
+                frame.sprite(look, node.middle(), Sprite::default());
             }
         }
     }
