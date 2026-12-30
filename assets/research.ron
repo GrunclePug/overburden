@@ -45,6 +45,11 @@
             about: "Furnaces turn two iron bars into one of steel.",
             takes: [("iron_bar", 20), ("coal", 60)], gives: Recipe("steel")),
     ]),
+    (sample: ("deepstone", 90), topics: [
+        (name: "ducts", label: "Ducts", branch: Machines, coins: 12000,
+            about: "The pod can make ducts. A hatch anywhere on them opens the pod's storage.",
+            takes: [("iron_bar", 40), ("copper_bar", 40)], gives: Plan("duct")),
+    ]),
     (sample: ("granite", 80), topics: [
         (name: "jets", label: "Twin jets", branch: Robot, coins: 50000,
             about: "The robot rises twice as fast, and a full hold hardly matters.",

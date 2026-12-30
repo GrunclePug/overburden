@@ -168,7 +168,7 @@ fn a_world_from_before_the_winches_loads() {
         (", sorter: None", ""),
         (
             ", riding: None, keeps: {}, belts: [], way: Right, block: None, precise: false, \
-             copied: None, stamps: false)",
+             sorts: {}, ducts: [], clip: None, stamps: false)",
             ")",
         ),
     ] {

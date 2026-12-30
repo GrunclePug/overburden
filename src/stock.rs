@@ -43,6 +43,8 @@ pub fn color(name: &str) -> u32 {
         "belt" => 0x8c96a8,
         "loader" => 0xe89040,
         "splitter" => 0xd9722b,
+        "hatch" => 0xaeb6c4,
+        "duct" => 0x7d889a,
         _ => 0x9aa3b2,
     }
 }
@@ -80,7 +82,7 @@ impl Goods {
         let layers = layers.map(|layer| ground(&game.tiles.get(layer.rock).name));
         let kit = [
             "pick", "drill", "laser", "torch", "block", "charge", "belt", "loader", "splitter",
-            "furnace", "winch", "lab", "rig", "post",
+            "hatch", "duct", "furnace", "winch", "lab", "rig", "post",
         ];
         let kit = kit.iter().map(|name| art.sprite(&format!("icon_{name}")));
         Ok(Self {

@@ -6,13 +6,14 @@ use oxel_core::Command;
 use oxel_inventory::ItemId;
 use oxel_inventory::container::{Container, Rule, Slot};
 use oxel_tiles::glam::DVec2;
-use oxel_tiles::{Belts, Rank, TilePos, Way};
+use oxel_tiles::{Belts, Net, Rank, TilePos, Way};
 use serde::{Deserialize, Serialize};
 
-use crate::items::{Items, Recipe};
+use crate::hatch::Outlet;
+use crate::items::{Group, Items, Recipe};
 use crate::lift::Lift;
 use crate::rig::bins;
-use crate::setup::{Copied, Sorter};
+use crate::setup::{Copied, Sides, Sorter};
 
 /// How much ore and coal a furnace takes, and how much it makes before it stops.
 const ORE: u64 = 100;
@@ -52,9 +53,16 @@ pub enum Machine {
     /// It moves things from the tile behind it to the one before it. See
     /// [`crate::belts`].
     Loader,
+    /// It lets things in and out of storage. See [`crate::hatch`].
+    Hatch,
 }
 
 impl Machine {
+    /// Whether it takes a single tile anywhere, and the player clicks on it.
+    pub fn is_small(self) -> bool {
+        matches!(self, Self::Loader | Self::Hatch)
+    }
+
     /// Its name, for the player.
     pub fn label(self) -> &'static str {
         match self {
@@ -65,6 +73,7 @@ impl Machine {
             Self::Rig => "Auto drill",
             Self::Post => "Charging post",
             Self::Loader => "Loader",
+            Self::Hatch => "Hatch",
         }
     }
 
@@ -77,7 +86,7 @@ impl Machine {
             Self::Lab => [5, 4],
             Self::Rig => [3, 4],
             Self::Post => [2, 3],
-            Self::Loader => [1, 1],
+            Self::Loader | Self::Hatch => [1, 1],
         }
     }
 }
@@ -106,6 +115,15 @@ pub struct Station {
     /// The way that a loader moves things.
     #[serde(default)]
     pub way: Way,
+    /// What a hatch lets out: see [`crate::hatch`].
+    #[serde(default, skip_serializing_if = "Outlet::is_empty")]
+    pub outlet: Outlet,
+    /// What a loader took out of storage last, if it takes turns.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last: Option<ItemId>,
+    /// Whether a hatch is joined to the pod.
+    #[serde(skip)]
+    pub joined: bool,
 }
 
 impl Station {
@@ -125,7 +143,7 @@ impl Station {
                 ])
             }
             Machine::Rig | Machine::Post => bins(machine, items),
-            Machine::Lab => Container::fixed(Vec::new()),
+            Machine::Lab | Machine::Hatch => Container::fixed(Vec::new()),
             Machine::Loader => Container::fixed(vec![Slot::new(Rule::Any, Some(1))]),
         };
         Self {
@@ -136,6 +154,9 @@ impl Station {
             done: 0,
             lift: None,
             way: Way::default(),
+            outlet: Outlet::default(),
+            last: None,
+            joined: false,
         }
     }
 
@@ -188,7 +209,9 @@ impl Station {
             Machine::Furnace => self.heat > 0 && self.done > 0,
             Machine::Rig => self.heat > 0 && self.done > 0,
             Machine::Post => self.done > 0,
-            Machine::Pod | Machine::Winch | Machine::Lab | Machine::Loader => false,
+            Machine::Pod | Machine::Winch | Machine::Lab | Machine::Loader | Machine::Hatch => {
+                false
+            }
         }
     }
 }
@@ -263,8 +286,13 @@ pub struct Base {
     /// Whether a tool digs only the tile under the pointer. Otherwise it finds
     /// what is in the way there.
     pub precise: bool,
-    /// What the player copied off a loader or a splitter.
-    pub copied: Option<Copied>,
+    /// How splitters treat their sides, unless they just share evenly. The belts
+    /// only know the items that this comes down to.
+    pub sorts: BTreeMap<TilePos, Sides>,
+    /// The ducts, which join hatches to the pod.
+    pub ducts: Net,
+    /// What the player copied off a loader, a splitter or a hatch.
+    pub clip: Option<Copied>,
     /// Whether the one in hand gets that when it is placed.
     pub stamps: bool,
 }
@@ -292,7 +320,7 @@ pub enum Order {
     /// [`Mine::filling`]: crate::game::Mine::filling
     PutAll,
     /// Let a furnace take only one kind of ore, or a loader only one item, or any
-    /// again. On the picked side of a splitter only the latter.
+    /// again. On the picked side of a splitter and for a hatch only the latter.
     Lock(Option<ItemId>),
     /// Take all of an item out, or as much as fits in the hold.
     Take(ItemId),
@@ -331,9 +359,14 @@ pub enum Order {
     Side(Way),
     /// Say when that side gets its turn.
     Rank(Rank),
-    /// Let an item leave only on that side, or anywhere again.
+    /// Let an item leave only on that side, or anywhere again. A loader takes it
+    /// as well, or no longer. A hatch lets it out next in line.
     Name(ItemId),
-    /// Copy the settings of a loader or a splitter.
+    /// The same for a whole group. A furnace takes nothing else.
+    Group(Group),
+    /// Take what is at this place out of a hatch's line.
+    Cut(usize),
+    /// Copy the settings of a loader, a splitter or a hatch.
     Copy,
     /// Give it those that were copied.
     Paste,
@@ -365,6 +398,8 @@ impl From<Order> for Command {
             Order::Name(item) => (21, item.0),
             Order::Copy => (22, 0),
             Order::Paste => (23, 0),
+            Order::Group(group) => (24, group as u32),
+            Order::Cut(at) => (25, small(at)),
             Order::Keep(item, keep) => {
                 b = keep.map_or(0, |keep| keep.saturating_add(1));
                 (14, item.0)
@@ -411,6 +446,8 @@ impl Order {
             21 => Self::Name(ItemId(a)),
             22 => Self::Copy,
             23 => Self::Paste,
+            24 => Self::Group(*Group::ALL.get(a as usize)?),
+            25 => Self::Cut(a as usize),
             _ => return None,
         })
     }

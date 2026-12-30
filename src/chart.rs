@@ -14,6 +14,8 @@ use crate::steps::shows;
 const TUNNEL: u32 = 0x1c1922;
 /// A conveyor.
 const BELT: u32 = 0xc98a1e;
+/// A duct.
+const DUCT: u32 = 0x949bab;
 /// Rows of sky over the surface.
 const SKY: i32 = 28;
 
@@ -180,10 +182,12 @@ impl Chart {
                 }
             }
         }
-        for (pos, _) in game.base.belts.iter() {
+        let ducts = game.base.ducts.iter().map(|pos| (pos, DUCT));
+        let belts = game.base.belts.iter().map(|(pos, _)| (pos, BELT));
+        for (pos, color) in ducts.chain(belts) {
             let (x, y) = ((f64::from(pos.x) / scale) as i32, pixel(pos.y));
             if (0..w).contains(&x) && (0..h).contains(&y) {
-                runs.push(([x, y, 1], BELT));
+                runs.push(([x, y, 1], color));
             }
         }
         for station in game.base.stations.iter().rev() {
@@ -194,7 +198,7 @@ impl Chart {
                 Machine::Lab => &LAB,
                 Machine::Rig => &RIG,
                 Machine::Post => &POST,
-                Machine::Loader => continue,
+                Machine::Loader | Machine::Hatch => continue,
             };
             let foot = station.foot();
             let left = (foot.x / scale) as i32 - 3;

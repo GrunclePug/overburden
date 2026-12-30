@@ -48,6 +48,7 @@ impl Mine {
     fn takes_block(&self, pos: TilePos) -> bool {
         self.hangs(pos)
             && !self.base.belts.has(pos)
+            && !self.base.ducts.has(pos)
             && !self.body.tiles().any(|tile| tile == pos)
             && !self.charges.iter().any(|charge| charge.at == pos)
             && !self.base.stations.iter().any(|winch| winch.hauls(pos))
@@ -134,6 +135,6 @@ impl Machine {
     /// two edges carry it, so what is between them can be dug away.
     pub fn has_leg(self, x: i32) -> bool {
         let [wide, _] = self.size();
-        self != Self::Loader && (x == 0 || x == wide - 1)
+        !self.is_small() && (x == 0 || x == wide - 1)
     }
 }

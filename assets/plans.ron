@@ -10,6 +10,8 @@
     (makes: Item("belt"), count: 10, about: "Carries things anywhere, without power", takes: [("copper_bar", 1), ("brick", 2)]),
     (makes: Item("loader"), about: "Moves things between belts and machines", takes: [("copper_bar", 2), ("brick", 2)]),
     (makes: Item("splitter"), about: "Splits a conveyor up, or joins some", takes: [("copper_bar", 3), ("brick", 2)]),
+    (makes: Item("hatch"), about: "Conveyors in and out of storage", takes: [("copper_bar", 4), ("brick", 4)]),
+    (makes: Item("duct"), count: 5, about: "Takes storage along, for hatches far away", takes: [("iron_bar", 2), ("copper_bar", 1)]),
     (makes: Item("post"), about: "Burns coal to charge the robot anywhere", coins: 100, takes: [("copper_bar", 8), ("brick", 10)]),
     (makes: Item("rig"), about: "Digs a node for as long as it has coal", coins: 300, takes: [("copper_bar", 12), ("brick", 8)]),
     (makes: Tool("Laser"), about: "Cuts through anything down to granite", coins: 3000, takes: [("iron_bar", 20), ("gold_bar", 5)]),

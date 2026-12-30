@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::base::{Machine, Station};
 use crate::game::{Mine, Noise};
+use crate::hatch::Outlet;
 use crate::items::Length;
 use crate::world::SURFACE;
 
@@ -141,6 +142,9 @@ impl Station {
             done: 0,
             lift: Some(Lift::default()),
             way: Way::default(),
+            outlet: Outlet::default(),
+            last: None,
+            joined: false,
         }
     }
 

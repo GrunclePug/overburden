@@ -373,7 +373,10 @@ impl MineScene {
                 }
                 return;
             }
-            held @ (Held::Belt | Held::Splitter | Held::Machine(Machine::Loader)) => {
+            held @ (Held::Belt
+            | Held::Splitter
+            | Held::Duct
+            | Held::Machine(Machine::Loader | Machine::Hatch)) => {
                 Some((self.lines.small(held), 1.0))
             }
             Held::Machine(machine) => {
@@ -607,12 +610,13 @@ impl Scene for MineScene {
         frame.tiles(grid, tiles);
         self.works.draw_nodes(game, frame);
         Self::edges(frame);
+        self.lines.draw_ducts(game, frame);
         self.lines.draw(game, alpha, frame);
         self.elevators.draw(game, alpha, frame);
         self.furnaces.draw(game, frame);
         self.works.draw(game, alpha, frame);
         self.pod.draw(game, alpha, frame);
-        self.lines.draw_loaders(game, frame);
+        self.lines.draw_small(game, frame);
         frame.cracks(&game.digs, grid, tiles, &self.cracks);
         if let Some(spot) = game.precise_spot().filter(|_| !game.landing()) {
             Self::precise(spot, game.target.is_some(), frame);
@@ -624,7 +628,10 @@ impl Scene for MineScene {
             _ if game.landing() => {}
             Held::Tool(_) | Held::Nothing => {}
             Held::Machine(machine) if !carries(game, machine) => {}
-            Held::Belt | Held::Splitter | Held::Machine(Machine::Loader) => {
+            Held::Belt
+            | Held::Splitter
+            | Held::Duct
+            | Held::Machine(Machine::Loader | Machine::Hatch) => {
                 self.lines.ghost(game, frame);
             }
             Held::Machine(Machine::Winch) => self.elevators.ghost(game, frame),

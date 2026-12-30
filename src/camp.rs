@@ -2,8 +2,8 @@
 //! machines' work.
 
 use oxel_core::{InputFrame, TICK_DT};
-use oxel_inventory::ItemId;
-use oxel_inventory::container::{Container, Stack};
+use oxel_inventory::container::{Container, Rule, Stack};
+use oxel_inventory::{Filter, ItemId};
 use oxel_tiles::glam::DVec2;
 use oxel_tiles::{Body, Grid, Kind, Shape, TilePos, TileSet};
 
@@ -16,7 +16,7 @@ use crate::items::Product;
 use crate::lift::TALL;
 use crate::research::Standing;
 use crate::rig::TANK;
-use crate::setup::Copied;
+use crate::setup::{Copied, flip, flip_group};
 use crate::stores::{has_room, stow};
 use crate::world::{self, WIDTH};
 
@@ -119,9 +119,9 @@ impl Mine {
         if self.landing() {
             return None;
         }
-        // A loader is so small that the player clicks on it instead.
+        // The player clicks on small ones instead.
         let from = self.body.pos;
-        let large = |&(i, _): &(usize, f64)| self.base.stations[i].machine != Machine::Loader;
+        let large = |&(i, _): &(usize, f64)| !self.base.stations[i].machine.is_small();
         let gaps = self.base.stations.iter().map(|station| gap(station, from));
         let near = gaps
             .enumerate()
@@ -149,7 +149,7 @@ impl Mine {
         if machine == Machine::Rig {
             return self.rig_site();
         }
-        if machine == Machine::Loader {
+        if machine.is_small() {
             let at = TilePos::at(self.body.pos + self.aim.offset());
             return (at, self.has_room(machine, at) && self.in_reach(machine, at));
         }
@@ -187,8 +187,7 @@ impl Mine {
             f64::from(at.x) + f64::from(w) / 2.0,
             f64::from(at.y) + f64::from(h) / 2.0,
         );
-        let loader = machine == Machine::Loader;
-        middle.distance(self.body.pos) <= if loader { SPAN } else { ARM }
+        middle.distance(self.body.pos) <= if machine.is_small() { SPAN } else { ARM }
     }
 
     /// The item that placing a machine takes.
@@ -217,10 +216,13 @@ impl Mine {
             if machine == Machine::Winch {
                 self.lay_footing(at);
             }
-            self.base.stations.push(station);
-            if let Some(Copied::Loader(item)) = stamp {
-                self.lock(self.base.stations.len() - 1, item);
+            match stamp {
+                Some(Copied::Loader(filter)) => _ = station.set_filter(filter),
+                Some(Copied::Hatch(line)) => _ = station.outlet.set(line),
+                _ => {}
             }
+            self.base.stations.push(station);
+            self.join();
         }
         let noise = if paid { Noise::Build } else { Noise::Refuse };
         self.say(noise, middle, Kind::AIR);
@@ -230,8 +232,8 @@ impl Mine {
     pub(crate) fn desk(&mut self, input: &InputFrame<Act>) {
         if let Some(desk) = self.base.desk {
             let near = |station: &Station| {
-                let loader = station.machine == Machine::Loader;
-                gap(station, self.body.pos) <= if loader { SPAN + 2.0 } else { LEAVE }
+                let small = station.machine.is_small();
+                gap(station, self.body.pos) <= if small { SPAN + 2.0 } else { LEAVE }
             };
             if !self.base.stations.get(desk.station).is_some_and(near) {
                 self.order(Order::Close);
@@ -254,19 +256,22 @@ impl Mine {
                 let pod = machine == Some(Machine::Pod);
                 let lab = machine == Some(Machine::Lab);
                 let loader = machine == Some(Machine::Loader);
+                let hatch = machine == Some(Machine::Hatch);
                 let turn = Page::ALL[(desk.page as usize + 1) % Page::ALL.len()];
                 if input.pressed(Act::Use) {
                     Some(match desk.page {
                         Page::Sell if pod => Order::SellHold(None),
                         Page::Build if pod => Order::Build(desk.plan),
                         _ if lab => self.look_on(desk.plan),
-                        _ if loader => Order::Close,
+                        _ if loader || hatch => Order::Close,
                         _ => Order::PutAll,
                     })
                 } else if input.pressed(Act::Other) && machine == Some(Machine::Winch) {
                     self.trip(desk.station).map(|trip| Order::Go(trip.to()))
                 } else if input.pressed(Act::Other) && loader {
                     Some(Order::Twist)
+                } else if input.pressed(Act::Other) && hatch {
+                    Some(Order::PutAll)
                 } else if input.pressed(Act::Other) && pod && desk.page == Page::Sell {
                     Some(Order::SellAll)
                 } else if input.pressed(Act::Other) {
@@ -342,6 +347,16 @@ impl Mine {
             return;
         };
         let machine = station.machine;
+        if machine == Machine::Hatch
+            && let Some(done) = self.line_up(desk.station, order)
+        {
+            let noise = if done { Noise::Move } else { Noise::Refuse };
+            self.say(noise, self.body.pos, Kind::AIR);
+            return;
+        }
+        let Some(station) = self.base.stations.get_mut(desk.station) else {
+            return;
+        };
         let pod = machine == Machine::Pod;
         let items = &self.items;
         let done = match order {
@@ -385,6 +400,21 @@ impl Mine {
                 loader.then_some(Noise::Move)
             }
             Order::Lock(item) => self.lock(desk.station, item).then_some(Noise::Move),
+            Order::Name(item) if machine == Machine::Loader && items.get(item).is_some() => {
+                let mut filter = station.filter();
+                flip(&mut filter, items, item);
+                station.set_filter(filter).then_some(Noise::Move)
+            }
+            Order::Group(group) if machine == Machine::Loader => {
+                let mut filter = station.filter();
+                flip_group(&mut filter, items, group);
+                station.set_filter(filter).then_some(Noise::Move)
+            }
+            Order::Group(group) => {
+                let filter = Rule::Filter(Filter::tag(group.tag()));
+                self.keep_for(desk.station, Some(filter))
+                    .then_some(Noise::Move)
+            }
             Order::Take(item) => {
                 let to = &mut self.hold;
                 let mut moved = station.store.move_to(items, to, item, u64::MAX);
@@ -469,7 +499,7 @@ impl Mine {
             }
             // Those are done already.
             Order::Wield(_) | Order::Hand(_) | Order::Copy | Order::Paste => return,
-            Order::Side(_) | Order::Rank(_) | Order::Name(_) => None,
+            Order::Side(_) | Order::Rank(_) | Order::Name(_) | Order::Cut(_) => None,
         };
         if matches!(order, Order::Put(_) | Order::PutAll) && self.extend(desk.station) {
             return;
@@ -556,6 +586,7 @@ impl Mine {
             Held::Machine(machine) => self.kit(machine),
             Held::Belt => Some(self.belt),
             Held::Splitter => Some(self.splitter),
+            Held::Duct => Some(self.duct),
             Held::Block => Some(self.block()),
         }
     }
@@ -625,6 +656,7 @@ impl Mine {
         }
         let station = self.base.stations.remove(index);
         self.base.desk = None;
+        self.join();
         // Those after it moved up by one.
         self.base.riding = self.base.riding.map(|i| i - usize::from(i > index));
         let kit = self.kit(station.machine).map(|kit| Stack::new(kit, 1));

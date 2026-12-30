@@ -209,6 +209,8 @@ pub enum Held {
     Belt,
     /// It goes on a tile of its own or in place of a belt.
     Splitter,
+    /// It is drawn from the pod to hatches. See [`crate::hatch`].
+    Duct,
     /// It becomes ground again: see [`Mine::block`].
     Block,
     /// The hand is empty.
@@ -225,7 +227,7 @@ const fn tool(power: f64, tier: u32) -> Held {
 
 /// What the robot has at hand: the tools, weakest first, what it can place, and
 /// nothing.
-pub const KIT: [(&str, Held); 15] = [
+pub const KIT: [(&str, Held); 17] = [
     ("Pickaxe", tool(3.0, 0)),
     ("Drill", tool(16.0, 1)),
     ("Laser", tool(160.0, 2)),
@@ -235,6 +237,8 @@ pub const KIT: [(&str, Held); 15] = [
     ("Conveyor", Held::Belt),
     ("Loader", Held::Machine(Machine::Loader)),
     ("Splitter", Held::Splitter),
+    ("Hatch", Held::Machine(Machine::Hatch)),
+    ("Duct", Held::Duct),
     ("Furnace", Held::Machine(Machine::Furnace)),
     ("Winch", Held::Machine(Machine::Winch)),
     ("Research station", Held::Machine(Machine::Lab)),
@@ -390,6 +394,8 @@ pub struct Mine {
     pub(crate) charge: ItemId,
     pub(crate) belt: ItemId,
     pub(crate) splitter: ItemId,
+    /// And ducts.
+    pub(crate) duct: ItemId,
     /// What the mouse is doing with belts. Saves don't have it.
     pub(crate) stroke: Stroke,
     pub(crate) grass: Grass,
@@ -704,6 +710,7 @@ impl Game for Mine {
             charge: items::item(&items, "charge")?,
             belt: items::item(&items, "belt")?,
             splitter: items::item(&items, "splitter")?,
+            duct: items::item(&items, "duct")?,
             stroke: Stroke::None,
             plans,
             lengths: items::lengths(&items)?,
@@ -807,7 +814,12 @@ impl Game for Mine {
             Held::Torch if input.pressed(Act::Dig) => self.place(self.torch),
             Held::Charge if input.pressed(Act::Dig) => self.light(),
             Held::Block => self.place_blocks(input),
-            Held::Torch | Held::Charge | Held::Belt | Held::Splitter | Held::Nothing => {}
+            Held::Torch
+            | Held::Charge
+            | Held::Belt
+            | Held::Splitter
+            | Held::Duct
+            | Held::Nothing => {}
             Held::Machine(machine) if input.pressed(Act::Dig) => self.erect(machine),
             Held::Machine(_) => {}
         }
@@ -950,9 +962,19 @@ impl Game for Mine {
         game.base = state.get("base")?;
         for station in &mut game.base.stations {
             station.store.renumber(item);
+            station.outlet.renumber(item);
+            station.last = station.last.and_then(item);
+            if station.machine == Machine::Loader {
+                station.set_filter(station.filter());
+            }
         }
         game.base.belts.renumber(item);
-        if let Some(copied) = &mut game.base.copied {
+        for sides in game.base.sorts.values_mut() {
+            for side in sides {
+                side.only.renumber(item);
+            }
+        }
+        if let Some(copied) = &mut game.base.clip {
             copied.renumber(item);
         }
         game.base.block = game.base.block.and_then(item);
@@ -969,6 +991,8 @@ impl Game for Mine {
         }
         game.base.stations = stations;
         game.gather_rigs();
+        game.join();
+        game.spell_out();
         let names: Vec<String> = state.get("studied")?;
         let known = |topic: &Topic| names.contains(&topic.name);
         game.studied = game.topics.iter().map(known).collect();

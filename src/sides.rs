@@ -4,28 +4,29 @@ use oxel_inventory::ItemId;
 use oxel_tiles::{Joint, Rank, Way};
 
 use overburden::base::Order;
-use overburden::game::{Act, Mine};
-use overburden::setup::{Copied, Sides, Sorter};
+use overburden::game::{Act, Held, Mine};
+use overburden::hatch::Pick;
+use overburden::setup::{Sides, Sorter};
 
 use crate::panel::{CREAM, GOLD, Panel, WHITE};
-use crate::picker::{ACROSS, EDGE, Pick, SIDE, STEP, chip, goods};
-use crate::stock::{Goods, label};
+use crate::picker::{self, EDGE, Look, SIDE, called, goes, shelf};
+use crate::stock::Goods;
 use crate::widgets::{DIM, wrap};
-use crate::windows::{Half, Offer, Touch, Windows, many};
+use crate::windows::{Half, Offer, Touch, Windows};
 
 /// The size that it wants.
 pub const SIZE: [i32; 2] = [290, 256];
 
 /// Where the picture of the splitter begins, and how large it is.
 const TOP: i32 = 34;
-const PLAN: i32 = 100;
+const PLAN: i32 = 84;
 /// How far the middle of a side is from the middle of that, and the arrow.
-const OUT: i32 = 35;
-const FLOW: i32 = 17;
-/// Where the items begin.
-const LIST: i32 = 162;
+const OUT: i32 = 28;
+const FLOW: i32 = 12;
+/// Where the shelf begins.
+const LIST: i32 = 138;
 /// Ticks that each of several items shows.
-const TURN: u32 = 45;
+pub const TURN: u32 = 45;
 /// The lights of what goes first and what goes last.
 const FIRST: [u32; 2] = [0xfff3b0, GOLD];
 const LAST: [u32; 2] = [0xa9c6f5, 0x4f77bd];
@@ -60,31 +61,30 @@ fn meaning(rank: Rank, joint: Option<Joint>) -> (&'static str, &'static str) {
     }
 }
 
-/// What a click on an item does, here or in the hold.
-pub fn pick(game: &Mine, sorter: Sorter, item: ItemId) -> Offer {
-    let belts = &game.base.belts;
-    let sides = belts.sides(sorter.at).unwrap_or_default();
-    if belts.joint(sorter.at, sorter.side) == Some(Joint::In) {
+/// What a click on something does, here or in the hold.
+fn pick(game: &Mine, sorter: Sorter, pick: Pick) -> Offer {
+    let sides = game.base.sides(sorter.at).unwrap_or_default();
+    if game.base.belts.joint(sorter.at, sorter.side) == Some(Joint::In) {
         return Err("Things only come in here".to_owned());
     }
-    let names = |way: Way| sides[way as usize].only.contains(&item);
-    let others = Way::ALL
-        .into_iter()
-        .any(|way| way != sorter.side && names(way));
-    let item_name = many(label(game, item));
-    let text = match (names(sorter.side), others) {
-        (true, true) => format!("Don't send {item_name} here"),
-        (true, false) => format!("Let {item_name} go anywhere again"),
-        (false, true) => format!("Send {item_name} here too"),
-        (false, false) => format!("Send {item_name} only here"),
+    let look = |way: Way| Look::of(game, &sides[way as usize].only, pick);
+    let picked = |way: Way| matches!(look(way), Look::On | Look::Within);
+    let mut others = Way::ALL.into_iter().filter(|&way| way != sorter.side);
+    let others = others.any(picked);
+    let name = called(game, pick);
+    let text = match (look(sorter.side), others) {
+        (Look::On, true) => format!("Don't send {name} here"),
+        (Look::On, false) => format!("Let {name} go anywhere again"),
+        (Look::Within, _) => format!("Send the others here, but no {name}"),
+        (_, true) => format!("Send {name} here too"),
+        (_, false) => format!("Send {name} only here"),
     };
-    Ok((Order::Name(item), text))
+    Ok((picker::order(pick), text))
 }
 
 /// The same for an item in the hold, if it is one that can be picked.
 pub fn give(game: &Mine, sorter: Sorter, item: ItemId) -> Option<Offer> {
-    let some = goods(game).any(|other| other == item);
-    some.then(|| pick(game, sorter, item))
+    goes(game, item).then(|| pick(game, sorter, Pick::Item(item)))
 }
 
 /// The buttons that copy settings and paste what was copied, if that fits here.
@@ -119,10 +119,10 @@ pub fn passing(
     }
 }
 
-/// Whether what was copied goes on a splitter, or else on a loader.
-pub fn fits(game: &Mine, splitter: bool) -> bool {
-    let copied = game.base.copied.as_ref();
-    copied.is_some_and(|copied| matches!(copied, Copied::Splitter(_)) == splitter)
+/// Whether what was copied goes on one of these.
+pub fn fits(game: &Mine, kind: Held) -> bool {
+    let copied = game.base.clip.as_ref();
+    copied.is_some_and(|copied| copied.kit() == kind)
 }
 
 /// A small arrow around a point.
@@ -146,9 +146,8 @@ pub fn draw(
     (sorter, age): (Sorter, u32),
 ) {
     let [x, y, w, _] = rect;
-    let belts = &game.base.belts;
-    let sides = belts.sides(sorter.at).unwrap_or_default();
-    let joint = belts.joint(sorter.at, sorter.side);
+    let sides = game.base.sides(sorter.at).unwrap_or_default();
+    let joint = game.base.belts.joint(sorter.at, sorter.side);
     let corner = [x + EDGE, y + TOP];
     plan(panel, shown, game, touch, corner, (sorter, &sides, age));
 
@@ -164,22 +163,32 @@ pub fn draw(
     };
     let title = format!("{}, {leads}", name(sorter.side));
     panel.text(left + 1, y + TOP + 2, &title, CREAM);
-    for (down, rank) in (0..).zip(Rank::ALL) {
-        let place = [left, y + TOP + 17 + down * 21, wide];
+    // As wide as their names, with room for the lamps.
+    let names = Rank::ALL.map(|rank| panel.canvas().width(meaning(rank, joint).0));
+    let lamps = Rank::ALL.map(|rank| if light(rank).is_some() { 10 } else { 0 });
+    let spare = wide - names.iter().chain(&lamps).sum::<i32>() - 8;
+    let mut from = left;
+    for (rank, (name, lamp)) in Rank::ALL.into_iter().zip(names.into_iter().zip(lamps)) {
+        let place = [from, y + TOP + 19, name + lamp + spare / 3];
+        from += place[2] + 4;
         let on = side.rank == rank;
-        let near = touch.hand.over([place[0], place[1], wide, 19]);
+        let rect = [place[0], place[1], place[2], 19];
+        let near = touch.hand.over(rect);
         if !on {
-            touch.press([place[0], place[1], wide, 19], Order::Rank(rank));
+            touch.press(rect, Order::Rank(rank));
         }
-        panel.page(place, meaning(rank, joint).0, on, near);
+        panel.page(place, "", on, near);
+        let color = if on { WHITE } else { CREAM };
+        let mid = place[0] + (place[2] + lamp) / 2;
+        panel.text_mid(mid, place[1] + 4, meaning(rank, joint).0, color);
         if let Some(light) = light(rank) {
-            panel.lamp(left + 7, place[1] + 6, light);
+            panel.lamp(mid - name / 2 - 11, place[1] + 6, light);
         }
     }
     let about = meaning(side.rank, joint).1;
     let lines = wrap(panel.canvas(), about, wide);
     for (down, line) in (0..).zip(&lines) {
-        panel.text(left + 1, y + TOP + 82 + down * 12, line, DIM);
+        panel.text(left + 1, y + TOP + 47 + down * 13, line, DIM);
     }
 
     // What leaves there.
@@ -192,28 +201,20 @@ pub fn draw(
         true if sorts => "Anything no other side is for",
         true => "Takes anything. Pick what to filter.",
     };
-    panel.text(x + EDGE + 1, y + LIST - 15, text, DIM);
+    panel.text(x + EDGE + 1, y + LIST - 14, text, DIM);
     if !free && !comes {
-        let text = "Anything";
-        let wide = panel.canvas().width(text) + 14;
         let at = [x + w - EDGE, y + LIST - 20];
-        let hint = "Let everything through again".to_owned();
-        let offer = Ok((Order::Lock(None), hint));
-        let near = touch.take_up([at[0] - wide, at[1], wide, 19], offer);
-        panel.chip(at[0], at[1], text, false, near);
+        picker::anything(panel, touch, at, "Let everything through again");
     }
-    let first = x + (w - ACROSS * STEP + STEP - SIDE) / 2;
-    for (at, item) in (0..).zip(goods(game)) {
-        let place = [first + at % ACROSS * STEP, y + LIST + at / ACROSS * STEP];
-        let on = side.only.contains(&item) && !comes;
-        let pick = Pick {
-            item,
-            on,
-            faint: comes || !free && !on,
-            offer: pick(game, sorter, item),
+    let place = [x + EDGE, y + LIST, w - 2 * EDGE];
+    shelf(panel, shown, touch, game, place, |one| {
+        let look = if comes {
+            Look::Faint
+        } else {
+            Look::of(game, &side.only, one)
         };
-        chip(panel, shown, touch, place, game, pick);
-    }
+        (look, pick(game, sorter, one))
+    });
 
     let done = ("Done", shown.key(Act::Use), Vec::new());
     Windows::button(panel, touch, rect, Half::Left, done, Some(Order::Close));
@@ -265,7 +266,8 @@ fn plan(
         }
         panel.inset(at[0], at[1], SIDE, SIDE);
         let comes = joint == Some(Joint::In);
-        let count = side.only.len();
+        let names: Vec<ItemId> = side.only.picked(&game.items).collect();
+        let count = names.len();
         if comes || count == 0 {
             let text = match joint {
                 Some(Joint::In) => "in",
@@ -276,7 +278,7 @@ fn plan(
         } else {
             let turn = (age / TURN) as usize % count;
             let light = if joint.is_some() { 1.0 } else { 0.5 };
-            let icon = shown.icon(side.only[turn]);
+            let icon = shown.icon(names[turn]);
             panel.lit_sprite(icon, at[0] + 5, at[1] + 5, light);
             if count > 1 {
                 panel.text_to(at[0] + SIDE - 2, at[1] + 15, &count.to_string(), CREAM);
@@ -293,7 +295,7 @@ fn plan(
 
 /// The splitter in [`KIT`](overburden::game::KIT).
 fn splitter() -> usize {
-    use overburden::game::{Held, KIT};
+    use overburden::game::KIT;
     let mut kit = KIT.iter();
     kit.position(|(_, held)| *held == Held::Splitter)
         .unwrap_or(0)

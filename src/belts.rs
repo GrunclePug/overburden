@@ -13,6 +13,7 @@ use oxel_tiles::{Belts, Body, Kind, Lane, Shape, TilePos, Way};
 
 use crate::base::{FUEL, IN, Machine, OUT, Station};
 use crate::game::{Act, Drop, Held, KIT, Mine, Noise};
+use crate::hatch::{after, behind};
 use crate::items::{Items, Recipe};
 use crate::rig::{STASH, TANK};
 use crate::setup::Copied;
@@ -42,6 +43,11 @@ pub(crate) enum Stroke {
     Clear(TilePos),
     /// It places blocks along the way of the pointer, which was here last.
     Build(TilePos),
+    /// It draws a duct, which is this far and goes this way once that is settled.
+    Duct {
+        from: TilePos,
+        upright: Option<bool>,
+    },
     /// Nothing until it is let go.
     Spent,
 }
@@ -105,12 +111,6 @@ impl Station {
         }
     }
 
-    /// What a loader is told to take, if it doesn't take anything it finds.
-    pub fn picks(&self, items: &Items) -> Option<ItemId> {
-        let loader = self.machine == Machine::Loader;
-        self.store.slots().first().filter(|_| loader)?.only(items)
-    }
-
     /// What the arm of a loader holds.
     pub fn grips(&self) -> Option<ItemId> {
         let loader = self.machine == Machine::Loader;
@@ -141,10 +141,19 @@ impl Mine {
         (to.length() <= SPAN).then(|| TilePos::at(self.body.pos + to))
     }
 
-    /// The loader that the player points at.
-    pub(crate) fn loader(&self) -> Option<usize> {
+    /// The loader or the hatch that the player points at.
+    pub(crate) fn small(&self) -> Option<usize> {
         let index = on(&self.base.stations, self.touched()?)?;
-        (self.base.stations[index].machine == Machine::Loader).then_some(index)
+        self.base.stations[index]
+            .machine
+            .is_small()
+            .then_some(index)
+    }
+
+    /// The loader that the player points at.
+    fn loader(&self) -> Option<usize> {
+        let loader = |&i: &usize| self.base.stations[i].machine == Machine::Loader;
+        self.small().filter(loader)
     }
 
     /// Whether there is room for a conveyor. It passes behind torches.
@@ -183,10 +192,11 @@ impl Mine {
     /// them, so that it can't dig as well.
     pub(crate) fn work_belts(&mut self, input: &InputFrame<Act>) -> bool {
         let held = KIT[self.held].1;
-        let parts = matches!(
+        let turns = matches!(
             held,
             Held::Belt | Held::Splitter | Held::Machine(Machine::Loader)
         );
+        let parts = turns || matches!(held, Held::Duct | Held::Machine(Machine::Hatch));
         if input.pressed(Act::Other) && !self.base.has_window() {
             match std::mem::take(&mut self.stroke) {
                 Stroke::Lay(mut path) => {
@@ -195,7 +205,7 @@ impl Mine {
                 }
                 other => {
                     self.stroke = other;
-                    self.turn(parts);
+                    self.turn(turns);
                 }
             }
         }
@@ -206,7 +216,12 @@ impl Mine {
         }
         let begins = input.pressed(Act::Dig);
         let there = self.touched().filter(|&pos| {
-            self.base.belts.has(pos) || self.loader().is_some_and(|i| self.covers(i, pos))
+            let small = || self.base.belts.has(pos) || self.small().is_some();
+            match held {
+                Held::Duct => self.base.ducts.has(pos),
+                Held::Tool(_) => small() || self.base.ducts.has(pos),
+                _ => small(),
+            }
         });
         let careful = self.held == 0 && begins;
         if (parts && input.pressed(Act::Torch) || careful)
@@ -218,6 +233,8 @@ impl Mine {
             self.begin();
         } else if begins && held == Held::Splitter {
             self.split();
+        } else if begins && held == Held::Duct {
+            self.begin_duct();
         }
         match std::mem::take(&mut self.stroke) {
             Stroke::Clear(last) => {
@@ -228,13 +245,10 @@ impl Mine {
                 self.stroke = Stroke::Clear(to);
             }
             Stroke::Lay(path) => self.lay(path),
+            Stroke::Duct { from, upright } => self.draw_duct(from, upright),
             other => self.stroke = other,
         }
         parts || self.stroke != Stroke::None
-    }
-
-    fn covers(&self, station: usize, pos: TilePos) -> bool {
-        self.base.stations[station].covers(pos)
     }
 
     /// Turns what the player points at, or else what is in hand. A line of
@@ -521,27 +535,36 @@ impl Mine {
     }
 
     /// Puts an item in the hold, or on the ground if it is full.
-    fn give(&mut self, at: DVec2, item: ItemId) {
+    pub(crate) fn give(&mut self, at: DVec2, item: ItemId) {
         if !stow(&mut self.hold, &self.items, item) {
             let body = Body::standing(at, DVec2::splat(0.5));
             self.drops.push(Drop { item, body });
         }
     }
 
-    /// Takes up what is on a tile: belts, a splitter or a loader.
+    /// Takes up what is on a tile: belts, a splitter, a loader or a hatch. A tool
+    /// takes up the duct behind them next, and with ducts in hand only that goes.
     fn strip(&mut self, pos: TilePos) {
+        let held = KIT[self.held].1;
+        if held == Held::Duct {
+            self.take_duct(pos);
+            return;
+        }
         let index = on(&self.base.stations, pos);
-        let loader = index.filter(|&i| self.base.stations[i].machine == Machine::Loader);
+        let small = index.filter(|&i| self.base.stations[i].machine.is_small());
         let lanes = self.base.belts.take_up(pos);
-        let some = loader.is_some() || !lanes.is_empty();
+        let some = small.is_some() || !lanes.is_empty();
+        self.base.sorts.remove(&pos);
         for lane in lanes {
             self.keep(pos, &lane);
         }
-        if let Some(loader) = loader {
-            self.pack_up(loader);
+        if let Some(small) = small {
+            self.pack_up(small);
         }
         if some {
             self.say(Noise::Place, pos.center(), Kind::AIR);
+        } else if matches!(held, Held::Tool(_)) {
+            self.take_duct(pos);
         }
     }
 
@@ -562,7 +585,7 @@ impl Mine {
             self.give(pos.center(), item);
         }
         if let Some(Copied::Splitter(sides)) = self.base.stamp(Held::Splitter).cloned() {
-            self.base.belts.set_sides(pos, sides);
+            self.set_sides(pos, sides);
         }
         self.say(Noise::Build, pos.center(), Kind::AIR);
     }
@@ -580,9 +603,11 @@ impl Mine {
                 self.run_loader(index, &mut belts);
             }
         }
+        self.run_hatches(&mut belts);
         let (items, stations) = (&self.items, &mut self.base.stations);
         belts.step(SPEED, |pos, _, &item| {
-            on(stations, pos).is_some_and(|i| stations[i].feed(items, item, u64::MAX))
+            let to = behind(stations, pos).ok().flatten();
+            to.is_some_and(|i| stations[i].feed(items, item, u64::MAX))
         });
         self.base.belts = belts;
     }
@@ -598,9 +623,10 @@ impl Mine {
             Some(item) if done < SWING => (done + 1, Some(item)),
             Some(item) => {
                 let stations = &mut self.base.stations;
-                let gone = match on(stations, to) {
-                    Some(i) => stations[i].feed(&self.items, item, u64::MAX),
-                    None => belts.put_along(to, way, item),
+                let gone = match behind(stations, to) {
+                    Ok(Some(i)) => stations[i].feed(&self.items, item, u64::MAX),
+                    Ok(None) => belts.put_along(to, way, item),
+                    Err(()) => false,
                 };
                 (done, (!gone).then_some(item))
             }
@@ -627,23 +653,22 @@ impl Mine {
     ) -> Option<ItemId> {
         let items = &self.items;
         let stations = &mut self.base.stations;
-        let only = stations[loader].picks(items);
-        let goal = on(stations, to);
-        if goal.is_none() && !belts.has(to) {
+        let (goal, source) = (behind(stations, to).ok()?, behind(stations, from).ok()?);
+        if goal.is_none() && !belts.has(to) || goal.is_some() && goal == source {
             return None;
         }
+        let picky = stations[loader].store.slots()[0].filter.is_some();
         // What is made of a bar is up to the player.
         let made = |recipe: &Recipe, item| recipe.by_hand && recipe.takes.0 == item;
         let by_hand = |item| self.recipes.iter().any(|recipe| made(recipe, item));
-        let source = on(stations, from);
         let wanted = |stations: &[Station], item: ItemId| {
-            only.is_none_or(|only| only == item)
+            stations[loader].store.slots()[0].takes(items, item)
                 && goal.is_none_or(|goal| {
                     let goal = &stations[goal];
-                    let locked = || goal.store.slots()[IN].only(items).is_some();
+                    let locked = || goal.store.slots()[IN].filter.is_some();
                     let furnace = goal.machine == Machine::Furnace;
                     goal.wants(items, item, goal.few(items, item))
-                        && (!furnace || only.is_some() || !by_hand(item) || locked())
+                        && (!furnace || picky || !by_hand(item) || locked())
                 })
         };
         let Some(source) = source else {
@@ -651,7 +676,14 @@ impl Mine {
         };
         let store = &stations[source].store;
         if stations[source].machine == Machine::Pod {
-            let item = only.filter(|&item| store.count(item) > 0 && wanted(stations, item))?;
+            // Out of storage it only takes what it was told to, all of that in turn.
+            let there = items
+                .iter()
+                .map(|(id, _)| id)
+                .filter(|&id| store.count(id) > 0);
+            let there = there.filter(|&id| picky && wanted(stations, id));
+            let item = after(there, stations[loader].last)?;
+            stations[loader].last = Some(item);
             return stations[source].store.take(item, 1).is_ok().then_some(item);
         }
         let slot = stations[source].outlet()?;

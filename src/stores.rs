@@ -1,12 +1,12 @@
 //! Storage. The pod keeps any number of anything, and whatever the robot
 //! builds, studies or fills takes from the hold first and then from there.
 
-use oxel_inventory::ItemId;
 use oxel_inventory::container::{Container, Rule, Stack};
+use oxel_inventory::{Filter, ItemId};
 
 use crate::base::{IN, Machine, Station};
 use crate::game::Mine;
-use crate::items::Items;
+use crate::items::{Items, Recipe};
 
 /// So many of an item that go into a station.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -88,7 +88,7 @@ impl Mine {
     /// what is in the hold.
     pub fn load(&self, station: usize, item: ItemId) -> Load {
         // What a loader has in its arm is not for the robot.
-        let takes = |station: &&Station| station.machine != Machine::Loader;
+        let takes = |station: &&Station| !station.machine.is_small();
         let to = self.base.stations.get(station).filter(takes);
         let room = to.map_or(0, |station| {
             station.store.room(&self.items, &Stack::new(item, 1))
@@ -116,7 +116,8 @@ impl Mine {
         if let Some(only) = slot.only(&self.items) {
             return Some(only);
         }
-        let recipes = self.recipes.iter().rev().filter(|recipe| !recipe.by_hand);
+        let goes = |recipe: &&Recipe| !recipe.by_hand && slot.takes(&self.items, recipe.takes.0);
+        let recipes = self.recipes.iter().rev().filter(goes);
         let ores: Vec<(ItemId, u64)> = recipes.map(|recipe| recipe.takes).collect();
         let held = |item: ItemId| self.hold.count(item);
         // Enough for a batch, unless there is nothing better.
@@ -161,33 +162,38 @@ impl Mine {
     }
 
     /// Lets a furnace take only one kind of ore, or a loader only one item, or any
-    /// again. What a furnace had of others goes to storage. Returns whether
-    /// anything changed.
+    /// again. Returns whether anything changed.
     pub(crate) fn lock(&mut self, station: usize, item: Option<ItemId>) -> bool {
+        let there = self.base.stations.get_mut(station);
+        if let Some(loader) = there.filter(|station| station.machine == Machine::Loader) {
+            return loader.set_filter(Filter::items(item));
+        }
+        self.keep_for(station, item.map(|item| Rule::Only(vec![item])))
+    }
+
+    /// Lets a furnace take only what this rule does, as long as that is anything
+    /// that it could use. What it had of others goes to storage. Returns whether
+    /// anything changed.
+    pub(crate) fn keep_for(&mut self, station: usize, filter: Option<Rule>) -> bool {
         let Some((pod, others)) = self.base.stations.split_first_mut() else {
             return false;
         };
-        let station = station.checked_sub(1).and_then(|i| others.get_mut(i));
-        let picky =
-            |station: &&mut Station| matches!(station.machine, Machine::Furnace | Machine::Loader);
-        let Some(furnace) = station.filter(picky) else {
+        let furnace = station.checked_sub(1).and_then(|i| others.get_mut(i));
+        let furnace = furnace.filter(|station| station.machine == Machine::Furnace);
+        let Some(furnace) = furnace else {
             return false;
         };
-        if furnace.machine == Machine::Loader {
-            // What its arm holds still goes where it was going.
-            let filter = item.map(|item| Rule::Only(vec![item]));
-            let changed = furnace.store.slots()[0].filter != filter;
-            return changed && furnace.store.set_filter(0, filter);
-        }
+        let items = &self.items;
         let slot = &furnace.store.slots()[IN];
-        let filter = item.map(|item| Rule::Only(vec![item]));
-        if slot.filter == filter || item.is_some_and(|item| !slot.rule.takes(item)) {
+        let goes = |item| filter.as_ref().is_none_or(|rule| items.takes(rule, item));
+        let mut all = items.iter().map(|(id, _)| id);
+        if slot.filter == filter || !all.any(|id| slot.rule.takes(id) && goes(id)) {
             return false;
         }
         let other = slot.stack.map(|stack| stack.item);
-        if let Some(other) = other.filter(|&other| item.is_some_and(|item| item != other)) {
+        if let Some(other) = other.filter(|&other| !goes(other)) {
             let to = &mut pod.store;
-            furnace.store.move_to(&self.items, to, other, u64::MAX);
+            furnace.store.move_to(items, to, other, u64::MAX);
             furnace.done = 0;
         }
         furnace.store.set_filter(IN, filter)

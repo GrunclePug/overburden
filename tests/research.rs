@@ -5,7 +5,7 @@ use overburden::blast::{Charge, FUSE};
 use overburden::game::{Act, KIT, Mine, Noise};
 use overburden::items::Product;
 use overburden::node::Node;
-use overburden::research::{Branch, Gift, Standing};
+use overburden::research::{Branch, Gift, Standing, Topic};
 use overburden::rig::{Bore, STASH, TANK};
 use oxel_core::{Command, InputScript, SimRunner};
 use oxel_inventory::ItemId;
@@ -148,17 +148,24 @@ fn know(runner: &mut Runner, name: &str) {
 }
 
 #[test]
-fn every_row_has_one_topic_for_each_branch_and_leads_deeper() {
+fn every_layer_has_a_topic_for_each_branch_and_leads_deeper() {
     let game = Runner::new(7).unwrap().game;
-    let rows = game.topics.last().unwrap().row + 1;
-    assert_eq!(rows, game.strata.len());
-    assert_eq!(game.topics.len(), rows * Branch::ALL.len());
     for (index, topic) in game.topics.iter().enumerate() {
-        assert_eq!(topic.layer, topic.row, "{}", topic.name);
         let sample = game.items.get(topic.takes[0].0).unwrap();
         assert!(sample.kind.rock && sample.kind.layer == Some(topic.layer));
-        let above = index.checked_sub(Branch::ALL.len());
+        let same = |other: &Topic| other.branch == topic.branch;
+        let above = game.topics[..index].iter().rposition(same);
         assert_eq!(topic.after, above, "{}", topic.name);
+        if let Some(above) = above.map(|above| &game.topics[above]) {
+            assert!(above.row < topic.row && above.layer <= topic.layer);
+            assert!(above.coins < topic.coins, "{}", topic.name);
+        }
+    }
+    for layer in 0..game.strata.len() {
+        for branch in Branch::ALL {
+            let mut topics = game.topics.iter();
+            assert!(topics.any(|topic| topic.layer == layer && topic.branch == branch));
+        }
     }
 }
 
@@ -263,7 +270,7 @@ fn a_world_from_before_the_research_loads() {
         ("(\"charges\", []),", ""),
         ("(\"studied\", []),", ""),
         (
-            ", \"steel\", \"lens\", \"charge\", \"belt\", \"loader\", \"splitter\", \"furnace\", \"winch\", \"lab\", \"rig\", \"post\"",
+            ", \"steel\", \"lens\", \"charge\", \"belt\", \"loader\", \"splitter\", \"hatch\", \"duct\", \"furnace\", \"winch\", \"lab\", \"rig\", \"post\"",
             ", \"furnace\", \"winch\"",
         ),
     ] {
@@ -281,12 +288,21 @@ fn the_pod_builds_secret_plans_only_once_they_are_known() {
     let mut runner = Runner::new(7).unwrap();
     play(&mut runner, u64::from(LANDING), "[]");
     runner.game.money = 1_000_000;
-    let mut secrets = 0;
-    for plan in 0..runner.game.plans.len() {
-        let Some(secret) = runner.game.secret(plan) else {
-            continue;
-        };
-        secrets += 1;
+    let secrets = |game: &Mine| -> Vec<(usize, usize)> {
+        let plans = 0..game.plans.len();
+        plans
+            .filter_map(|plan| Some((plan, game.secret(plan)?)))
+            .collect()
+    };
+    let mut all = secrets(&runner.game);
+    assert_eq!(
+        all.len(),
+        5,
+        "charges, posts, auto drills, ducts and the laser"
+    );
+    // One topic comes after the other.
+    all.sort_by_key(|&(_, topic)| runner.game.topics[topic].row);
+    for (plan, secret) in all {
         let takes = runner.game.plans[plan].takes.clone();
         for &(item, count) in &takes {
             let game = &mut runner.game;
@@ -306,7 +322,7 @@ fn the_pod_builds_secret_plans_only_once_they_are_known() {
         ask(&mut runner, Order::Close);
         assert_eq!(has(&runner), runner.game.plans[plan].count, "{name}");
     }
-    assert_eq!(secrets, 4, "charges, posts, auto drills and the laser");
+    assert_eq!(secrets(&runner.game), []);
 }
 
 #[test]

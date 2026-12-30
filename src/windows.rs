@@ -9,7 +9,7 @@ use oxel_tiles::TilePos;
 
 use overburden::base::{BURN, Desk, FLIGHT, FUEL, IN, Machine, OUT, Order, Page, Station};
 use overburden::game::{Act, Held, KIT, Mine};
-use overburden::items::{Plan, Product, Recipe};
+use overburden::items::{Group, Plan, Product, Recipe};
 use overburden::setup::Sorter;
 
 use crate::feeders::{self, Feeders};
@@ -18,6 +18,7 @@ use crate::options::{short, tight};
 use crate::panel::{CREAM, GOLD, Panel, RED, ROW, Row, WHITE, ink, over, places};
 use crate::picker;
 use crate::sides;
+use crate::spout;
 use crate::stock::{self, Goods, Line, Purse, label};
 use crate::tree::{self, Tree};
 use crate::widgets::{DIM, Extra, Hand, Press, wrap};
@@ -127,14 +128,18 @@ pub fn count_of(count: &str, label: &str) -> String {
 
 /// What to add to a name for more than one, unless it can't be counted.
 fn plural(name: &str) -> Option<&'static str> {
-    const THINGS: [&str; 11] = [
+    const THINGS: [&str; 12] = [
         "bar", "brick", "crystal", "furnace", "charge", "station", "drill", "post", "conveyor",
-        "loader", "splitter",
+        "loader", "splitter", "duct",
     ];
     if THINGS.iter().any(|end| name.ends_with(end)) {
         Some("s")
     } else {
-        (name.ends_with("winch") || name.ends_with("lens")).then_some("es")
+        let hisses = ["winch", "lens", "hatch"].iter();
+        hisses
+            .into_iter()
+            .any(|end| name.ends_with(end))
+            .then_some("es")
     }
 }
 
@@ -161,7 +166,10 @@ pub fn give(game: &Mine, goods: &Goods, item: ItemId) -> Option<Offer> {
         return Some(tree::wants(game, goods, desk.plan, item));
     }
     if station.machine == Machine::Loader {
-        return Some(picker::pick(game, station.picks(&game.items), item));
+        return picker::give(game, station, item);
+    }
+    if station.machine == Machine::Hatch {
+        return Some(spout::give(game, goods, station, item));
     }
     Some(if pod && desk.page == Page::Sell {
         hold_sale(game, goods, item)
@@ -449,6 +457,7 @@ pub struct Windows {
     feeders: Feeders,
     loader: SpriteId,
     splitter: SpriteId,
+    hatch: SpriteId,
     shelf: Shelf,
     /// Whose window is open.
     open: Option<Open>,
@@ -481,6 +490,7 @@ impl Windows {
             feeders: Feeders::new(art, game)?,
             loader: art.sprite("icon_loader")?,
             splitter: art.sprite("icon_splitter")?,
+            hatch: art.sprite("icon_hatch")?,
             shelf: Shelf::new(game),
             open: None,
             age: 0,
@@ -603,6 +613,7 @@ impl Windows {
             Machine::Rig => place(canvas, feeders::RIG, feeders::RIG[1], hold),
             Machine::Post => place(canvas, feeders::POST, feeders::POST[1], hold),
             Machine::Loader => place(canvas, picker::SIZE, picker::SIZE[1], hold),
+            Machine::Hatch => place(canvas, spout::SIZE, spout::SIZE[1], hold),
         })
     }
 
@@ -665,6 +676,7 @@ impl Windows {
             Machine::Lab => self.lab.0,
             Machine::Rig | Machine::Post => self.feeders.icon(station.machine),
             Machine::Loader => self.loader,
+            Machine::Hatch => self.hatch,
         };
         let esc = Self::head(panel, touch, rect, icon, station.machine.label());
         if station.machine == Machine::Winch {
@@ -691,10 +703,14 @@ impl Windows {
                     self.feeders.rig(panel, sight, touch, rect, moves);
                 }
                 Machine::Post => self.feeders.post(panel, sight, touch, rect, self.age),
-                Machine::Loader => {
-                    picker::draw(panel, sight, touch, rect);
+                machine @ (Machine::Loader | Machine::Hatch) => {
+                    if machine == Machine::Loader {
+                        picker::draw(panel, sight, touch, rect);
+                    } else {
+                        spout::draw(panel, sight, touch, rect, self.age);
+                    }
                     let chip = panel.canvas().width(self.pack_text()) + 18;
-                    let fits = sides::fits(game, false);
+                    let fits = sides::fits(game, Held::Machine(machine));
                     sides::passing(panel, goods, touch, [pack[0] - chip, pack[1]], fits);
                 }
                 _ => {
@@ -765,7 +781,7 @@ impl Windows {
         let rect = [spot.x, self.drop(spot.y), spot.w, spot.h];
         let esc = Self::head(panel, touch, rect, self.splitter, "Splitter");
         let end = [rect[0] + rect[2] - 30 - esc, rect[1] + 6];
-        sides::passing(panel, goods, touch, end, sides::fits(game, true));
+        sides::passing(panel, goods, touch, end, sides::fits(game, Held::Splitter));
         sides::draw(panel, goods, game, touch, rect, (sorter, self.age));
     }
 
@@ -1416,12 +1432,36 @@ impl Windows {
             ..
         } = sight;
         let slot = &station.store.slots()[IN];
-        let locked = slot.filter.as_ref().and(slot.only(&game.items));
+        let filter = slot.filter.as_ref();
+        let locked = filter.and(slot.only(&game.items));
         panel.text(x, y + 7, "Lock to", DIM);
         let mut left = x + panel.canvas().width("Lock to") + 8;
+        // The groups that it takes more than one of.
+        for group in Group::ALL {
+            let ores = game.recipes.iter().map(|recipe| recipe.takes.0);
+            let kind = |ore: ItemId| game.items.get(ore).and_then(|item| item.kind.group);
+            if ores.filter(|&ore| kind(ore) == Some(group)).count() < 2 {
+                continue;
+            }
+            let on = station.filter().has_tag(group.tag());
+            let wide = panel.canvas().width(group.label()) + 16;
+            let offer = if on {
+                (Order::Lock(None), "Take anything again".to_owned())
+            } else {
+                let name = group.label().to_lowercase();
+                (
+                    Order::Group(group),
+                    format!("Take any {name}, but nothing else"),
+                )
+            };
+            let near = touch.take_up([left, y + 1, wide, 19], Ok(offer));
+            panel.page([left, y + 1, wide], group.label(), on, near);
+            left += wide + 6;
+        }
         for recipe in &game.recipes {
             let ore = recipe.takes.0;
             let on = locked == Some(ore);
+            let goes = filter.is_none_or(|rule| game.items.takes(rule, ore));
             let place = [left, y, SIDE, SIDE];
             let name = label(game, ore).to_lowercase();
             let offer = if on {
@@ -1434,7 +1474,7 @@ impl Windows {
                 panel.veil(left, y, SIDE, SIDE, WHITE, 0.2);
             }
             panel.inset(left, y, SIDE, SIDE);
-            let light = if on || locked.is_none() { 1.0 } else { 0.4 };
+            let light = if goes { 1.0 } else { 0.4 };
             panel.lit_sprite(goods.icon(ore), left + 3, y + 3, light);
             if on {
                 panel.picked(left, y, SIDE, SIDE);

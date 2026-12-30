@@ -54,7 +54,11 @@ pub enum Step {
     Load,
     /// Place the splitter that is in hand.
     Split,
-    /// Open the window of the loader or splitter that is pointed at.
+    /// Place the hatch that is in hand.
+    Hatch,
+    /// Lay the duct that is in hand.
+    Duct,
+    /// Open the window of the loader, splitter or hatch that is pointed at.
     SetUp,
     /// Copy how it is set up.
     Pass,
@@ -89,7 +93,11 @@ pub struct Known {
     pub split: bool,
     /// How to dig only what is pointed at.
     pub precise: bool,
-    /// How to set up loaders and splitters.
+    /// Where a hatch goes.
+    pub hatched: bool,
+    /// What ducts are for.
+    pub ducted: bool,
+    /// How to set up loaders, splitters and hatches.
     pub set_up: bool,
     /// How to copy that to others.
     pub passed: bool,
@@ -200,6 +208,8 @@ pub fn next(game: &Mine, known: Known) -> Option<Step> {
         Held::Block if !known.stacked => return Some(Step::Stack),
         Held::Machine(Machine::Loader) if !known.loaded => return Some(Step::Load),
         Held::Splitter if !known.split => return Some(Step::Split),
+        Held::Machine(Machine::Hatch) if !known.hatched => return Some(Step::Hatch),
+        Held::Duct if !known.ducted => return Some(Step::Duct),
         // Conveyors come up to machines from below.
         Held::Tool(_) if known.laid && !known.precise && by_machine(game) => {
             return Some(Step::Precise);
@@ -421,6 +431,11 @@ impl Step {
                 format!("It takes from behind and puts in front. {turn} turns it.")
             }
             Self::Split => "Put it on a conveyor. It shares things out over all that lead away, and joins all that lead in.".to_owned(),
+            Self::Hatch => "Put it against the pod or on a duct. Conveyors that end there store, and those that lead away take out.".to_owned(),
+            Self::Duct => {
+                let take = goods.key(Act::Torch)?;
+                format!("Draw it from the pod to where you want a hatch. It runs behind everything. {take} takes it up.")
+            }
             Self::SetUp => "Click it with nothing in hand to set it up".to_owned(),
             Self::Pass => {
                 let (copy, paste) = (goods.key(Act::Copy)?, goods.key(Act::Paste)?);
@@ -463,6 +478,8 @@ mod tests {
         crossed: false,
         stacked: false,
         loaded: false,
+        hatched: false,
+        ducted: false,
         split: false,
         precise: false,
         set_up: false,

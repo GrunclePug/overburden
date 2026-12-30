@@ -1,53 +1,107 @@
-//! The window of a loader, which says what it takes.
+//! The window of a loader, which says what it takes, and the shelf of groups and
+//! items that every filter is picked from.
 
-use oxel_inventory::ItemId;
+use oxel_inventory::{Filter, ItemId};
 use oxel_tiles::TilePos;
 
-use overburden::base::{Machine, Order};
-use overburden::game::{Act, Held, KIT, Mine};
+use overburden::base::{Machine, Order, Station};
+use overburden::game::{Act, Mine};
+use overburden::hatch::Pick;
+use overburden::items::Group;
+use overburden::setup::members;
 
-use crate::panel::{CREAM, GOLD, Panel, RED, WHITE};
+use crate::panel::{CREAM, GOLD, Panel, RED, WHITE, ink};
 use crate::stock::{Goods, label};
 use crate::widgets::DIM;
 use crate::windows::{Half, Offer, Sight, Touch, Windows, many};
 
 /// The size that it wants.
-pub const SIZE: [i32; 2] = [290, 180];
+pub const SIZE: [i32; 2] = [290, 196];
 
 pub const EDGE: i32 = 10;
-/// Where the picture and the items begin.
+/// Where the picture and the shelf begin.
 const TOP: i32 = 36;
 const LIST: i32 = 78;
-/// How large the place of an item is, how far apart they are, and how many are
-/// beside each other.
+/// How large the place of an item is, and how far apart they are.
 pub const SIDE: i32 = 26;
-pub const STEP: i32 = 30;
-pub const ACROSS: i32 = 9;
+const STEP: i32 = 29;
+/// How tall the name of a group is above its items, how far the next group is
+/// beside it, and where the next row of them begins.
+const HEAD: i32 = 13;
+const GAP: i32 = 8;
+const DOWN: i32 = HEAD + 1 + SIDE + 3;
 
-/// What a loader can be told to take: everything but what the robot puts down.
-pub fn goods(game: &Mine) -> impl Iterator<Item = ItemId> {
-    let placed = |item: &ItemId| {
-        let held = |kit: &(&str, Held)| {
-            matches!(
-                kit.1,
-                Held::Tool(_) | Held::Torch | Held::Block | Held::Nothing
-            )
-        };
-        let mut kit = (0..KIT.len()).filter(|&i| !held(&KIT[i]));
-        kit.any(|index| game.item_of(index) == Some(*item))
-    };
-    let items = game.items.iter().map(|(id, _)| id);
-    items.filter(move |item| !placed(item))
+/// Whether filters can pick it: everything but what the robot puts down.
+pub fn goes(game: &Mine, item: ItemId) -> bool {
+    let item = game.items.get(item);
+    item.is_some_and(|item| item.kind.group.is_some())
 }
 
-/// What a click on an item does.
-pub fn pick(game: &Mine, picked: Option<ItemId>, item: ItemId) -> Offer {
-    Ok(if picked == Some(item) {
-        (Order::Lock(None), "Take anything again".to_owned())
-    } else {
-        let name = many(label(game, item));
-        (Order::Lock(Some(item)), format!("Only take {name}"))
-    })
+/// What one is called in a sentence.
+pub fn called(game: &Mine, pick: Pick) -> String {
+    match pick {
+        Pick::Item(item) => many(label(game, item)),
+        Pick::Any(group) => group.label().to_lowercase(),
+    }
+}
+
+/// How something on the shelf looks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Look {
+    Plain,
+    /// It is picked.
+    On,
+    /// The group that it is in is.
+    Within,
+    /// Others are.
+    Faint,
+}
+
+impl Look {
+    /// How it looks if this is what is picked.
+    pub fn of(game: &Mine, filter: &Filter, pick: Pick) -> Self {
+        let on = match pick {
+            Pick::Item(item) => filter.has(item),
+            Pick::Any(group) => filter.has_tag(group.tag()),
+        };
+        match pick {
+            _ if on => Self::On,
+            Pick::Item(item) if filter.names(&game.items, item) => Self::Within,
+            _ if filter.is_empty() => Self::Plain,
+            _ => Self::Faint,
+        }
+    }
+}
+
+/// The order that picks something, or no longer.
+pub fn order(pick: Pick) -> Order {
+    match pick {
+        Pick::Item(item) => Order::Name(item),
+        Pick::Any(group) => Order::Group(group),
+    }
+}
+
+/// What a click on something does.
+fn pick(game: &Mine, filter: &Filter, pick: Pick) -> Offer {
+    let name = called(game, pick);
+    let mut rest = filter.clone();
+    let last = match pick {
+        Pick::Item(item) => !rest.toggle(item) && rest.is_empty(),
+        Pick::Any(group) => !rest.toggle_tag(group.tag()) && rest.is_empty(),
+    };
+    let text = match Look::of(game, filter, pick) {
+        Look::On if last => "Take anything again".to_owned(),
+        Look::On => format!("Don't take {name}"),
+        Look::Within => format!("Take the others, but no {name}"),
+        Look::Plain => format!("Only take {name}"),
+        Look::Faint => format!("Take {name} too"),
+    };
+    Ok((order(pick), text))
+}
+
+/// The same for an item in the hold, if it is one that can be picked.
+pub fn give(game: &Mine, loader: &Station, item: ItemId) -> Option<Offer> {
+    goes(game, item).then(|| pick(game, &loader.filter(), Pick::Item(item)))
 }
 
 /// What stands on a tile, to say where a loader takes from and puts things.
@@ -61,11 +115,20 @@ fn there(game: &Mine, pos: TilePos) -> Option<&'static str> {
     Some(if lane.splits { "Splitter" } else { "Conveyor" })
 }
 
-/// Whether a loader can't do anything until the player picks an item.
-pub fn waits(game: &Mine, from: TilePos, picked: Option<ItemId>) -> bool {
-    let mut stations = game.base.stations.iter();
-    let pod = stations.any(|station| station.machine == Machine::Pod && station.covers(from));
-    pod && picked.is_none()
+/// Why a loader can't do anything until the player does.
+pub fn waits(game: &Mine, loader: &Station) -> Option<&'static str> {
+    let at = |pos: TilePos| {
+        let mut stations = game.base.stations.iter();
+        stations.find(|station| station.covers(pos))
+    };
+    let hatch = |station: &Station| station.machine == Machine::Hatch;
+    let ends = loader.ends().map(at);
+    if ends.iter().flatten().any(|end| hatch(end) && !end.joined) {
+        return Some("Its hatch isn't joined up");
+    }
+    let stores = |station: &Station| hatch(station) || station.machine == Machine::Pod;
+    let needs = ends[0].is_some_and(stores) && loader.filter().is_empty();
+    needs.then_some("Pick what it takes out of storage")
 }
 
 /// Draws it.
@@ -77,7 +140,7 @@ pub fn draw(panel: &mut Panel<'_>, sight: Sight<'_>, touch: &mut Touch, rect: [i
         ..
     } = sight;
     let [x, y, w, _] = rect;
-    let picked = station.picks(&game.items);
+    let filter = station.filter();
     let ends = station.ends();
 
     // From where to where, on a dark line.
@@ -97,25 +160,25 @@ pub fn draw(panel: &mut Panel<'_>, sight: Sight<'_>, touch: &mut Touch, rect: [i
     let to = name(1).unwrap_or("Nothing");
     panel.text_to(line[0] + line[2] - 8, line[1] + 5, to, color(name(1)));
 
-    let (text, color) = match picked {
-        _ if waits(game, ends[0], picked) => ("Pick what it takes out of storage", RED),
-        Some(_) => ("It only takes what is picked", DIM),
-        None => ("It takes whatever there is a use for", DIM),
+    let (text, color) = match waits(game, station) {
+        Some(text) => (text, RED),
+        None if filter.is_empty() => ("It takes whatever there is a use for", DIM),
+        None => ("It only takes what is picked", DIM),
     };
     panel.text(x + EDGE + 1, y + LIST - 16, text, color);
-
-    let left = x + (w - ACROSS * STEP + STEP - SIDE) / 2;
-    for (at, item) in (0..).zip(goods(game)) {
-        let (px, py) = (left + at % ACROSS * STEP, y + LIST + at / ACROSS * STEP);
-        let on = picked == Some(item);
-        let pick = Pick {
-            item,
-            on,
-            faint: picked.is_some() && !on,
-            offer: pick(game, picked, item),
-        };
-        chip(panel, shown, touch, [px, py], game, pick);
+    if !filter.is_empty() {
+        anything(
+            panel,
+            touch,
+            [x + w - EDGE, y + LIST - 21],
+            "Take anything again",
+        );
     }
+    let place = [x + EDGE, y + LIST, w - 2 * EDGE];
+    shelf(panel, shown, touch, game, place, |one| {
+        let offer = pick(game, &filter, one);
+        (Look::of(game, &filter, one), offer)
+    });
 
     let key = shown.key(Act::Use);
     Windows::button(
@@ -131,32 +194,78 @@ pub fn draw(panel: &mut Panel<'_>, sight: Sight<'_>, touch: &mut Touch, rect: [i
     Windows::button(panel, touch, rect, Half::Right, turn, Some(Order::Twist));
 }
 
-/// One item to pick.
-pub struct Pick {
-    pub item: ItemId,
-    /// Whether it is picked.
-    pub on: bool,
-    /// Whether others are.
-    pub faint: bool,
-    /// What a click does.
-    pub offer: Offer,
+/// The chip that ends a filter. Its right edge is at `x`.
+pub fn anything(panel: &mut Panel<'_>, touch: &mut Touch, [x, y]: [i32; 2], hint: &str) {
+    let text = "Anything";
+    let wide = panel.canvas().width(text) + 14;
+    let offer = Ok((Order::Lock(None), hint.to_owned()));
+    let near = touch.take_up([x - wide, y, wide, 19], offer);
+    panel.chip(x, y, text, false, near);
+}
+
+/// Everything there is to pick, each group with its name above it. `look` says how
+/// something looks and what a click on it does.
+pub fn shelf(
+    panel: &mut Panel<'_>,
+    goods: &Goods,
+    touch: &mut Touch,
+    game: &Mine,
+    [x, y, w]: [i32; 3],
+    look: impl Fn(Pick) -> (Look, Offer),
+) {
+    let [mut left, mut top] = [x, y];
+    for group in Group::ALL {
+        let items: Vec<ItemId> = members(&game.items, group).map(|(item, _)| item).collect();
+        let wide = items.len() as i32 * STEP - STEP + SIDE;
+        if left > x && left + wide > x + w {
+            [left, top] = [x, top + DOWN];
+        }
+        let (how, offer) = look(Pick::Any(group));
+        head(panel, touch, [left, top, wide], group.label(), how, offer);
+        for (at, item) in (0..).zip(items) {
+            let place = [left + at * STEP, top + HEAD + 1];
+            let (how, offer) = look(Pick::Item(item));
+            chip(panel, goods, touch, place, game, (item, how), offer);
+        }
+        left += wide + GAP;
+    }
+}
+
+/// The name of a group, which picks all of it.
+fn head(
+    panel: &mut Panel<'_>,
+    touch: &mut Touch,
+    [x, y, w]: [i32; 3],
+    name: &str,
+    look: Look,
+    offer: Offer,
+) {
+    let on = look == Look::On;
+    let near = touch.take_up([x - 1, y, w + 2, HEAD], offer);
+    let color = if on { 0xd9722b } else { 0x3a3142 };
+    panel.round([x - 1, y, w + 2, HEAD], 2, ink(color));
+    if near {
+        panel.veil(x, y + 1, w, HEAD - 2, WHITE, 0.15);
+    }
+    let color = match (look, near) {
+        (Look::On, _) => WHITE,
+        (Look::Faint, false) => DIM,
+        _ => CREAM,
+    };
+    panel.text_mid(x + w / 2, y + 1, name, color);
 }
 
 /// The place of one item.
-pub fn chip(
+fn chip(
     panel: &mut Panel<'_>,
     goods: &Goods,
     touch: &mut Touch,
     [x, y]: [i32; 2],
     game: &Mine,
-    pick: Pick,
+    (item, look): (ItemId, Look),
+    offer: Offer,
 ) {
-    let Pick {
-        item,
-        on,
-        faint,
-        offer,
-    } = pick;
+    let on = matches!(look, Look::On | Look::Within);
     panel.well(x, y, SIDE, SIDE, if on { 0x4a3524 } else { 0x15111c });
     if let Some(item) = game.items.get(item).filter(|_| on) {
         panel.ground([x, y, SIDE, SIDE], goods.ground(&item.kind), x, 0.5);
@@ -165,13 +274,12 @@ pub fn chip(
         panel.veil(x, y, SIDE, SIDE, WHITE, 0.2);
     }
     panel.inset(x, y, SIDE, SIDE);
-    panel.lit_sprite(
-        goods.icon(item),
-        x + 5,
-        y + 5,
-        if faint { 0.4 } else { 1.0 },
-    );
-    if on {
-        panel.ring([x, y, SIDE, SIDE], GOLD);
+    let light = if look == Look::Faint { 0.4 } else { 1.0 };
+    panel.lit_sprite(goods.icon(item), x + 5, y + 5, light);
+    match look {
+        Look::On => panel.ring([x, y, SIDE, SIDE], GOLD),
+        // The line of its group goes under them.
+        Look::Within => panel.rect(x, y + SIDE - 2, SIDE, 2, GOLD),
+        Look::Plain | Look::Faint => {}
     }
 }

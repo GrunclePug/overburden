@@ -10,6 +10,7 @@ mod blocks;
 mod camp;
 pub mod game;
 mod grass;
+pub mod hatch;
 pub mod items;
 pub mod lift;
 pub mod map;

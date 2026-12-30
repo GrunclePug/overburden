@@ -396,6 +396,9 @@ impl Board {
         self.known.split |= belts.iter().any(|(_, lane)| lane.splits);
         let loader = |station: &Station| station.machine == Machine::Loader;
         self.known.loaded |= game.base.stations.iter().any(loader);
+        let joined = |station: &Station| station.joined;
+        self.known.hatched |= game.base.stations.iter().any(joined);
+        self.known.ducted |= game.base.ducts.len() >= LINE;
         self.node = pointed(game).map(|node| match self.node {
             Some((before, ticks)) if before == node => (node, ticks.saturating_add(1)),
             _ => (node, 0),
@@ -411,8 +414,9 @@ impl Board {
             self.passed = (passed, 0);
         }
         let opened = game.base.opened();
-        self.known.set_up |= game.base.sorter.is_some() || opened.is_some_and(loader);
-        self.known.passed |= game.base.copied.is_some();
+        let small = |station: &Station| station.machine.is_small();
+        self.known.set_up |= game.base.sorter.is_some() || opened.is_some_and(small);
+        self.known.passed |= game.base.clip.is_some();
         let rig = |station: &Station| station.machine == Machine::Rig;
         let [all, enough] = NODES;
         let tells = matches!(self.step.0, Some(Step::Node(_)));
@@ -654,6 +658,8 @@ impl Board {
         };
         let name = match fixture {
             Fixture::Loader(_) => Machine::Loader.label(),
+            Fixture::Hatch(index) if game.base.stations[index].joined => Machine::Hatch.label(),
+            Fixture::Hatch(_) => "Hatch, not joined to the pod",
             Fixture::Splitter(_) => "Splitter",
         };
         let key = self.goods.key(Act::Dig);
@@ -1109,6 +1115,8 @@ impl Board {
                     | Step::Lay
                     | Step::Load
                     | Step::Split
+                    | Step::Hatch
+                    | Step::Duct
                     | Step::Precise
                     | Step::SetUp
                     | Step::Pass

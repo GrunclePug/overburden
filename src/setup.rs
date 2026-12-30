@@ -1,17 +1,73 @@
-//! Setting up loaders and splitters: one by one in a window, which a click with
-//! an empty hand opens, or by copying what another was told.
+//! Setting up loaders, splitters and hatches: one by one in a window, which a click
+//! with an empty hand opens, or by copying what another was told.
 
 use oxel_core::InputFrame;
-use oxel_inventory::ItemId;
+use oxel_inventory::container::Item as Entry;
+use oxel_inventory::{Filter, ItemId, Rule};
 use oxel_tiles::{Joint, Kind, Rank, Side, TilePos, Way};
 use serde::{Deserialize, Serialize};
 
-use crate::base::{Base, Desk, Machine, Order, Page};
+use crate::base::{Base, Desk, Machine, Order, Page, Station};
 use crate::belts::SPAN;
 use crate::game::{Act, EMPTY, Held, KIT, Mine, Noise};
+use crate::hatch::{Pick, renumbered};
+use crate::items::{Group, Item, Items};
+
+/// How a splitter treats one of its sides.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Sort {
+    /// When it gets its turn.
+    pub rank: Rank,
+    /// What leaves only there, if anything.
+    pub only: Filter,
+}
 
 /// What the sides of a splitter are set to, in the order of [`Way::ALL`].
-pub type Sides = [Side<ItemId>; 4];
+pub type Sides = [Sort; 4];
+
+/// The same as the belts take it: every item by itself.
+pub fn spelled_out(sides: &Sides, items: &Items) -> [Side<ItemId>; 4] {
+    std::array::from_fn(|at| Side {
+        rank: sides[at].rank,
+        only: sides[at].only.picked(items).collect(),
+    })
+}
+
+/// Picks an item, or no longer. If its whole group was picked, the rest of that
+/// stays.
+pub fn flip(filter: &mut Filter, items: &Items, item: ItemId) {
+    let group = items.get(item).and_then(|item| item.kind.group);
+    let whole = group.filter(|group| filter.has_tag(group.tag()));
+    let Some(group) = whole else {
+        filter.toggle(item);
+        return;
+    };
+    filter.toggle_tag(group.tag());
+    for (other, _) in members(items, group) {
+        if filter.has(other) == (other == item) {
+            filter.toggle(other);
+        }
+    }
+}
+
+/// Picks a whole group, or no longer. What was picked of it by itself is part of
+/// it from then on.
+pub fn flip_group(filter: &mut Filter, items: &Items, group: Group) {
+    if filter.toggle_tag(group.tag()) {
+        for (item, _) in members(items, group) {
+            if filter.has(item) {
+                filter.toggle(item);
+            }
+        }
+    }
+}
+
+/// Everything in a group.
+pub fn members(items: &Items, group: Group) -> impl Iterator<Item = (ItemId, &Entry<Item>)> {
+    let all = items.iter();
+    all.filter(move |(_, item)| item.kind.group == Some(group))
+}
 
 /// A splitter's window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -25,10 +81,12 @@ pub struct Sorter {
 /// What the player copied, to give it to others.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Copied {
-    /// What a loader takes, if it doesn't take anything it finds.
-    Loader(Option<ItemId>),
+    /// What a loader takes.
+    Loader(Filter),
     /// How a splitter treats its sides.
     Splitter(Sides),
+    /// What a hatch lets out.
+    Hatch(Vec<Pick>),
 }
 
 impl Copied {
@@ -37,18 +95,20 @@ impl Copied {
         match self {
             Self::Loader(_) => Held::Machine(Machine::Loader),
             Self::Splitter(_) => Held::Splitter,
+            Self::Hatch(_) => Held::Machine(Machine::Hatch),
         }
     }
 
     /// Gives its items the numbers that they have now.
     pub(crate) fn renumber(&mut self, now: impl Fn(ItemId) -> Option<ItemId>) {
         match self {
-            Self::Loader(item) => *item = item.and_then(now),
+            Self::Loader(filter) => filter.renumber(now),
             Self::Splitter(sides) => {
                 for side in sides {
-                    side.only = side.only.iter().filter_map(|&item| now(item)).collect();
+                    side.only.renumber(&now);
                 }
             }
+            Self::Hatch(line) => *line = renumbered(line.drain(..), now),
         }
     }
 }
@@ -60,6 +120,41 @@ pub enum Fixture {
     Loader(usize),
     /// The splitter on this tile.
     Splitter(TilePos),
+    /// A hatch, as an index like that of a loader.
+    Hatch(usize),
+}
+
+impl Fixture {
+    /// The one that a small station is.
+    fn of(index: usize, machine: Machine) -> Option<Self> {
+        match machine {
+            Machine::Loader => Some(Self::Loader(index)),
+            Machine::Hatch => Some(Self::Hatch(index)),
+            _ => None,
+        }
+    }
+}
+
+impl Station {
+    /// What a loader takes.
+    pub fn filter(&self) -> Filter {
+        let slot = self.store.slots().first();
+        match slot.and_then(|slot| slot.filter.as_ref()) {
+            Some(Rule::Filter(filter)) => filter.clone(),
+            // It was only one item once.
+            Some(Rule::Only(items)) => Filter::items(items.iter().copied()),
+            _ => Filter::default(),
+        }
+    }
+
+    /// Makes a loader take only this. Returns whether that is anything new. What
+    /// its arm holds still goes where it was going.
+    pub(crate) fn set_filter(&mut self, filter: Filter) -> bool {
+        let rule = (!filter.is_empty()).then_some(Rule::Filter(filter));
+        let slot = self.store.slots().first();
+        let differs = slot.is_some_and(|slot| slot.filter != rule);
+        differs && self.store.set_filter(0, rule)
+    }
 }
 
 /// What the player just did with settings.
@@ -77,32 +172,37 @@ impl Base {
         self.desk.is_some() || self.sorter.is_some()
     }
 
-    /// The loader or the splitter whose window is open.
+    /// What a splitter's sides are set to, if there is one.
+    pub fn sides(&self, pos: TilePos) -> Option<Sides> {
+        self.belts.sides(pos)?;
+        Some(self.sorts.get(&pos).cloned().unwrap_or_default())
+    }
+
+    /// The loader, splitter or hatch whose window is open.
     fn set_up(&self) -> Option<Fixture> {
         if let Some(sorter) = self.sorter {
             return Some(Fixture::Splitter(sorter.at));
         }
         let index = self.desk?.station;
-        let loader = self.stations.get(index)?.machine == Machine::Loader;
-        loader.then_some(Fixture::Loader(index))
+        Fixture::of(index, self.stations.get(index)?.machine)
     }
 
-    /// The settings that the next loader or splitter gets as well, if that is what
-    /// is `held`.
+    /// The settings that the next loader, splitter or hatch gets as well, if that is
+    /// what is `held`.
     pub fn stamp(&self, held: Held) -> Option<&Copied> {
-        let copied = self.copied.as_ref().filter(|_| self.stamps)?;
+        let copied = self.clip.as_ref().filter(|_| self.stamps)?;
         (copied.kit() == held).then_some(copied)
     }
 }
 
 impl Mine {
-    /// The loader or the splitter that the player points at.
+    /// The loader, splitter or hatch that the player points at.
     pub fn fixture(&self) -> Option<Fixture> {
         if self.landing() {
             return None;
         }
-        if let Some(loader) = self.loader() {
-            return Some(Fixture::Loader(loader));
+        if let Some(small) = self.small() {
+            return Fixture::of(small, self.base.stations[small].machine);
         }
         let pos = self.touched()?;
         let mut lanes = self.base.belts.lanes(pos);
@@ -113,12 +213,46 @@ impl Mine {
     /// Where it is, in tiles.
     pub fn place_of(&self, fixture: Fixture) -> TilePos {
         match fixture {
-            Fixture::Loader(index) => self.base.stations[index].at,
+            Fixture::Loader(index) | Fixture::Hatch(index) => self.base.stations[index].at,
             Fixture::Splitter(pos) => pos,
         }
     }
 
-    /// Does what the mouse and the keys ask of loaders and splitters.
+    /// Sets the sides of a splitter. Returns whether there is one.
+    pub fn set_sides(&mut self, at: TilePos, sides: Sides) -> bool {
+        let known = self
+            .base
+            .belts
+            .set_sides(at, spelled_out(&sides, &self.items));
+        if known && sides != Sides::default() {
+            self.base.sorts.insert(at, sides);
+        } else {
+            self.base.sorts.remove(&at);
+        }
+        known
+    }
+
+    /// Tells the belts again what every splitter was told, after a save was read:
+    /// a group may have more in it by now. Older saves only have what the belts
+    /// know.
+    pub(crate) fn spell_out(&mut self) {
+        let belts = self.base.belts.iter();
+        let splitters = belts.filter(|(_, lane)| lane.splits).map(|(pos, _)| pos);
+        for at in splitters.collect::<Vec<_>>() {
+            let told = self.base.sorts.get(&at).cloned();
+            let old = || {
+                let sides = self.base.belts.sides(at).unwrap_or_default();
+                sides.map(|side| Sort {
+                    rank: side.rank,
+                    only: Filter::items(side.only),
+                })
+            };
+            let sides = told.unwrap_or_else(old);
+            self.set_sides(at, sides);
+        }
+    }
+
+    /// Does what the mouse and the keys ask of loaders, splitters and hatches.
     pub(crate) fn set_up(&mut self, input: &InputFrame<Act>) {
         if let Some(sorter) = self.base.sorter {
             let far = sorter.at.center().distance(self.body.pos) > SPAN + 2.0;
@@ -146,7 +280,7 @@ impl Mine {
     /// Opens its window.
     fn look_into(&mut self, fixture: Fixture) {
         (self.base.desk, self.base.sorter) = match fixture {
-            Fixture::Loader(station) => {
+            Fixture::Loader(station) | Fixture::Hatch(station) => {
                 let page = Page::default();
                 let plan = 0;
                 let desk = Desk {
@@ -168,8 +302,8 @@ impl Mine {
     /// set already, or else one where things leave.
     fn main_side(&self, at: TilePos) -> Way {
         let belts = &self.base.belts;
-        let sides = belts.sides(at).unwrap_or_default();
-        let set = |way: &Way| sides[*way as usize] != Side::default();
+        let sides = self.base.sides(at).unwrap_or_default();
+        let set = |way: &Way| sides[*way as usize] != Sort::default();
         let leaves = |way: &Way| belts.joint(at, *way) == Some(Joint::Out);
         let mut ways = Way::ALL.into_iter();
         let first = ways.clone().find(set).or_else(|| ways.find(leaves));
@@ -183,7 +317,7 @@ impl Mine {
 
     /// Follows an order in a splitter's window.
     pub(crate) fn sort(&mut self, sorter: Sorter, order: Order) {
-        let Some(mut sides) = self.base.belts.sides(sorter.at) else {
+        let Some(mut sides) = self.base.sides(sorter.at) else {
             self.base.sorter = None;
             return;
         };
@@ -204,14 +338,15 @@ impl Mine {
                 true
             }
             Order::Name(item) if self.items.get(item).is_some() => {
-                match side.only.binary_search(&item) {
-                    Ok(at) => _ = side.only.remove(at),
-                    Err(at) => side.only.insert(at, item),
-                }
+                flip(&mut side.only, &self.items, item);
+                true
+            }
+            Order::Group(group) => {
+                flip_group(&mut side.only, &self.items, group);
                 true
             }
             Order::Lock(None) => {
-                side.only.clear();
+                side.only = Filter::default();
                 true
             }
             Order::Twist => {
@@ -222,12 +357,12 @@ impl Mine {
             }
             _ => false,
         };
-        self.base.belts.set_sides(sorter.at, sides);
+        self.set_sides(sorter.at, sides);
         let noise = if done { Noise::Move } else { Noise::Refuse };
         self.say(noise, self.body.pos, Kind::AIR);
     }
 
-    /// Copies the settings of the loader or the splitter whose window is open, or
+    /// Copies the settings of the loader, splitter or hatch whose window is open, or
     /// that the player points at. Then the next one gets them too, and there it is
     /// in hand if the hold has one.
     pub(crate) fn copy(&mut self) {
@@ -239,23 +374,22 @@ impl Mine {
             Fixture::Loader(index) => {
                 let station = &self.base.stations[index];
                 self.base.way = station.way;
-                Copied::Loader(station.picks(&self.items))
+                Copied::Loader(station.filter())
             }
-            Fixture::Splitter(at) => {
-                Copied::Splitter(self.base.belts.sides(at).unwrap_or_default())
-            }
+            Fixture::Splitter(at) => Copied::Splitter(self.base.sides(at).unwrap_or_default()),
+            Fixture::Hatch(index) => Copied::Hatch(self.base.stations[index].outlet.line.clone()),
         };
         let kit = copied.kit();
         let index = KIT.iter().position(|(_, held)| *held == kit);
         let index = index.filter(|&index| !self.base.has_window() && self.owns(index));
-        self.base.copied = Some(copied);
+        self.base.clip = Some(copied);
         self.base.stamps = index.is_some();
         self.held = index.unwrap_or(self.held);
         self.passed = Some(Passed::Copied);
         self.say(Noise::Move, self.body.pos, Kind::AIR);
     }
 
-    /// Gives what was copied to the loader or the splitter whose window is open, or
+    /// Gives what was copied to the loader, splitter or hatch whose window is open, or
     /// to all that the pointer passes. It has to be the same kind of thing, and only
     /// when the key goes down is there something to say if not.
     pub(crate) fn paste(&mut self, begins: bool) {
@@ -265,14 +399,17 @@ impl Mine {
             Some(open) => Some(open),
             None => self.fixture(),
         };
-        let changed = match (to, self.base.copied.clone()) {
-            (Some(Fixture::Loader(index)), Some(Copied::Loader(item))) => {
-                Some(self.lock(index, item))
+        let stations = &mut self.base.stations;
+        let changed = match (to, self.base.clip.clone()) {
+            (Some(Fixture::Loader(index)), Some(Copied::Loader(filter))) => {
+                Some(stations[index].set_filter(filter))
             }
             (Some(Fixture::Splitter(at)), Some(Copied::Splitter(sides))) => {
-                let belts = &mut self.base.belts;
-                let differs = belts.sides(at).is_some_and(|before| before != sides);
-                Some(differs && belts.set_sides(at, sides))
+                let differs = self.base.sides(at).is_some_and(|before| before != sides);
+                Some(differs && self.set_sides(at, sides))
+            }
+            (Some(Fixture::Hatch(index)), Some(Copied::Hatch(line))) => {
+                Some(stations[index].outlet.set(line))
             }
             _ => None,
         };
@@ -290,16 +427,16 @@ impl Mine {
     /// Turns the settings of a splitter a quarter, or those of the one in hand.
     /// Returns whether there were any.
     pub(crate) fn turn_sides(&mut self, at: Option<TilePos>) -> bool {
-        let plain = |sides: &Sides| sides.iter().all(|side| *side == Side::default());
+        let plain = |sides: &Sides| *sides == Sides::default();
         if let Some(at) = at {
-            let sides = self.base.belts.sides(at).filter(|sides| !plain(sides));
+            let sides = self.base.sides(at).filter(|sides| !plain(sides));
             return sides.is_some_and(|mut sides| {
                 sides.rotate_right(1);
-                self.base.belts.set_sides(at, sides)
+                self.set_sides(at, sides)
             });
         }
         let stamps = self.base.stamps && KIT[self.held].1 == Held::Splitter;
-        match &mut self.base.copied {
+        match &mut self.base.clip {
             Some(Copied::Splitter(sides)) if stamps && !plain(sides) => {
                 sides.rotate_right(1);
                 true

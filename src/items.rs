@@ -4,11 +4,53 @@ use anyhow::{Context as _, ensure};
 use oxel_inventory::ItemId;
 use oxel_inventory::container::{Catalog, Item as Entry};
 use oxel_tiles::{Kind, TileSet};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::base::Machine;
 use crate::game::KIT;
 use crate::world::{self, Stratum};
+
+/// A kind of item that filters can pick as a whole.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum Group {
+    /// The rock of a layer.
+    Ground,
+    /// What is found in it to be smelted.
+    Ore,
+    /// What burns.
+    Fuel,
+    /// Metal.
+    Bar,
+    /// What else is made to be used or sold.
+    Goods,
+}
+
+impl Group {
+    /// Every group, in the order that they show.
+    pub const ALL: [Self; 5] = [Self::Ground, Self::Ore, Self::Fuel, Self::Bar, Self::Goods];
+
+    /// Its tag in a [`Filter`](oxel_inventory::Filter).
+    pub fn tag(self) -> &'static str {
+        match self {
+            Self::Ground => "ground",
+            Self::Ore => "ore",
+            Self::Fuel => "fuel",
+            Self::Bar => "bar",
+            Self::Goods => "goods",
+        }
+    }
+
+    /// Its name, for the player.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Ground => "Ground",
+            Self::Ore => "Ore",
+            Self::Fuel => "Fuel",
+            Self::Bar => "Bars",
+            Self::Goods => "Goods",
+        }
+    }
+}
 
 /// An item as `items.ron` writes it.
 #[derive(Debug, Deserialize)]
@@ -16,6 +58,8 @@ use crate::world::{self, Stratum};
 struct ItemDef {
     name: String,
     label: String,
+    #[serde(default)]
+    group: Option<Group>,
     #[serde(default)]
     tile: Option<String>,
     #[serde(default)]
@@ -31,6 +75,8 @@ struct ItemDef {
 pub struct Item {
     /// Its name, for the player.
     pub label: String,
+    /// The group that filters know it by, unless it is only there to be put down.
+    pub group: Option<Group>,
     /// The tile it is a piece of, if it comes out of the ground.
     pub tile: Option<Kind>,
     /// The tile that it is placed as, if it can be. For a piece of the ground that
@@ -82,6 +128,7 @@ pub fn items(tiles: &TileSet, strata: &[Stratum]) -> anyhow::Result<Items> {
             stack: None,
             kind: Item {
                 label: def.label,
+                group: def.group,
                 tile,
                 block: block.or(tile),
                 layer: from.map(|(layer, _, _)| layer),
@@ -95,7 +142,8 @@ pub fn items(tiles: &TileSet, strata: &[Stratum]) -> anyhow::Result<Items> {
         found.next().is_none(),
         "items.ron lacks something in the ground"
     );
-    Catalog::new(items).context("read items.ron")
+    let items = Catalog::new(items).context("read items.ron")?;
+    Ok(items.tagged(|item| item.kind.group.iter().map(|g| g.tag().to_owned()).collect()))
 }
 
 /// Looks up an item that the game depends on.

@@ -175,6 +175,120 @@ Sheet(
             1zJJJJJJJ1
             .11111111.
         ",
+        "hatch": "
+            .11111111.
+            1OFFFFFFz1
+            1F899998B1
+            1F911119B1
+            1F91CC19B1
+            1F91CC19B1
+            1F911119B1
+            1F899998B1
+            1zBBBBBBJ1
+            .11111111.
+        ",
+        "duct_0": "
+            ........
+            11111111
+            GGGGGGGD
+            gggggggD
+            gggggggD
+            DDDDDDDk
+            11111111
+            ........
+        ",
+        "duct_1": "
+            .1GggD1.
+            .1GggD1.
+            .1GggD1.
+            .1GggD1.
+            .1GggD1.
+            .1GggD1.
+            .1GggD1.
+            .1DDDk1.
+        ",
+        "duct_hub": "
+            .111111.
+            1GGGGGg1
+            1GggggD1
+            1GgzJgD1
+            1GgJJgD1
+            1GggggD1
+            1gDDDDk1
+            .111111.
+        ",
+        "item_hatch": "
+            ................
+            .11111111111111.
+            1OzFFFFFFFFFFOz1
+            1zJ8888888888zJ1
+            1F88111111118BB1
+            1F81CCCCCCCC1BB1
+            1F81CCuCCuCC1BB1
+            1F81CuuuuuuC1BB1
+            1F81CuuuuuuC1BB1
+            1F81CCuCCuCC1BB1
+            1F81CCCCCCCC1BB1
+            1F88111111118BB1
+            1OzBBBBBBBBBBOz1
+            1zJBBBBBBBBBBzJ1
+            .11111111111111.
+            ................
+        ",
+        "icon_hatch": "
+            ................
+            .11111111111111.
+            1OzFFFFFFFFFFOz1
+            1zJ8888888888zJ1
+            1F88111111118BB1
+            1F81CCCCCCCC1BB1
+            1F81CCuCCuCC1BB1
+            1F81CuuuuuuC1BB1
+            1F81CuuuuuuC1BB1
+            1F81CCuCCuCC1BB1
+            1F81CCCCCCCC1BB1
+            1F88111111118BB1
+            1OzBBBBBBBBBBOz1
+            1zJBBBBBBBBBBzJ1
+            .11111111111111.
+            ................
+        ",
+        "item_duct": "
+            ................
+            .......11111111.
+            .......1OOOzzJ1.
+            .......11111111.
+            ........1GggD1..
+            .111....1GggD1..
+            .1O1....1GggD1..
+            .1O11111GgggD1..
+            .1O1GGGGggggD1..
+            .1z1gggggggDD1..
+            .1z1ggggggDD1...
+            .1J1DDDDDDD1....
+            .1J11111111.....
+            .111............
+            ................
+            ................
+        ",
+        "icon_duct": "
+            ................
+            .......11111111.
+            .......1OOOzzJ1.
+            .......11111111.
+            ........1GggD1..
+            .111....1GggD1..
+            .1O1....1GggD1..
+            .1O11111GgggD1..
+            .1O1GGGGggggD1..
+            .1z1gggggggDD1..
+            .1z1ggggggDD1...
+            .1J1DDDDDDD1....
+            .1J11111111.....
+            .111............
+            ................
+            ................
+        ",
         "loader": "
             .111111.
             1FF88881
@@ -854,6 +968,28 @@ Sheet(
             ..111.1HOOooJ1.111..
             ......1ooooJJ1......
             .......111111.......
+        ",
+        "topic_ducts": "
+            ....................
+            1111................
+            1HO1................
+            1OO11111111111111...
+            1Oz1GGGGDGGGGGGGg1..
+            1Oz1GGGGDGGGGGGGD1..
+            1Oz1ggggDgggggggD1..
+            1Oz1ggggDgggggggD1..
+            1zJ1ggggDgggggggD1..
+            1zJ1DDDDDD1GgggDD1..
+            1JJ11111111GgggDD1..
+            1111...111111111111.
+            ......1OzGGGGGGGGOz1
+            ......1zJ77777777zJ1
+            ......1G7111111119B1
+            ......1G71CuCCuC19B1
+            ......1G71uuuuuu19B1
+            ......1G71CuCCuC19B1
+            ......1OzBBBBBBBBOz1
+            .......111111111111.
         ",
         "topic_laser": "
             ................1...

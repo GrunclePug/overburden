@@ -1,15 +1,17 @@
-//! What conveyors, splitters and loaders look like, and what rides on them.
+//! What conveyors, splitters, loaders, hatches and ducts look like, and what rides
+//! on them.
 
 use oxel_2d::glam::DVec2;
 use oxel_2d::{Art, ArtError, Frame, Sprite, SpriteId, srgb_rgb};
 use oxel_core::libm;
-use oxel_inventory::ItemId;
-use oxel_tiles::{Belts, Joint, Lane, TilePos, Way};
+use oxel_inventory::{Filter, ItemId};
+use oxel_tiles::{Belts, Joint, Lane, Side, TilePos, Way};
 
 use overburden::base::{Machine, Station};
 use overburden::belts::{SPEED, SWING};
 use overburden::game::{Held, KIT, Mine};
-use overburden::setup::{Copied, Fixture, Sides};
+use overburden::hatch::Pick;
+use overburden::setup::{Copied, Fixture, members, spelled_out};
 
 use crate::sides;
 use crate::smoke::PIXEL;
@@ -19,6 +21,13 @@ const REACH: f64 = 1.0;
 /// Red light on what can't go where it is.
 const NO: [f32; 4] = [1.0, 0.35, 0.3, 0.55];
 const YES: [f32; 4] = [1.0, 1.0, 1.0, 0.6];
+/// Ducts are behind everything, so they are a little darker. They show through
+/// that while there is one in hand.
+const BEHIND: [f32; 4] = [0.8, 0.8, 0.84, 1.0];
+const THROUGH: [f32; 4] = [0.8, 0.95, 1.0, 0.45];
+/// The light of a hatch that is joined to the pod, and of one that isn't.
+const JOINED: u32 = 0x8fdc55;
+const LOOSE: u32 = 0xff4a3a;
 
 type Lanes = Belts<ItemId>;
 
@@ -34,6 +43,10 @@ pub struct Lines {
     crossing: SpriteId,
     loader: SpriteId,
     arm: SpriteId,
+    hatch: SpriteId,
+    /// Level and upright, and where it doesn't just go straight on.
+    duct: [SpriteId; 2],
+    hub: SpriteId,
     /// The picture of each item on a belt, a piece out of the ground or a bar, and
     /// its colour.
     pieces: Vec<(SpriteId, [f32; 4])>,
@@ -58,6 +71,25 @@ fn tinted(tint: [f32; 4]) -> Sprite {
         tint,
         ..Sprite::default()
     }
+}
+
+fn mixed(color: [f32; 4], tint: [f32; 4]) -> [f32; 4] {
+    std::array::from_fn(|part| color[part] * tint[part])
+}
+
+/// Whether a tile shows, or nearly.
+fn seen(frame: &Frame<'_>) -> impl Fn(TilePos) -> bool + use<> {
+    let (first, last) = frame.view.tiles();
+    move |pos| {
+        (first.x - 1..=last.x + 1).contains(&pos.x) && (first.y - 1..=last.y + 1).contains(&pos.y)
+    }
+}
+
+/// Whether a duct joins what is on a tile: the pod or a hatch.
+fn opens(game: &Mine, pos: TilePos) -> bool {
+    let kind = |station: &Station| matches!(station.machine, Machine::Pod | Machine::Hatch);
+    let mut stations = game.base.stations.iter();
+    stations.any(|station| kind(station) && station.covers(pos))
 }
 
 /// Whether something comes onto a tile this way.
@@ -102,6 +134,9 @@ impl Lines {
             crossing: art.sprite("crossing")?,
             loader: art.sprite("loader")?,
             arm: art.sprite("loader_arm")?,
+            hatch: art.sprite("hatch")?,
+            duct: [art.sprite("duct_0")?, art.sprite("duct_1")?],
+            hub: art.sprite("duct_hub")?,
             pieces: game.items.iter().map(look).collect(),
             run: 0,
         })
@@ -117,6 +152,8 @@ impl Lines {
         match held {
             Held::Belt => self.belt[0],
             Held::Splitter => self.splitter,
+            Held::Duct => self.duct[0],
+            Held::Machine(Machine::Hatch) => self.hatch,
             _ => self.loader,
         }
     }
@@ -127,11 +164,7 @@ impl Lines {
         if belts.is_empty() {
             return;
         }
-        let (first, last) = frame.view.tiles();
-        let seen = |pos: TilePos| {
-            (first.x - 1..=last.x + 1).contains(&pos.x)
-                && (first.y - 1..=last.y + 1).contains(&pos.y)
-        };
+        let seen = seen(frame);
         // Where two cross, the level one goes over the other.
         let lanes = belts.iter().filter(|&(pos, _)| seen(pos));
         let (over, under): (Vec<_>, Vec<_>) =
@@ -166,7 +199,13 @@ impl Lines {
 
     /// Lights on the sides of a splitter: the colours of what leaves only there,
     /// and at the very edge whether that side goes first or last.
-    fn marks(&self, sides: &Sides, leads: impl Fn(Way) -> bool, mid: DVec2, frame: &mut Frame<'_>) {
+    fn marks(
+        &self,
+        sides: &[Side<ItemId>; 4],
+        leads: impl Fn(Way) -> bool,
+        mid: DVec2,
+        frame: &mut Frame<'_>,
+    ) {
         for (way, side) in Way::ALL.into_iter().zip(sides) {
             let along = step(way.turned()).abs();
             // So deep and so long, in pixels.
@@ -285,8 +324,85 @@ impl Lines {
         }
     }
 
-    /// The loaders, which reach over what stands beside them.
-    pub fn draw_loaders(&self, game: &Mine, frame: &mut Frame<'_>) {
+    /// The ducts.
+    pub fn draw_ducts(&self, game: &Mine, frame: &mut Frame<'_>) {
+        self.ducts(game, BEHIND, frame);
+    }
+
+    fn ducts(&self, game: &Mine, tint: [f32; 4], frame: &mut Frame<'_>) {
+        let ducts = &game.base.ducts;
+        let seen = seen(frame);
+        for pos in ducts.iter().filter(|&pos| seen(pos)) {
+            let mut joints = ducts.joints(pos);
+            for way in Way::ALL {
+                joints[way as usize] |= opens(game, way.after(pos));
+            }
+            self.duct(pos, joints, tint, frame);
+        }
+    }
+
+    /// The duct on a tile, joined to what is on these sides of it.
+    fn duct(&self, pos: TilePos, joints: [bool; 4], tint: [f32; 4], frame: &mut Frame<'_>) {
+        let mid = pos.center();
+        let joined = |way: Way| joints[way as usize];
+        let [level, upright] = [Way::Right, Way::Down].map(|way| {
+            let along = joined(way) && joined(way.back());
+            along && joints.iter().filter(|&&joint| joint).count() == 2
+        });
+        if level || upright {
+            frame.sprite(self.duct[usize::from(upright)], mid, tinted(tint));
+            return;
+        }
+        frame.sprite(self.hub, mid, tinted(tint));
+        for way in Way::ALL.into_iter().filter(|&way| joined(way)) {
+            let across = step(way.turned()).abs();
+            // The rim of the box opens, with the same shades as the duct beside it.
+            for (at, color) in [0xb9c4d0, 0x7d889a, 0x7d889a, 0x4a5162]
+                .into_iter()
+                .enumerate()
+            {
+                let at = mid + (step(way) * 3.5 + across * (at as f64 - 1.5)) * PIXEL;
+                let color = mixed(shade(color), tint);
+                frame.rect(at - PIXEL / 2.0, DVec2::splat(PIXEL), color, 1.0);
+            }
+        }
+    }
+
+    /// The lights of a hatch: what it lets out, or whether it is joined to the pod.
+    fn lights(&self, game: &Mine, line: &[Pick], joined: bool, mid: DVec2, frame: &mut Frame<'_>) {
+        let mut colors = Vec::new();
+        for pick in line.iter().filter(|_| joined) {
+            let item = match *pick {
+                Pick::Item(item) => Some(item),
+                Pick::Any(group) => members(&game.items, group).next().map(|(item, _)| item),
+            };
+            let color = item.map(|item| self.pieces[item.0 as usize].1);
+            colors.extend(color.filter(|color| !colors.contains(color)));
+        }
+        if colors.is_empty() {
+            colors.push(shade(if joined { JOINED } else { LOOSE }));
+        }
+        Self::pips(&colors, mid, frame);
+    }
+
+    /// Four lights around a point, in these colours in turn.
+    fn pips(colors: &[[f32; 4]], mid: DVec2, frame: &mut Frame<'_>) {
+        let places = [(-1.0, -1.0), (0.0, -1.0), (0.0, 0.0), (-1.0, 0.0)];
+        for (place, &color) in places.into_iter().zip(colors.iter().cycle()) {
+            let at = mid + DVec2::from(place) * PIXEL;
+            frame.rect(at, DVec2::splat(PIXEL), color, 0.0);
+        }
+    }
+
+    /// The hatches, and the loaders, which reach over what stands beside them.
+    pub fn draw_small(&self, game: &Mine, frame: &mut Frame<'_>) {
+        for hatch in &game.base.stations {
+            if hatch.machine == Machine::Hatch {
+                let mid = hatch.middle();
+                frame.sprite(self.hatch, mid, Sprite::default());
+                self.lights(game, &hatch.outlet.line, hatch.joined, mid, frame);
+            }
+        }
         for station in &game.base.stations {
             if station.machine != Machine::Loader {
                 continue;
@@ -299,18 +415,19 @@ impl Lines {
                 frame.sprite(picture, mid + hand(way, swing), tinted(tint));
             }
             self.arm(mid, way, swing, [1.0; 4], frame);
-            if let Some(item) = station.picks(&game.items) {
-                self.picks(item, mid, frame);
-            }
+            self.picks(game, &station.filter(), mid, frame);
         }
     }
 
-    /// The light of a loader, which says what it takes.
-    fn picks(&self, item: ItemId, mid: DVec2, frame: &mut Frame<'_>) {
-        let (_, color) = self.pieces[item.0 as usize];
-        let dark = srgb_rgb(0x17, 0x14, 0x1f);
-        frame.rect(mid - 1.5 * PIXEL, DVec2::splat(3.0 * PIXEL), dark, 0.0);
-        frame.rect(mid - PIXEL, DVec2::splat(2.0 * PIXEL), color, 0.0);
+    /// The lights of a loader, which say what it takes.
+    fn picks(&self, game: &Mine, filter: &Filter, mid: DVec2, frame: &mut Frame<'_>) {
+        let picked = filter.picked(&game.items);
+        let colors: Vec<_> = picked.map(|item| self.pieces[item.0 as usize].1).collect();
+        if !colors.is_empty() {
+            let dark = srgb_rgb(0x17, 0x14, 0x1f);
+            frame.rect(mid - 1.5 * PIXEL, DVec2::splat(3.0 * PIXEL), dark, 0.0);
+            Self::pips(&colors, mid, frame);
+        }
     }
 
     /// How far the arm of a loader has swung, from 0 to 1.
@@ -336,8 +453,16 @@ impl Lines {
     /// What of it is in hand, where it would go.
     pub fn ghost(&self, game: &Mine, frame: &mut Frame<'_>) {
         let way = game.base.way;
-        let (spot, fits) = match KIT[game.held].1 {
-            Held::Machine(Machine::Loader) => game.site(Machine::Loader),
+        let held = KIT[game.held].1;
+        if matches!(held, Held::Duct | Held::Machine(Machine::Hatch)) {
+            self.ducts(game, THROUGH, frame);
+        }
+        let (spot, fits) = match held {
+            Held::Machine(machine) => game.site(machine),
+            Held::Duct => match game.duct_spot() {
+                Some(spot) => spot,
+                None => return,
+            },
             _ => match game.belt_spot() {
                 Some(spot) => spot,
                 None => return,
@@ -348,7 +473,7 @@ impl Lines {
             return;
         }
         let mid = spot.center();
-        match KIT[game.held].1 {
+        match held {
             Held::Belt if !game.base.belts.has(spot) => {
                 frame.sprite(self.belt[usize::from(way.upright())], mid, tinted(tint));
                 // The way it runs shows in the dark as well.
@@ -360,25 +485,48 @@ impl Lines {
             }
             Held::Splitter => {
                 frame.sprite(self.splitter, mid, tinted(tint));
-                if let Some(Copied::Splitter(sides)) = game.base.stamp(Held::Splitter) {
-                    self.marks(sides, |_| true, mid, frame);
+                if let Some(Copied::Splitter(sides)) = game.base.stamp(held) {
+                    let sides = spelled_out(sides, &game.items);
+                    self.marks(&sides, |_| true, mid, frame);
                 }
             }
-            held @ Held::Machine(_) => {
+            Held::Duct if !game.base.ducts.has(spot) => {
+                let ducts = &game.base.ducts;
+                let joins = |way: Way| {
+                    let beside = way.after(spot);
+                    ducts.has(beside) || opens(game, beside)
+                };
+                self.duct(spot, Way::ALL.map(joins), tint, frame);
+            }
+            Held::Machine(Machine::Hatch) => {
+                frame.sprite(self.hatch, mid, tinted(tint));
+                let line = match game.base.stamp(held) {
+                    Some(Copied::Hatch(line)) => &**line,
+                    _ => &[],
+                };
+                self.lights(game, line, game.would_join(spot), mid, frame);
+            }
+            Held::Machine(_) => {
                 self.loader(mid, way, 0.0, tint, frame);
                 self.lead(mid, way, frame);
-                if let Some(Copied::Loader(Some(item))) = game.base.stamp(held) {
-                    self.picks(*item, mid, frame);
+                if let Some(Copied::Loader(filter)) = game.base.stamp(held) {
+                    self.picks(game, filter, mid, frame);
                 }
             }
             _ => {}
         }
     }
 
-    /// Whether there is a loader already.
+    /// Whether the one in hand is there already, or a loader.
     fn points_at(game: &Mine, spot: TilePos) -> bool {
+        let held = KIT[game.held].1;
+        let same = |station: &Station| match held {
+            Held::Duct => false,
+            Held::Machine(machine) => station.machine == machine,
+            _ => station.machine == Machine::Loader,
+        };
         let mut stations = game.base.stations.iter();
-        stations.any(|station| station.machine == Machine::Loader && station.at == spot)
+        stations.any(|station| same(station) && station.at == spot)
     }
 
     /// Where a loader takes from and puts things.

@@ -3,11 +3,11 @@
 use overburden::base::{BURN, Base, Desk, FUEL, IN, LANDING, Machine, OUT, Order, Page, Station};
 use overburden::game::{Act, Held, KIT, Mine, Noise};
 use overburden::rig::{STASH, TANK};
-use overburden::setup::{Copied, Fixture, Sides};
+use overburden::setup::{Copied, Fixture, Sides, Sort};
 use oxel_core::{InputFrame, InputScript, SimRunner};
-use oxel_inventory::ItemId;
 use oxel_inventory::container::Stack;
-use oxel_tiles::{Aim, Kind, Lane, Rank, Side, TilePos, Way};
+use oxel_inventory::{Filter, ItemId};
+use oxel_tiles::{Aim, Kind, Lane, Rank, TilePos, Way};
 
 type Runner = SimRunner<Mine>;
 
@@ -772,10 +772,9 @@ fn everything_on_the_belts_survives_a_save() {
     runner.game.base.belts.split(from.offset(2, 0));
     let mut sides = Sides::default();
     sides[0].rank = Rank::Last;
-    sides[1].only = vec![item(&runner, "coal")];
-    let base = &mut runner.game.base;
-    base.belts.set_sides(from.offset(2, 0), sides.clone());
-    base.copied = Some(Copied::Splitter(sides));
+    sides[1].only = Filter::items([item(&runner, "coal")]);
+    runner.game.set_sides(from.offset(2, 0), sides.clone());
+    runner.game.base.clip = Some(Copied::Splitter(sides));
     load(&mut runner, from.offset(3, 1), Way::Down, Some("copper"));
     play(&mut runner, 20, "[]");
     let text = ron::to_string(&runner.game.base).unwrap();
@@ -878,8 +877,8 @@ fn a_splitter_sorts_as_its_window_says() {
     ] {
         assert_eq!(click(&mut runner, order), [Noise::Move], "{order:?}");
     }
-    let sides = runner.game.base.belts.sides(at).unwrap();
-    assert_eq!(sides[Way::Right as usize].only, [coal]);
+    let sides = runner.game.base.sides(at).unwrap();
+    assert_eq!(sides[Way::Right as usize].only, Filter::items([coal]));
     assert_eq!(
         sides.each_ref().map(|side| side.rank),
         [Rank::First, Rank::Even, Rank::Last, Rank::Even]
@@ -910,7 +909,7 @@ fn a_splitter_sorts_as_its_window_says() {
     click(&mut runner, Order::Side(Way::Right));
     click(&mut runner, Order::Lock(None));
     step(&mut runner, Some(Act::Other));
-    let sides = runner.game.base.belts.sides(at).unwrap();
+    let sides = runner.game.base.sides(at).unwrap();
     assert!(sides.iter().all(|side| side.only.is_empty()));
     assert_eq!(sides[Way::Right as usize].rank, Rank::First);
     assert_eq!(runner.game.base.sorter.unwrap().side, Way::Down);
@@ -926,12 +925,12 @@ fn settings_go_from_one_to_another() {
     }
     let coal = item(&runner, "coal");
     let mut sides: Sides = Default::default();
-    sides[Way::Right as usize] = Side {
+    sides[Way::Right as usize] = Sort {
         rank: Rank::First,
-        only: vec![coal],
+        only: Filter::items([coal]),
     };
-    runner.game.base.belts.set_sides(first, sides.clone());
-    let set = |runner: &Runner, at| runner.game.base.belts.sides(at);
+    runner.game.set_sides(first, sides.clone());
+    let set = |runner: &Runner, at| runner.game.base.sides(at);
 
     // There is nothing to paste yet, nor to copy here.
     hold(&mut runner, Held::Nothing);
@@ -989,10 +988,10 @@ fn settings_go_from_one_to_another() {
     let noises = drag(&mut runner, Act::Paste, &row);
     assert_eq!(noises, [Noise::Move; 3]);
     let game = &runner.game;
-    let picks = |station: usize| game.base.stations[station].picks(&game.items);
+    let picks = |station: usize| game.base.stations[station].filter();
     assert!(
         tos.iter()
-            .all(|&to| picks(to) == picks(from) && picks(to).is_some())
+            .all(|&to| picks(to) == picks(from) && !picks(to).is_empty())
     );
     assert_eq!(
         game.base.stations[tos[0]].way,
@@ -1004,5 +1003,5 @@ fn settings_go_from_one_to_another() {
     let game = &runner.game;
     let new = game.base.stations.last().unwrap();
     assert_eq!((new.at, new.way), (at.offset(4, -5), Way::Left));
-    assert_eq!(new.picks(&game.items), Some(item(&runner, "copper")));
+    assert_eq!(new.filter(), Filter::items([item(&runner, "copper")]));
 }

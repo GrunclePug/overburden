@@ -1060,7 +1060,8 @@ mod tests {
     #[test]
     fn lines_go_from_the_grass_through_every_topic() {
         let game = game();
-        let layout = Layout::of([0, 0, 409, 296], 4, 0);
+        let layout = Layout::of([0, 0, 409, 296], 5, 0);
+        assert_eq!(layout.rows, 0..5);
         for topic in &game.topics {
             let [x, from, to] = layout.line(&game.topics, topic);
             let [left, top] = layout.tile(topic);

@@ -1,0 +1,525 @@
+//! Hatches, ducts and what filters pick, without a window.
+
+use overburden::base::{IN, LANDING, Machine, Order, Station};
+use overburden::game::{Act, Held, KIT, Mine, Noise};
+use overburden::hatch::{LINE, Pick};
+use overburden::items::Group;
+use overburden::setup::{Sides, Sort, flip, flip_group};
+use oxel_core::{InputFrame, SimRunner};
+use oxel_inventory::container::Stack;
+use oxel_inventory::{Filter, ItemId};
+use oxel_tiles::{Aim, Kind, TilePos, Way};
+
+type Runner = SimRunner<Mine>;
+
+/// A new game with open air around the pod and the robot beside it.
+fn start() -> Runner {
+    let mut runner = Runner::new(7).unwrap();
+    wait(&mut runner, u64::from(LANDING));
+    let game = &mut runner.game;
+    let pod = game.base.stations[0].at;
+    for (x, y) in (-24..30).flat_map(|x| (-12..7).map(move |y| (x, y))) {
+        game.grid.set_front(pod.offset(x, y), Kind::AIR);
+    }
+    game.body.pos.x = f64::from(pod.x) + 12.5;
+    wait(&mut runner, 60);
+    runner
+}
+
+fn wait(runner: &mut Runner, ticks: u64) {
+    for _ in 0..ticks {
+        runner.step(&InputFrame::default()).unwrap();
+    }
+}
+
+fn item(runner: &Runner, name: &str) -> ItemId {
+    runner.game.items.find(name).unwrap()
+}
+
+fn store(runner: &mut Runner, name: &str, count: u64) {
+    let stack = Stack::new(item(runner, name), count);
+    let game = &mut runner.game;
+    let pod = &mut game.base.stations[0].store;
+    pod.put(&game.items, stack).unwrap();
+}
+
+fn give(runner: &mut Runner, name: &str, count: u64) {
+    let stack = Stack::new(item(runner, name), count);
+    let game = &mut runner.game;
+    game.hold.put(&game.items, stack).unwrap();
+}
+
+fn hold(runner: &mut Runner, held: Held) {
+    runner.game.held = KIT.iter().position(|kit| kit.1 == held).unwrap();
+}
+
+fn point(runner: &mut Runner, at: TilePos) {
+    let way = (at.center() - runner.game.body.pos) * 16.0;
+    runner.game.aim = Aim {
+        x: way.x.round() as i32,
+        y: way.y.round() as i32,
+    };
+}
+
+/// Plays a tick with these held down, and says what was heard.
+fn press(runner: &mut Runner, held: &[Act], new: &[Act]) -> Vec<Noise> {
+    let bits = |acts: &[Act]| acts.iter().fold(0, |bits, &act| bits | 1 << act as u64);
+    let frame = InputFrame::new(bits(held) | bits(new), bits(new), [0, 0]);
+    runner.step(&frame).unwrap();
+    runner.game.events.iter().map(|event| event.noise).collect()
+}
+
+/// Presses a button over the first tile and lets go over the last.
+fn drag(runner: &mut Runner, act: Act, over: &[TilePos]) {
+    for (tick, &at) in over.iter().enumerate() {
+        point(runner, at);
+        let new: &[Act] = if tick == 0 { &[act] } else { &[] };
+        press(runner, &[act], new);
+    }
+    press(runner, &[], &[]);
+}
+
+fn click(runner: &mut Runner, order: Order) -> Vec<Noise> {
+    let frame = InputFrame::new(0, 0, [0, 0]).with_command(Some(order.into()));
+    runner.step(&frame).unwrap();
+    runner.game.events.iter().map(|event| event.noise).collect()
+}
+
+/// Places what is in hand on a tile.
+fn place(runner: &mut Runner, at: TilePos) -> Vec<Noise> {
+    point(runner, at);
+    let noises = press(runner, &[], &[Act::Dig]);
+    press(runner, &[], &[]);
+    noises
+}
+
+/// Places a hatch and lines these up in its window.
+fn hatch(runner: &mut Runner, at: TilePos, line: &[Order]) -> usize {
+    give(runner, "hatch", 1);
+    hold(runner, Held::Machine(Machine::Hatch));
+    assert_eq!(place(runner, at), [Noise::Build]);
+    let index = runner.game.base.stations.len() - 1;
+    hold(runner, Held::Nothing);
+    place(runner, at);
+    assert_eq!(runner.game.base.desk.unwrap().station, index);
+    for &order in line {
+        assert_eq!(click(runner, order), [Noise::Move]);
+    }
+    click(runner, Order::Close);
+    index
+}
+
+/// Lays belts one after the other.
+fn lay(runner: &mut Runner, from: TilePos, way: Way, long: i32) {
+    let (dx, dy) = way.step();
+    for i in 0..long {
+        let at = from.offset(dx * i, dy * i);
+        runner.game.base.belts.lay(at, way);
+    }
+}
+
+/// What comes to the end of a belt in so many ticks.
+fn collect(runner: &mut Runner, end: TilePos, ticks: u64) -> Vec<ItemId> {
+    let mut all = Vec::new();
+    for _ in 0..ticks {
+        wait(runner, 1);
+        all.extend(runner.game.base.belts.pick(end, |_| true));
+    }
+    all
+}
+
+fn count(all: &[ItemId], one: ItemId) -> usize {
+    all.iter().filter(|&&item| item == one).count()
+}
+
+fn is_joined(runner: &Runner, index: usize) -> bool {
+    runner.game.base.stations[index].joined
+}
+
+#[test]
+fn a_hatch_on_the_pod_fills_conveyors_in_its_order() {
+    let mut runner = start();
+    let [coal, copper, iron] = ["coal", "copper", "iron"].map(|name| item(&runner, name));
+    let at = runner.game.base.stations[0].at.offset(6, 2);
+    let line = [coal, copper, copper].map(Order::Name);
+    hatch(&mut runner, at, &line);
+    lay(&mut runner, at.offset(1, 0), Way::Right, 4);
+    lay(&mut runner, at.offset(0, -1), Way::Up, 4);
+    // It leads there, but not away from the hatch.
+    lay(&mut runner, at.offset(-1, 1), Way::Right, 1);
+    store(&mut runner, "coal", 200);
+    store(&mut runner, "copper", 200);
+    let right = collect(&mut runner, at.offset(4, 0), 600);
+    // A full conveyor carries 3.75 a second, and each gets the whole line.
+    assert!((34..=38).contains(&right.len()), "{}", right.len());
+    let mut threes = right.as_chunks().0.iter();
+    assert!(threes.all(|three| *three == [coal, copper, copper]));
+    let up = collect(&mut runner, at.offset(0, -4), 60);
+    assert!(count(&up, coal) > 0 && count(&up, copper) > 0);
+
+    // What storage has none of is left out.
+    let short = &mut runner.game.base.stations[0].store;
+    let left = short.count(coal);
+    short.take(coal, left).unwrap();
+    store(&mut runner, "iron", 50);
+    collect(&mut runner, at.offset(4, 0), 100);
+    let right = collect(&mut runner, at.offset(4, 0), 200);
+    assert!(right.len() > 9 && right.iter().all(|&item| item == copper));
+    assert_eq!(runner.game.stored(iron), 50);
+}
+
+#[test]
+fn a_group_in_the_line_takes_turns() {
+    let mut runner = start();
+    let [copper, iron, gold] = ["copper", "iron", "gold"].map(|name| item(&runner, name));
+    let at = runner.game.base.stations[0].at.offset(6, 2);
+    let line = [Order::Group(Group::Fuel), Order::Group(Group::Ore)];
+    let hatch = hatch(&mut runner, at, &line);
+    let outlet = &runner.game.base.stations[hatch].outlet;
+    assert_eq!(outlet.line, [Pick::Any(Group::Fuel), Pick::Any(Group::Ore)]);
+    lay(&mut runner, at.offset(1, 0), Way::Right, 3);
+    lay(&mut runner, at.offset(0, 1), Way::Down, 3);
+    for name in ["coal", "copper", "gold", "iron", "stone"] {
+        store(&mut runner, name, 100);
+    }
+    let mut ends = [Vec::new(), Vec::new()];
+    for _ in 0..800 {
+        wait(&mut runner, 1);
+        for (end, to) in ends.iter_mut().zip([at.offset(3, 0), at.offset(0, 3)]) {
+            end.extend(runner.game.base.belts.pick(to, |_| true));
+        }
+    }
+    // Both conveyors get some of everything.
+    for end in &ends {
+        let each = [copper, iron, gold].map(|ore| count(end, ore));
+        assert!(each.iter().all(|&n| (7..=9).contains(&n)), "{each:?}");
+        assert_eq!(count(end, item(&runner, "stone")), 0);
+    }
+}
+
+#[test]
+fn things_go_into_storage_through_a_hatch() {
+    let mut runner = start();
+    let pod = runner.game.base.stations[0].at;
+    let coal = item(&runner, "coal");
+    // One on the pod, and one that isn't joined to anything.
+    let here = hatch(&mut runner, pod.offset(6, 3), &[]);
+    let away = hatch(&mut runner, pod.offset(14, 3), &[]);
+    assert!(is_joined(&runner, here) && !is_joined(&runner, away));
+    for at in [pod.offset(9, 3), pod.offset(17, 3)] {
+        lay(&mut runner, at, Way::Left, 3);
+        for x in 0..3 {
+            runner.game.base.belts.put(at.offset(-x, 0), coal);
+        }
+    }
+    wait(&mut runner, 200);
+    assert_eq!(runner.game.stored(coal), 3);
+    // The robot can put its things in, too.
+    give(&mut runner, "coal", 20);
+    hold(&mut runner, Held::Nothing);
+    place(&mut runner, pod.offset(14, 3));
+    assert_eq!(click(&mut runner, Order::PutAll), [Noise::Refuse]);
+    place(&mut runner, pod.offset(6, 3));
+    assert_eq!(press(&mut runner, &[], &[Act::Other]), [Noise::Move]);
+    assert_eq!(runner.game.stored(coal), 23);
+    assert_eq!(press(&mut runner, &[], &[Act::Use]), [Noise::Close]);
+
+    // Loaders take out of it and put into it like at the pod.
+    let game = &mut runner.game;
+    for y in [2, 4] {
+        let at = pod.offset(6, y);
+        let loader = Station::new(Machine::Loader, at, &game.items, &game.recipes);
+        let way = Way::Up;
+        game.base.stations.push(Station { way, ..loader });
+    }
+    lay(&mut runner, pod.offset(6, 1), Way::Up, 3);
+    lay(&mut runner, pod.offset(8, 5), Way::Left, 3);
+    let iron = item(&runner, "iron");
+    runner.game.base.belts.put(pod.offset(8, 5), iron);
+    hold(&mut runner, Held::Nothing);
+    place(&mut runner, pod.offset(6, 2));
+    assert_eq!(click(&mut runner, Order::Name(coal)), [Noise::Move]);
+    let out = collect(&mut runner, pod.offset(6, -1), 300);
+    assert!(out.len() > 3 && count(&out, coal) == out.len());
+    assert_eq!(runner.game.stored(iron), 1);
+}
+
+#[test]
+fn ducts_take_storage_along() {
+    let mut runner = start();
+    let pod = runner.game.base.stations[0].at;
+    let coal = item(&runner, "coal");
+    store(&mut runner, "coal", 100);
+    let far = pod.offset(16, -3);
+    let hatch = hatch(&mut runner, far, &[Order::Name(coal)]);
+    lay(&mut runner, far.offset(0, -1), Way::Up, 4);
+    assert_eq!(collect(&mut runner, far.offset(0, -4), 120), []);
+
+    // Out of the pod to the right, and then up. A drag stays on its line.
+    give(&mut runner, "duct", 30);
+    hold(&mut runner, Held::Duct);
+    drag(
+        &mut runner,
+        Act::Dig,
+        &[pod.offset(5, 1), pod.offset(9, 2), pod.offset(16, 4)],
+    );
+    let ducts = &runner.game.base.ducts;
+    assert_eq!(ducts.len(), 11, "the pod needs none");
+    assert!((6..=16).all(|x| ducts.has(pod.offset(x, 1))));
+    assert!(!is_joined(&runner, hatch));
+    let corner = pod.offset(16, 1);
+    drag(&mut runner, Act::Dig, &[corner, corner.offset(0, -3)]);
+    assert_eq!(runner.game.base.ducts.len(), 14);
+    assert!(is_joined(&runner, hatch));
+    assert_eq!(runner.game.hold.count(item(&runner, "duct")), 16);
+    assert!(collect(&mut runner, far.offset(0, -4), 300).len() > 9);
+
+    // Conveyors pass before them, and a pickaxe takes those up first.
+    let cross = pod.offset(10, 1);
+    lay(&mut runner, cross.offset(0, -1), Way::Down, 3);
+    hold(
+        &mut runner,
+        Held::Tool(match KIT[0].1 {
+            Held::Tool(tool) => tool,
+            _ => unreachable!("the pickaxe comes first"),
+        }),
+    );
+    place(&mut runner, cross);
+    assert!(!runner.game.base.belts.has(cross) && runner.game.base.ducts.has(cross));
+    assert!(is_joined(&runner, hatch));
+    place(&mut runner, cross);
+    assert!(!runner.game.base.ducts.has(cross) && !is_joined(&runner, hatch));
+    collect(&mut runner, far.offset(0, -4), 200);
+    assert_eq!(collect(&mut runner, far.offset(0, -4), 120), []);
+
+    // It is still cut after a save, and joined again once it is mended.
+    let mut runner = Runner::load(&runner.save().unwrap()).unwrap();
+    assert!(!is_joined(&runner, hatch));
+    hold(&mut runner, Held::Duct);
+    place(&mut runner, cross);
+    assert!(is_joined(&runner, hatch));
+    let mut runner = Runner::load(&runner.save().unwrap()).unwrap();
+    assert!(is_joined(&runner, hatch));
+    assert!(collect(&mut runner, far.offset(0, -4), 300).len() > 9);
+    // The other button takes them up, and not what is before them.
+    lay(&mut runner, cross.offset(0, -1), Way::Down, 3);
+    hold(&mut runner, Held::Duct);
+    drag(&mut runner, Act::Torch, &[cross, corner]);
+    assert_eq!(runner.game.base.ducts.len(), 7);
+    assert!(runner.game.base.belts.has(cross));
+}
+
+#[test]
+fn a_line_goes_from_one_hatch_to_another() {
+    let mut runner = start();
+    let pod = runner.game.base.stations[0].at;
+    let [coal, iron] = ["coal", "iron"].map(|name| item(&runner, name));
+    let first = hatch(
+        &mut runner,
+        pod.offset(6, 0),
+        &[coal, iron].map(Order::Name),
+    );
+    // There are only so many places, and each can be cleared.
+    hold(&mut runner, Held::Nothing);
+    place(&mut runner, pod.offset(6, 0));
+    for _ in 2..LINE {
+        assert_eq!(click(&mut runner, Order::Name(coal)), [Noise::Move]);
+    }
+    assert_eq!(click(&mut runner, Order::Name(coal)), [Noise::Refuse]);
+    for _ in 2..LINE {
+        assert_eq!(click(&mut runner, Order::Cut(2)), [Noise::Move]);
+    }
+    assert_eq!(click(&mut runner, Order::Cut(2)), [Noise::Refuse]);
+    let belt = item(&runner, "belt");
+    assert_eq!(click(&mut runner, Order::Name(belt)), [Noise::Refuse]);
+    press(&mut runner, &[], &[Act::Copy]);
+    click(&mut runner, Order::Close);
+    // The next one placed gets it when there is one, and others by a key.
+    let second = hatch(&mut runner, pod.offset(6, 3), &[]);
+    point(&mut runner, pod.offset(6, 3));
+    assert_eq!(press(&mut runner, &[], &[Act::Paste]), [Noise::Move]);
+    give(&mut runner, "hatch", 1);
+    point(&mut runner, pod.offset(6, 0));
+    press(&mut runner, &[], &[Act::Copy]);
+    assert_eq!(KIT[runner.game.held].1, Held::Machine(Machine::Hatch));
+    place(&mut runner, pod.offset(6, 5));
+    let stations = &runner.game.base.stations;
+    let line = &stations[first].outlet.line;
+    assert_eq!(line, &[Pick::Item(coal), Pick::Item(iron)]);
+    assert_eq!(line, &stations[second].outlet.line);
+    assert_eq!(line, &stations.last().unwrap().outlet.line);
+}
+
+#[test]
+fn a_group_and_items_are_picked_together() {
+    let runner = start();
+    let items = &runner.game.items;
+    let find = |name: &str| items.find(name).unwrap();
+    let names = |filter: &Filter| -> Vec<&str> {
+        let picked = filter.picked(items);
+        picked
+            .map(|id| &*items.get(id).unwrap().name)
+            .collect::<Vec<_>>()
+    };
+    let mut filter = Filter::default();
+    flip(&mut filter, items, find("copper"));
+    flip(&mut filter, items, find("coal"));
+    flip_group(&mut filter, items, Group::Ore);
+    assert_eq!(
+        names(&filter),
+        ["coal", "copper", "iron", "gold", "crystal"]
+    );
+    assert!(!filter.has(find("copper")), "it is part of the group");
+    // Without one of them the others stay.
+    flip(&mut filter, items, find("gold"));
+    assert!(!filter.has_tag("ore"));
+    assert_eq!(names(&filter), ["coal", "copper", "iron", "crystal"]);
+    flip_group(&mut filter, items, Group::Ore);
+    flip_group(&mut filter, items, Group::Ore);
+    assert_eq!(names(&filter), ["coal"]);
+    // Whatever isn't there to be put down is in a group.
+    for (_, item) in items.iter() {
+        let placed = matches!(&*item.name, "charge" | "belt" | "splitter" | "duct")
+            || item.kind.builds.is_some();
+        assert_eq!(item.kind.group.is_none(), placed, "{}", item.name);
+    }
+}
+
+#[test]
+fn groups_sort_and_load() {
+    let mut runner = start();
+    let pod = runner.game.base.stations[0].at;
+    // A splitter that sends ore to the right and everything else down.
+    let at = pod.offset(12, -3);
+    lay(&mut runner, at.offset(-3, 0), Way::Right, 7);
+    lay(&mut runner, at.offset(0, 1), Way::Down, 3);
+    runner.game.base.belts.split(at);
+    let mut sides = Sides::default();
+    sides[Way::Right as usize] = Sort {
+        only: Filter::tag(Group::Ore.tag()),
+        ..Sort::default()
+    };
+    assert!(runner.game.set_sides(at, sides.clone()));
+    let ore = ["copper", "iron", "gold"].map(|name| item(&runner, name));
+    let rest = ["coal", "stone", "iron_bar"].map(|name| item(&runner, name));
+    let mut ends = [Vec::new(), Vec::new()];
+    for tick in 0..900 {
+        let all = [ore, rest].concat();
+        let belts = &mut runner.game.base.belts;
+        belts.put(at.offset(-3, 0), all[tick / 16 % 6]);
+        for (end, to) in ends.iter_mut().zip([at.offset(3, 0), at.offset(0, 3)]) {
+            end.extend(belts.pick(to, |_| true));
+        }
+        wait(&mut runner, 1);
+    }
+    assert!(ends.iter().all(|end| end.len() > 15), "{ends:?}");
+    assert!(ends[0].iter().all(|item| ore.contains(item)));
+    assert!(ends[1].iter().all(|item| rest.contains(item)));
+    // It is the same after a save, group and all.
+    let again = Runner::load(&runner.save().unwrap()).unwrap();
+    assert_eq!(again.game.base.sides(at), Some(sides));
+    assert_eq!(again.game.base.belts, runner.game.base.belts);
+
+    // A loader that takes ore out of storage takes all kinds in turn.
+    for name in ["copper", "iron", "coal"] {
+        store(&mut runner, name, 50);
+    }
+    let game = &mut runner.game;
+    let loader = Station::new(
+        Machine::Loader,
+        pod.offset(6, 4),
+        &game.items,
+        &game.recipes,
+    );
+    game.base.stations.push(Station {
+        way: Way::Right,
+        ..loader
+    });
+    lay(&mut runner, pod.offset(7, 4), Way::Right, 3);
+    hold(&mut runner, Held::Nothing);
+    place(&mut runner, pod.offset(6, 4));
+    assert_eq!(click(&mut runner, Order::Group(Group::Ore)), [Noise::Move]);
+    let got = collect(&mut runner, pod.offset(9, 4), 600);
+    let [copper, iron, _] = ore;
+    assert!(got.len() > 8 && count(&got, copper).abs_diff(count(&got, iron)) <= 1);
+    assert_eq!(count(&got, copper) + count(&got, iron), got.len());
+}
+
+#[test]
+fn a_furnace_can_be_kept_for_ore() {
+    let mut runner = start();
+    let pod = runner.game.base.stations[0].at;
+    let game = &mut runner.game;
+    let furnace = Station::new(
+        Machine::Furnace,
+        pod.offset(10, 4),
+        &game.items,
+        &game.recipes,
+    );
+    game.base.stations.push(furnace);
+    give(&mut runner, "dirt", 8);
+    point(&mut runner, pod.offset(9, 6));
+    press(&mut runner, &[], &[Act::Use]);
+    assert_eq!(runner.game.base.desk.unwrap().station, 1);
+    let dirt = item(&runner, "dirt");
+    assert_eq!(click(&mut runner, Order::Put(dirt)), [Noise::Move]);
+    // The dirt goes to storage.
+    assert_eq!(click(&mut runner, Order::Group(Group::Ore)), [Noise::Move]);
+    assert_eq!(runner.game.stored(dirt), 8);
+    let slot = &runner.game.base.stations[1].store.slots()[IN];
+    let items = &runner.game.items;
+    assert!(slot.takes(items, item(&runner, "iron")) && !slot.takes(items, dirt));
+    assert!(!slot.takes(items, item(&runner, "iron_bar")));
+    // It has no use for fuel in that slot.
+    assert_eq!(
+        click(&mut runner, Order::Group(Group::Fuel)),
+        [Noise::Refuse]
+    );
+    give(&mut runner, "dirt", 8);
+    store(&mut runner, "gold", 8);
+    let loads = runner.game.filling(1);
+    assert!(loads.iter().any(|load| load.item == item(&runner, "gold")));
+    assert!(loads.iter().all(|load| load.item != dirt));
+    assert_eq!(click(&mut runner, Order::Lock(None)), [Noise::Move]);
+}
+
+#[test]
+fn an_older_save_keeps_its_filters() {
+    let mut runner = start();
+    let pod = runner.game.base.stations[0].at;
+    let at = pod.offset(12, -3);
+    let coal = item(&runner, "coal");
+    lay(&mut runner, at.offset(-1, 0), Way::Right, 3);
+    runner.game.base.belts.split(at);
+    let mut sides = Sides::default();
+    sides[Way::Right as usize].only = Filter::items([coal]);
+    runner.game.set_sides(at, sides.clone());
+    let game = &mut runner.game;
+    let loader = Station::new(
+        Machine::Loader,
+        pod.offset(6, 4),
+        &game.items,
+        &game.recipes,
+    );
+    game.base.stations.push(loader);
+    game.base.desk = None;
+    runner.game.base.clip = None;
+    let text = runner.save().unwrap();
+    // Before 0.18 only the belts knew what a splitter sorts, a loader took one
+    // item, and what was copied looked otherwise.
+    let start = text.find(", sorts: ").unwrap();
+    let end = start + text[start..].find(", clip: ").unwrap();
+    let old = text[..start].to_owned() + &text[end..];
+    let copied = ", copied: Some(Splitter(((), (only: [(2)]), (), ())))";
+    let old = old.replacen(", clip: None", copied, 1);
+    let old = old.replacen(
+        "(rule: Any, most: Some(1))",
+        "(rule: Any, filter: Some(Only([(2)])), most: Some(1))",
+        1,
+    );
+    assert!(old.contains(copied) && old.contains("filter: Some(Only"));
+    let game = Runner::load(&old).unwrap().game;
+    assert_eq!(game.base.sides(at), Some(sides));
+    assert_eq!(game.base.stations[1].filter(), Filter::items([coal]));
+    assert_eq!(game.base.clip, None);
+}

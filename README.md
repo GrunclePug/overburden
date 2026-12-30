@@ -6,7 +6,7 @@ A side-on mining game in pixel art, where a robot digs down through ever harder 
 
 ## Overview
 
-Overburden is a 2D mining game for Linux in the spirit of Terraria. A robot lands on a planet in a drop pod with a pickaxe, sells what it digs up, and builds furnaces and better tools to get deeper. It is early: there are worlds of dirt, stone, deepstone and granite, three tools, furnaces, elevators, conveyors and a research station with 16 things to find out. The game is a single binary with its art and data built in. It runs on [Oxel](https://github.com/GrunclePug/oxel), which draws the tiles and light and replays recorded games.
+Overburden is a 2D mining game for Linux in the spirit of Terraria. A robot lands on a planet in a drop pod with a pickaxe, sells what it digs up, and builds furnaces and better tools to get deeper. It is early: there are worlds of dirt, stone, deepstone and granite, three tools, furnaces, elevators, conveyors and a research station with 17 things to find out. The game is a single binary with its art and data built in. It runs on [Oxel](https://github.com/GrunclePug/oxel), which draws the tiles and light and replays recorded games.
 
 ## Features
 
@@ -22,8 +22,11 @@ Overburden is a 2D mining game for Linux in the spirit of Terraria. A robot land
 * **Building**: Click dirt, stone, bricks or ore in your hold and place it as blocks. Machines stand on their edges, so you can dig out the middle and feed them from below.
 * **Conveyors**: Set which way it runs, draw a line from either end, and it carries things up, down and sideways without any power. Draw straight over another line to cross it, and the two don't mix. Whatever it ends at takes what it can use, and an auto drill drops its ore on a conveyor that leads away.
 * **Loaders and splitters**: Loaders lift things between conveyors, machines and storage, so one line of coal can feed a row of furnaces. A splitter shares a conveyor out over several, or joins several into one.
-* **Sorting**: Each side of a splitter can go first, take turns or only take what is left over, and can be kept for the items you name. Lights on the splitter show how it is set.
-* **Copied settings**: Copy how one loader or splitter is set up, place more like it, or paste it onto those that stand already.
+* **Hatches**: Put a hatch against the pod, and conveyors that end there store what they carry, while each one that leads away is filled with the things you line up, in that order. One loop past a row of furnaces and back feeds them all from storage.
+* **Ducts**: Later on, ducts take storage along to hatches anywhere, even down beside the elevator. They run behind everything else, need no power, and only work as long as they are joined to the pod.
+* **Sorting**: Each side of a splitter can go first, take turns or only take what is left over, and can be kept for the things you pick. Lights on the splitter show how it is set.
+* **Groups in every filter**: Loaders, splitters, hatches and furnaces take single items or whole groups of them: ground, ore, fuel, bars and goods.
+* **Copied settings**: Copy how one loader, splitter or hatch is set up, place more like it, or paste it onto those that stand already.
 * **Charging posts**: Burn coal underground to charge the battery far from the pod.
 * **Blasting charges**: Place one, light it and get away. It breaks everything within a few tiles.
 * **Hold**: Everything you dig up has a weight, and what doesn't fit stays on the ground. Dump your dirt to make room.
@@ -75,10 +78,10 @@ An installed game starts with `overburden`.
 | W, S | Climb up or down the wall beside you |
 | Mouse | Aim |
 | W, S in an elevator | Drive it up or down. It stops where you let go |
-| Left button | Dig, or place what is in hand. Hold it to draw a line of blocks or conveyors. The pickaxe takes them up again |
-| Left button with an empty hand | Open the loader or splitter under the pointer |
+| Left button | Dig, or place what is in hand. Hold it to draw a line of blocks, conveyors or ducts. The pickaxe takes them up again |
+| Left button with an empty hand | Open the loader, splitter or hatch under the pointer |
 | Left button on the hold or the toolbar | Take that in hand |
-| Right button or F | Place a torch, or take up conveyors and loaders with one of those in hand |
+| Right button or F | Place a torch, or take up conveyors, loaders, hatches and ducts with one of those in hand |
 | 1, 2, 3 or the wheel | Take the pickaxe, your best mining tool or torches |
 | 4 or the wheel | Take blocks to build with: dirt, or what you last clicked in the hold |
 | 5 to 0 or the wheel | Take what else there is to put down: blasting charges, conveyors and machines, as the toolbar shows them |
@@ -86,8 +89,8 @@ An installed game starts with `overburden`.
 | E | Open the pod or a machine, then the orange button. In a shaft, call the elevator |
 | Ctrl | Switch between smart digging and precise digging, which takes only the block under the pointer |
 | R | The blue button in a window. Outside, turn around the line of conveyors you point at, or turn a loader, a splitter's settings or what is in hand. While you draw a line, turn a corner |
-| C | Copy how the loader or splitter under the pointer is set up, and take one like it in hand if you have any |
-| V | Paste that onto the loader or splitter under the pointer. Hold it to go over many |
+| C | Copy how the loader, splitter or hatch under the pointer is set up, and take one like it in hand if you have any |
+| V | Paste that onto the one of its kind under the pointer. Hold it to go over many |
 | Tab | The pod's next page |
 | X | Dump all the dirt you carry |
 | -, = | Zoom |
@@ -144,7 +147,7 @@ make build      # release build
 make clean      # remove build output
 ```
 
-The rules are in `src/game.rs` and `src/world.rs`, the picture is in `src/scene.rs`, the pod and the machines are in `src/base.rs`, `src/camp.rs`, `src/stores.rs`, `src/lift.rs`, `src/rig.rs`, `src/node.rs`, `src/blocks.rs` and `src/belts.rs`, research is in `src/research.rs`, and the interface is in `src/hud.rs`, `src/windows.rs`, `src/tree.rs`, `src/menu.rs` and `src/panel.rs`. Tiles, layers, items, art and the font are RON files in `assets/`.
+The rules are in `src/game.rs` and `src/world.rs`, the picture is in `src/scene.rs`, the pod and the machines are in `src/base.rs`, `src/camp.rs`, `src/stores.rs`, `src/lift.rs`, `src/rig.rs`, `src/node.rs`, `src/blocks.rs`, `src/belts.rs`, `src/hatch.rs` and `src/setup.rs`, research is in `src/research.rs`, and the interface is in `src/hud.rs`, `src/windows.rs`, `src/tree.rs`, `src/menu.rs` and `src/panel.rs`. Tiles, layers, items, art and the font are RON files in `assets/`.
 
 ### With a local Oxel
 
