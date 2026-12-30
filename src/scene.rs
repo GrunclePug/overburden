@@ -109,6 +109,15 @@ impl MineScene {
         }
     }
 
+    /// Sparks where a tool bounces off a node.
+    fn glance(&mut self, game: &Mine, at: DVec2) {
+        if game.node_at(TilePos::at(at)).is_some() {
+            let back = (game.body.pos - at).normalize_or_zero();
+            let floor = at.y + 1.5;
+            self.smoke.sparks(at + back * 0.55, 5, 8.0, floor);
+        }
+    }
+
     /// Bits of the ground around a blast, thrown out of its middle.
     fn scatter(&mut self, game: &Mine, at: DVec2) {
         for i in 0..28 {
@@ -302,6 +311,26 @@ impl MineScene {
         );
     }
 
+    /// A box around the tile that a tool points at.
+    fn target(&self, game: &Mine, target: TilePos, frame: &mut Frame<'_>) {
+        let color = [1.0, 0.9, 0.5, 0.55];
+        // A node is all one piece.
+        if let Some(node) = game.node_at(target) {
+            self.works.draw_target(node, color, frame);
+            return;
+        }
+        let min = target.center() - 0.5;
+        let thin = 0.125;
+        for (at, size) in [
+            ((0.0, 0.0), (1.0, thin)),
+            ((0.0, 1.0 - thin), (1.0, thin)),
+            ((0.0, thin), (thin, 1.0 - 2.0 * thin)),
+            ((1.0 - thin, thin), (thin, 1.0 - 2.0 * thin)),
+        ] {
+            frame.rect(min + DVec2::from(at), DVec2::from(size), color, 0.0);
+        }
+    }
+
     /// What is in hand, held towards the pointer.
     fn tool(&self, game: &Mine, alpha: f64, frame: &mut Frame<'_>) {
         let digging = game.digging;
@@ -417,7 +446,7 @@ impl Scene for MineScene {
             pod: Pod::new(art)?,
             furnaces: Furnaces::new(art)?,
             elevators: Elevators::new(art)?,
-            works: Works::new(art, pieces)?,
+            works: Works::new(art, game, pieces)?,
             rng: Rng::new(sim.seed()),
             tick: 0,
             camera: [camera; 2],
@@ -456,6 +485,7 @@ impl Scene for MineScene {
                 Noise::Dump => self.throw(event.at, event.kind, 60, 9.0),
                 Noise::Land => self.throw(event.at, event.kind, 46, 15.0),
                 Noise::Blast => self.scatter(game, event.at),
+                Noise::TooHard => self.glance(game, event.at),
                 _ => {}
             }
         }
@@ -483,7 +513,14 @@ impl Scene for MineScene {
         self.pod.tick(game, &mut self.smoke);
         self.furnaces.tick(game, &mut self.smoke);
         self.elevators.tick(game, &mut self.smoke);
-        self.works.tick(game, &mut self.smoke);
+        let hand = match KIT[game.held].1 {
+            Held::Machine(machine) if carries(game, machine) => Some(machine),
+            _ => None,
+        };
+        self.works.tick(game, hand, &mut self.smoke);
+        for (at, kind, count) in self.works.chips() {
+            self.throw(at, kind, count, 7.0);
+        }
         self.jolt = [self.jolt[1], self.works.jolt(game)];
         self.board.tick(game);
     }
@@ -533,6 +570,7 @@ impl Scene for MineScene {
         self.smoke.draw_behind(frame, alpha);
         self.pod.draw_brakes(game, alpha, frame);
         frame.tiles(grid, tiles);
+        self.works.draw_nodes(game, frame);
         Self::edges(frame);
         self.elevators.draw(game, alpha, frame);
         self.furnaces.draw(game, frame);
@@ -540,17 +578,7 @@ impl Scene for MineScene {
         self.pod.draw(game, alpha, frame);
         frame.cracks(&game.digs, grid, tiles, &self.cracks);
         if let Some(target) = game.target.filter(|_| !game.landing()) {
-            let min = target.center() - 0.5;
-            let color = [1.0, 0.9, 0.5, 0.55];
-            let thin = 0.125;
-            for (at, size) in [
-                ((0.0, 0.0), (1.0, thin)),
-                ((0.0, 1.0 - thin), (1.0, thin)),
-                ((0.0, thin), (thin, 1.0 - 2.0 * thin)),
-                ((1.0 - thin, thin), (thin, 1.0 - 2.0 * thin)),
-            ] {
-                frame.rect(min + DVec2::from(at), DVec2::from(size), color, 0.0);
-            }
+            self.target(game, target, frame);
         }
         // What placing would add, half there.
         match KIT[game.held].1 {

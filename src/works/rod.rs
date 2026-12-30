@@ -1,149 +1,63 @@
-//! The boring rod of an auto drill: it leaves the ground below the machine
-//! straight down and bends towards the tile it digs at.
+//! The boring rod of an auto drill, which goes straight down into a node.
 
-use oxel_2d::glam::{DVec2, IVec2};
+use oxel_2d::glam::{DVec2, Vec2};
 use oxel_2d::{Frame, srgb_rgb};
 
-use crate::smoke::PIXEL;
+use crate::smoke::{PIXEL, dot};
 
 /// How much of the way left the tip goes in a tick, and the least it goes, in
 /// tiles.
-const SHARE: f64 = 0.16;
-const LEAST: f64 = 0.05;
-/// Pixels of the rod from one joint to the next, and between the marks that
-/// show it turn.
-const JOINT: usize = 15;
-const MARK: usize = 5;
+const SHARE: f64 = 0.12;
+const LEAST: f64 = 0.012;
+/// Pixels from one turn of its thread to the next.
+const THREAD: u64 = 4;
 
-/// A piece of the picture of a rod: its corner and size in pixels, and which
-/// of the colours it has.
-type Piece = (IVec2, IVec2, usize);
-
-/// A rod, in tiles from where it enters the ground.
+/// A rod, by how deep its tip is, in tiles from where it enters the ground.
 pub struct Rod {
-    pub tip: DVec2,
-    /// The way that the tip points.
-    pub way: DVec2,
-    /// Every pixel it runs through, from the machine to the tip.
-    path: Vec<IVec2>,
-    pieces: Vec<Piece>,
+    pub deep: f64,
 }
 
-/// What `rgb` is in numbers, as the paint of a rod.
-const PAINT: [[u8; 3]; 6] = [
-    [0x1c, 0x1a, 0x28],
-    [0x5a, 0x63, 0x76],
-    [0xa8, 0xb3, 0xc2],
-    [0xa1, 0x4a, 0x1c],
-    [0xf7, 0xa6, 0x4c],
-    [0x2e, 0x33, 0x44],
-];
-
 impl Rod {
-    pub fn new(tip: DVec2) -> Self {
-        let mut rod = Self {
-            tip,
-            way: DVec2::Y,
-            path: Vec::new(),
-            pieces: Vec::new(),
-        };
-        rod.lay();
-        rod
-    }
-
     /// Whether any of it is out.
     pub fn out(&self) -> bool {
-        self.path.len() > 3
+        self.deep > 0.3
     }
 
-    /// Moves the tip a tick's worth towards `to`. Without that the rod is
-    /// pulled back in.
-    pub fn reach(&mut self, to: Option<DVec2>) {
-        let left = to.unwrap_or(DVec2::ZERO) - self.tip;
-        let long = left.length();
-        if long == 0.0 {
-            return;
-        }
-        let step = (long * SHARE).max(LEAST).min(long);
-        self.tip += left * (step / long);
-        self.lay();
+    /// Moves the tip a tick's worth towards this depth.
+    pub fn reach(&mut self, to: f64) {
+        let left = to - self.deep;
+        let step = (left.abs() * SHARE).max(LEAST).min(left.abs());
+        self.deep += step * left.signum();
     }
 
-    /// Finds the pixels it runs through, and puts its picture together.
-    fn lay(&mut self) {
-        // To something right above, it goes around the machine.
-        let over = (-self.tip.y / 4.0).clamp(0.0, 1.0);
-        let around = 7.5 * over * (1.0 - self.tip.x.abs() / 6.0).max(0.0);
-        let bend = DVec2::new(around, (self.tip.length() * 0.42).clamp(0.4, 4.0));
-        let at = |t: f64| bend * (2.0 * t * (1.0 - t)) + self.tip * (t * t);
-        self.way = (self.tip - bend).normalize_or(DVec2::Y);
-        self.path.clear();
-        let long = bend.length() + (self.tip - bend).length();
-        let steps = ((long / PIXEL * 1.6) as u32).max(1);
-        for i in 0..=steps {
-            let pixel = (at(f64::from(i) / f64::from(steps)) / PIXEL)
-                .floor()
-                .as_ivec2();
-            if self.path.last() != Some(&pixel) {
-                self.path.push(pixel);
-            }
-        }
-        self.pieces.clear();
-        // The dark casing, its steel, and the light along its edge.
-        for (grow, wide, paint) in [(-1, 4, 0), (0, 2, 1), (0, 1, 2)] {
-            for (from, to) in runs(&self.path) {
-                let (min, max) = (from.min(to), from.max(to));
-                let size = max - min + IVec2::splat(wide);
-                self.pieces.push((min + IVec2::splat(grow), size, paint));
-            }
-        }
-        for &pixel in self.path.iter().skip(JOINT).step_by(JOINT) {
-            for (grow, wide, paint) in [(-2, 6, 0), (-1, 4, 3), (-1, 2, 4)] {
-                self.pieces
-                    .push((pixel + IVec2::splat(grow), IVec2::splat(wide), paint));
-            }
-        }
-    }
-
-    /// Draws it from `mouth`, where it enters the ground. `turned` counts up
-    /// while it turns.
+    /// Draws it from `mouth`, where it enters the ground, in the hole it has
+    /// made. `turned` counts up while it turns.
     pub fn draw(&self, mouth: DVec2, turned: u64, frame: &mut Frame<'_>) {
         if !self.out() {
             return;
         }
-        // It is seen in the dark, a little.
-        let lit = 0.75;
-        let paint = PAINT.map(|[r, g, b]| srgb_rgb(r, g, b));
-        for &(min, size, color) in &self.pieces {
-            let min = mouth + min.as_dvec2() * PIXEL;
-            frame.rect(min, size.as_dvec2() * PIXEL, paint[color], lit);
-        }
-        let first = (turned / 2 % MARK as u64) as usize;
-        for (i, pixel) in self.path.iter().enumerate().skip(first).step_by(MARK) {
-            // Not over a joint.
-            if (i + 2) % JOINT > 4 || i < JOINT - 2 {
-                let min = mouth + pixel.as_dvec2() * PIXEL;
-                frame.rect(min, DVec2::splat(PIXEL * 2.0), paint[5], lit);
+        let deep = (self.deep / PIXEL).round();
+        let mut part = |x: f64, top: f64, wide: f64, long: f64, color: [f32; 4]| {
+            let mid = mouth + DVec2::new(x, top + long / 2.0) * PIXEL;
+            dot(frame, mid, Vec2::new(wide as f32, long as f32), color);
+        };
+        let hole = srgb_rgb(0x0c, 0x0a, 0x12);
+        part(0.0, -1.0, 8.0, deep + 1.0, hole);
+        part(0.0, deep, 6.0, 3.0, hole);
+        // The dark casing, its steel, and the light along its edge.
+        part(0.0, -2.0, 4.0, deep + 2.0, srgb_rgb(0x1c, 0x1a, 0x28));
+        part(0.0, -2.0, 2.0, deep + 2.0, srgb_rgb(0x6d, 0x78, 0x8c));
+        part(-0.5, -2.0, 1.0, deep + 2.0, srgb_rgb(0xb9, 0xc4, 0xd0));
+        // Its thread runs down as it turns.
+        let first = (turned / 3 % THREAD) as f64 - 2.0;
+        for i in 0..=(deep as u64 / THREAD) {
+            let y = first + (i * THREAD) as f64;
+            if y < deep {
+                part(-0.5, y, 1.0, 1.0, srgb_rgb(0x2e, 0x33, 0x44));
+                part(0.5, y + 1.0, 1.0, 1.0, srgb_rgb(0x2e, 0x33, 0x44));
             }
         }
     }
-}
-
-/// The straight runs of a line of pixels, by their ends.
-fn runs(path: &[IVec2]) -> Vec<(IVec2, IVec2)> {
-    let mut runs: Vec<(IVec2, IVec2)> = Vec::new();
-    for &pixel in path {
-        match runs.last_mut() {
-            Some((from, to))
-                if (from.x == pixel.x && to.x == pixel.x)
-                    || (from.y == pixel.y && to.y == pixel.y) =>
-            {
-                *to = pixel;
-            }
-            _ => runs.push((pixel, pixel)),
-        }
-    }
-    runs
 }
 
 #[cfg(test)]
@@ -152,31 +66,19 @@ mod tests {
 
     #[test]
     fn a_rod_eases_to_its_goal_and_back_in() {
-        let mut rod = Rod::new(DVec2::ZERO);
+        let mut rod = Rod { deep: 0.0 };
         assert!(!rod.out());
-        let goal = DVec2::new(-7.0, 5.5);
-        let mut last = rod.tip;
+        let mut last = rod.deep;
         for _ in 0..80 {
-            rod.reach(Some(goal));
-            assert!(rod.tip.distance(last) < 2.0, "it doesn't jump");
-            last = rod.tip;
+            rod.reach(1.2);
+            assert!(rod.deep >= last && rod.deep < last + 0.2, "it doesn't jump");
+            last = rod.deep;
         }
-        assert_eq!(rod.tip, goal);
+        assert_eq!(rod.deep, 1.2);
         assert!(rod.out());
         for _ in 0..80 {
-            rod.reach(None);
+            rod.reach(0.0);
         }
-        assert!(!rod.out());
-    }
-
-    #[test]
-    fn a_rod_is_drawn_without_gaps() {
-        for goal in [(0.0, 9.0), (-9.0, -3.0), (6.0, 6.0), (15.5, 1.0)] {
-            let rod = Rod::new(DVec2::from(goal));
-            for pair in rod.path.windows(2) {
-                let step = (pair[1] - pair[0]).abs();
-                assert!(step.max_element() <= 1, "{goal:?}: {pair:?}");
-            }
-        }
+        assert_eq!(rod.deep, 0.0);
     }
 }

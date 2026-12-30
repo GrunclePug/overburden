@@ -1,21 +1,24 @@
-//! What research stations, auto drills, charging posts and blasting charges
-//! look like.
+//! What research stations, auto drills and the nodes below them, charging posts
+//! and blasting charges look like.
 
 mod boom;
+mod heart;
 mod rod;
 
 use oxel_2d::glam::{DVec2, Vec2};
 use oxel_2d::{Art, Frame, Sprite, SpriteId, srgb_rgb};
 use oxel_core::libm;
-use oxel_tiles::{Lamp, Noise as Dice, TilePos};
+use oxel_tiles::{Kind, Lamp, Noise as Dice, TilePos};
 
 use overburden::base::{Machine, Station};
 use overburden::blast::Charge;
 use overburden::game::{Mine, Noise};
+use overburden::node::Node;
 use overburden::rig::{Bore, TANK};
 
 use crate::smoke::{PIXEL, Smoke, Stuff, dot};
 use boom::{Boom, ring};
+use heart::Hearts;
 use rod::Rod;
 
 /// How far a blast shakes the picture, in tiles. Players can turn it off.
@@ -26,6 +29,15 @@ const STUDIED: u32 = 150;
 const NEXT: u32 = 84;
 /// Ticks a picture of the dish stays.
 const DISH: u64 = 26;
+/// Ticks that a piece takes from the node up into the auto drill at most. That
+/// swallows it in a third of the time.
+const LIFT: u32 = 42;
+/// How deep the bit of an auto drill is in the node, in tiles: at first, and how
+/// much deeper it goes for a piece.
+const BITE: f64 = 0.6;
+const DEEPER: f64 = 0.6;
+/// Ticks that corners take to close around a node.
+const CLOSE: f64 = 12.0;
 /// How far from the robot smoke and sparks are worth it, in tiles.
 const SEEN: DVec2 = DVec2::new(48.0, 32.0);
 
@@ -74,6 +86,29 @@ struct Look {
     studied: u32,
     /// The colour of the sample in the glass.
     sample: usize,
+    /// How far an auto drill was with a piece a tick ago, and the ticks since
+    /// the last one was loose.
+    done: u32,
+    lift: u32,
+    /// Ticks that one takes on its way up, and which item it is.
+    way: u32,
+    piece: usize,
+}
+
+/// A node that the auto drill in hand would go on.
+struct Snap {
+    at: TilePos,
+    fits: bool,
+    /// Ticks since it was found.
+    age: u32,
+}
+
+impl Snap {
+    /// How much it is there, from 0 to 1. It starts fast.
+    fn near(&self) -> f64 {
+        let left = 1.0 - (f64::from(self.age) / CLOSE).min(1.0);
+        1.0 - left * left * left
+    }
 }
 
 /// The pictures, and what moves in them.
@@ -97,6 +132,11 @@ pub struct Works {
     /// A charge, and the same as it blinks.
     charge: [SpriteId; 2],
     small: [SpriteId; 3],
+    chunk: SpriteId,
+    hearts: Hearts,
+    snap: Option<Snap>,
+    /// Bits that auto drills broke off: where, of which tile and how many.
+    chips: Vec<(DVec2, Kind, u32)>,
     /// A colour for the pieces of each item.
     pieces: Vec<[f32; 4]>,
     /// One for every station, in the same order.
@@ -110,7 +150,7 @@ pub struct Works {
 
 impl Works {
     /// `pieces` holds a colour for every item.
-    pub fn new(art: &Art, pieces: Vec<[f32; 4]>) -> anyhow::Result<Self> {
+    pub fn new(art: &Art, game: &Mine, pieces: Vec<[f32; 4]>) -> anyhow::Result<Self> {
         let one = |name: &str| art.sprite(name);
         Ok(Self {
             lab: one("lab")?,
@@ -145,6 +185,10 @@ impl Works {
             fire: [one("post_fire_a")?, one("post_fire_b")?],
             charge: [one("charge")?, one("charge_lit")?],
             small: [one("lab_small")?, one("rig_small")?, one("post_small")?],
+            chunk: one("chunk")?,
+            hearts: Hearts::new(art, game)?,
+            snap: None,
+            chips: Vec::new(),
             pieces,
             looks: Vec::new(),
             booms: Vec::new(),
@@ -170,9 +214,12 @@ impl Works {
         DVec2::new(libm::sin(beat * 2.1), libm::sin(beat * 2.9 + 1.0)) * strong * JOLT
     }
 
-    /// Follows the game, once after every tick.
-    pub fn tick(&mut self, game: &Mine, smoke: &mut Smoke) {
+    /// Follows the game, once after every tick. `hand` is the machine that the
+    /// robot holds.
+    pub fn tick(&mut self, game: &Mine, hand: Option<Machine>, smoke: &mut Smoke) {
         self.tick += 1;
+        self.snap(game, hand);
+        self.hearts.tick(game, smoke);
         self.looks(game, smoke);
         for boom in &mut self.booms {
             boom.tick(smoke);
@@ -192,6 +239,26 @@ impl Works {
                 smoke.puff(Stuff::Smoke, tip, DVec2::new(0.4, -1.6), 3);
             }
         }
+    }
+
+    /// Hands over what auto drills broke off.
+    pub fn chips(&mut self) -> Vec<(DVec2, Kind, u32)> {
+        std::mem::take(&mut self.chips)
+    }
+
+    /// Finds the node that the auto drill in hand would go on.
+    fn snap(&mut self, game: &Mine, hand: Option<Machine>) {
+        let site = hand.filter(|&machine| machine == Machine::Rig);
+        let site = site.map(|machine| game.site(machine));
+        let found = site.and_then(|(at, fits)| {
+            let node = game.nodes.iter().find(|node| node.seat() == at)?;
+            game.is_bare(node).then_some((node.at, fits))
+        });
+        self.snap = found.map(|(at, fits)| {
+            let last = self.snap.as_ref().filter(|snap| snap.at == at);
+            let age = last.map_or(0, |snap| snap.age.saturating_add(1));
+            Snap { at, fits, age }
+        });
     }
 
     /// Moves everything at the stations.
@@ -221,7 +288,9 @@ impl Works {
                 Machine::Lab => {
                     look.research(game, station, open, found_out && open, smoke);
                 }
-                Machine::Rig => look.drill(game, station, near.then_some(beat), smoke),
+                Machine::Rig => {
+                    look.drill(game, station, near.then_some(beat), smoke, &mut self.chips);
+                }
                 Machine::Post => look.charge(game, station, near.then_some(beat), smoke),
                 Machine::Pod | Machine::Furnace | Machine::Winch => {}
             }
@@ -251,6 +320,7 @@ impl Works {
     }
 
     pub fn lamps(&self, game: &Mine, alpha: f64, lamps: &mut Vec<Lamp>) {
+        self.hearts.lamps(game, self.tick, lamps);
         for (station, look) in self.known(game) {
             let waver = self.waver(f64::from(station.at.x));
             match station.machine {
@@ -268,8 +338,8 @@ impl Works {
                     lamps.push(lamp(signal, shines, look.signal()));
                     if look.rod.out() {
                         let bright = 0.25 + 0.75 * look.power * waver;
-                        let tip = station.foot() + look.rod.tip;
-                        lamps.push(lamp(tip, bright, [1.0, 0.7, 0.38]));
+                        let mouth = station.foot() - DVec2::new(0.0, 0.5);
+                        lamps.push(lamp(mouth, bright, [1.0, 0.7, 0.38]));
                     }
                 }
                 Machine::Post if look.power > 0.02 => {
@@ -291,6 +361,21 @@ impl Works {
         lamps.extend(self.booms.iter().filter_map(|boom| boom.lamp(self.jolts)));
     }
 
+    /// Draws the nodes over the ground.
+    pub fn draw_nodes(&self, game: &Mine, frame: &mut Frame<'_>) {
+        let lit = self.snap.as_ref().map(|snap| {
+            let beat = f64::from(snap.age) * 0.11;
+            let more = snap.near() * (0.72 + 0.28 * libm::cos(beat));
+            (snap.at, if snap.fits { more } else { more * 0.4 } as f32)
+        });
+        self.hearts.draw(game, self.tick, lit, frame);
+    }
+
+    /// Draws corners around a node that a tool points at.
+    pub fn draw_target(&self, node: &Node, color: [f32; 4], frame: &mut Frame<'_>) {
+        Hearts::frame(node, 1.0, color, frame);
+    }
+
     /// Draws them behind the robot.
     pub fn draw(&self, game: &Mine, alpha: f64, frame: &mut Frame<'_>) {
         let (first, last) = frame.view.tiles();
@@ -303,12 +388,6 @@ impl Works {
                 && at.y + h + m >= first.y
                 && at.y - m <= last.y
         };
-        for (station, look) in self.known(game) {
-            let rig = station.machine == Machine::Rig;
-            if rig && look.rod.out() && shown(station, look.rod.tip.length() as i32 + 3) {
-                self.rod(station, look, frame);
-            }
-        }
         for (station, look) in self.known(game) {
             if !shown(station, 2) {
                 continue;
@@ -567,19 +646,31 @@ impl Works {
         }
     }
 
+    /// The rod in the node, and the bit at the end of it.
     fn rod(&self, station: &Station, look: &Look, frame: &mut Frame<'_>) {
+        if !look.rod.out() {
+            return;
+        }
         let foot = station.foot();
         look.rod.draw(foot, look.turned, frame);
         let shiver = if look.power > 0.5 && look.turned / 2 % 2 == 1 {
-            look.rod.way * PIXEL
+            PIXEL
         } else {
-            DVec2::ZERO
+            0.0
         };
-        let tip = foot + look.rod.tip + shiver;
+        let deep = (look.rod.deep / PIXEL).round() * PIXEL;
+        let tip = foot + DVec2::new(0.0, deep + shiver);
         let bright = look.power as f32;
         if bright > 0.05 {
-            let size = Vec2::new(6.0, 6.0);
-            halo(frame, tip, size, [1.0, 0.5, 0.15], 0.07 * bright);
+            // The rock around it is hot, and flickers.
+            let hot = bright * (0.35 + 0.3 * self.dice.unit(5, (self.tick / 3) as i32) as f32);
+            for size in [
+                Vec2::new(8.0, 4.0),
+                Vec2::new(4.0, 8.0),
+                Vec2::new(6.0, 6.0),
+            ] {
+                dot(frame, tip, size, [0.95, 0.36, 0.08, 0.6 * hot]);
+            }
         }
         let bit = self.bit[(look.turned / 2 % 3) as usize];
         let how = Sprite {
@@ -589,17 +680,53 @@ impl Works {
         frame.sprite(bit, tip, how);
     }
 
+    /// The piece that comes up from the node into the auto drill.
+    fn piece(&self, station: &Station, look: &Look, frame: &mut Frame<'_>) {
+        if look.lift >= look.way {
+            return;
+        }
+        let t = f64::from(look.lift) / f64::from(look.way);
+        let (from, to) = (station.foot().y + BITE, part(station, 0.0, 17.0).y);
+        // It comes loose, and then it is pulled up faster and faster.
+        let y = from + (to - from) * t * t * (1.6 - 0.6 * t);
+        let sway = libm::sin(f64::from(look.lift) * 0.55) * (1.0 - t);
+        let mid = DVec2::new(station.foot().x + sway * PIXEL, y);
+        let [r, g, b, _] = self.pieces[look.piece];
+        // A dark line around it, to tell it from the same ore behind it.
+        let dark = srgb_rgb(0x17, 0x14, 0x1f);
+        dot(frame, mid, Vec2::new(8.0, 5.0), dark);
+        dot(frame, mid, Vec2::new(6.0, 7.0), dark);
+        let how = Sprite {
+            tint: [r * 1.25 + 0.04, g * 1.25 + 0.04, b * 1.25 + 0.04, 1.0],
+            lit: 0.0,
+            ..Sprite::default()
+        };
+        frame.sprite(self.chunk, mid, how);
+        if look.lift < 12 {
+            let white = [1.0, 0.98, 0.9, 1.0 - look.lift as f32 / 12.0];
+            let long = 5.0 + look.lift as f32 / 2.0;
+            dot(frame, mid, Vec2::new(long, 1.0), white);
+            dot(frame, mid, Vec2::new(1.0, long), white);
+        }
+    }
+
     fn rig(&self, station: &Station, look: &Look, frame: &mut Frame<'_>) {
         let runs = look.power > 0.3;
-        let shake = if runs && look.turned / 3 % 2 == 1 {
+        // It hops as it swallows a piece.
+        let gulps = (look.way..look.way * 4 / 3).contains(&look.lift);
+        let shake = if gulps {
+            -2.0
+        } else if runs && look.turned / 3 % 2 == 1 {
             -1.0
         } else {
             0.0
         };
         let at = |x: f64, y: f64| part(station, x, y + shake);
         let still = Sprite::default();
+        self.rod(station, look, frame);
         let auger = self.auger[(look.turned / 3 % 4) as usize];
         frame.sprite(auger, part(station, 12.0, 25.5), still);
+        self.piece(station, look, frame);
         frame.sprite(self.rig, station.middle(), still);
         if shake != 0.0 {
             frame.sprite(self.engine, at(12.0, 10.5), still);
@@ -808,6 +935,19 @@ impl Works {
             ..Sprite::default()
         };
         let mid = station.middle();
+        let snap = self.snap.as_ref();
+        if let Some((snap, node)) = snap.and_then(|snap| Some((snap, game.node_at(snap.at)?))) {
+            // Corners close around the node, and then they breathe.
+            let breath = 0.5 - 0.5 * libm::cos(f64::from(snap.age) * 0.11);
+            let wide = 2.0 + 9.0 * (1.0 - snap.near()) + breath * 1.6;
+            let [r, g, b] = if snap.fits {
+                [1.0, 0.9, 0.5]
+            } else {
+                [1.0, 0.3, 0.22]
+            };
+            let color = [r, g, b, snap.near() as f32];
+            Hearts::frame(node, wide, color, frame);
+        }
         match machine {
             Machine::Lab => {
                 frame.sprite(self.lab, mid, how);
@@ -815,9 +955,12 @@ impl Works {
                 frame.sprite(self.arm, part(&station, 28.5, 8.5), how);
             }
             Machine::Rig => {
-                frame.sprite(self.auger[0], part(&station, 12.0, 25.5), how);
-                frame.sprite(self.rig, mid, how);
-                frame.sprite(self.wheel[0], part(&station, 7.0, 15.0), how);
+                // It drops onto the node.
+                let high = self.snap.as_ref().map_or(0.0, |snap| 1.0 - snap.near());
+                let up = DVec2::new(0.0, libm::floor(high * 7.0) * PIXEL);
+                frame.sprite(self.auger[0], part(&station, 12.0, 25.5) - up, how);
+                frame.sprite(self.rig, mid - up, how);
+                frame.sprite(self.wheel[0], part(&station, 7.0, 15.0) - up, how);
             }
             Machine::Post => frame.sprite(self.post, mid, how),
             Machine::Pod | Machine::Furnace | Machine::Winch => {}
@@ -859,15 +1002,19 @@ impl Look {
     fn new(station: &Station, placed: bool) -> Self {
         // One in a world that was just loaded may be at work already.
         let works = station.machine == Machine::Rig && station.works();
-        let tip = if works && !placed { BITE } else { DVec2::ZERO };
+        let deep = if works && !placed { BITE } else { 0.0 };
         Self {
             at: station.at,
             power: if station.works() && !placed { 1.0 } else { 0.0 },
             turned: 0,
             bore: Bore::Digging,
-            rod: Rod::new(tip),
+            rod: Rod { deep },
             studied: STUDIED,
             sample: 0,
+            done: station.done,
+            lift: 2 * LIFT,
+            way: LIFT,
+            piece: 0,
         }
     }
 
@@ -922,11 +1069,32 @@ impl Look {
     }
 
     /// `beat` counts the ticks if it is near enough to be seen.
-    fn drill(&mut self, game: &Mine, station: &Station, beat: Option<u64>, smoke: &mut Smoke) {
+    fn drill(
+        &mut self,
+        game: &Mine,
+        station: &Station,
+        beat: Option<u64>,
+        smoke: &mut Smoke,
+        chips: &mut Vec<(DVec2, Kind, u32)>,
+    ) {
         let works = station.works();
         self.runs(works);
         self.bore = game.bore(station);
-        self.rod.reach((self.bore != Bore::Hard).then_some(BITE));
+        self.lift = (self.lift + 1).min(2 * LIFT);
+        // The bit goes deeper with every piece, and comes up with it.
+        let mut goal = 0.0;
+        if let Some((item, ticks)) = game.yields(station) {
+            if station.done < self.done && station.done > 0 {
+                self.lift = 0;
+                // A fast one is done with it before the next is loose.
+                self.way = LIFT.min(ticks * 2 / 3);
+                self.piece = item.0 as usize;
+            }
+            let part = f64::from(station.done) / f64::from(ticks);
+            goal = BITE + DEEPER * if self.lift < self.way / 2 { 0.0 } else { part };
+        }
+        self.done = station.done;
+        self.rod.reach(goal);
         let Some(beat) = beat.filter(|_| works) else {
             return;
         };
@@ -935,20 +1103,26 @@ impl Look {
             let size = if beat.is_multiple_of(2) { 1 } else { 2 };
             smoke.puff(Stuff::Smoke, part(station, 18.5, 2.0), rise, size);
         }
-        let tip = station.foot() + self.rod.tip + self.rod.way * 0.4;
-        if beat.is_multiple_of(7) {
-            smoke.sparks(tip, 1, 6.0, tip.y + 0.8);
+        // Bits of the ore fly out of the hole.
+        let mouth = station.foot() - DVec2::new(0.0, 0.2);
+        if let Some(node) = game.node_under(station) {
+            if self.lift == 0 {
+                chips.push((mouth, node.ore, 9));
+            } else if beat.is_multiple_of(8) {
+                chips.push((mouth, node.ore, 1));
+            }
         }
-        if beat.is_multiple_of(23) {
-            let aside = DVec2::new(smoke.spread(), smoke.spread());
-            let back = aside * 2.5 - self.rod.way * 3.0;
-            smoke.puff(Stuff::Dust, tip + aside * 0.4, back, 3);
+        if beat.is_multiple_of(11) {
+            smoke.sparks(mouth, 1, 5.0, station.foot().y);
         }
-        // The auger throws up dirt where it goes in.
         if beat.is_multiple_of(41) {
             let side = if beat.is_multiple_of(2) { -1.0 } else { 1.0 };
             let foot = station.foot() + DVec2::new(side * 0.5, -0.2);
             smoke.puff(Stuff::Dust, foot, DVec2::new(side * 2.0, -0.8), 3);
+        }
+        if self.lift == self.way {
+            let out = DVec2::new(-1.6, -2.6);
+            smoke.puff(Stuff::Steam, part(station, 9.0, 3.0), out, 2);
         }
     }
 
@@ -967,10 +1141,6 @@ impl Look {
         }
     }
 }
-
-/// How far into a node the tip of an auto drill's rod goes, from the machine's
-/// foot.
-const BITE: DVec2 = DVec2::new(0.0, 0.8);
 
 #[cfg(test)]
 mod tests {
