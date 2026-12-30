@@ -13,6 +13,7 @@ mod smoke;
 mod steps;
 mod stock;
 mod widgets;
+mod winch;
 mod windows;
 
 use std::process::ExitCode;

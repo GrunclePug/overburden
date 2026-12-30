@@ -235,6 +235,23 @@ impl Panel<'_> {
         }
     }
 
+    /// A key with an arrow before it for the way that it moves something. It
+    /// is dark if that `goes` no farther.
+    pub fn drive_key(&mut self, [x, y]: [i32; 2], key: &str, up: bool, goes: bool) {
+        let (arrow, cap) = if goes {
+            (GOLD, 0xf3e7cf)
+        } else {
+            (0x6f687a, 0x8d8496)
+        };
+        for (drop, color) in [(1, 0x0e0b14), (0, arrow)] {
+            for i in 0..4 {
+                let down = if up { 4 + i } else { 8 - i };
+                self.rect(x + 3 - i, y + down + drop, 2 * i + 1, 1, color);
+            }
+        }
+        self.key_in(x + 10, y, key, cap);
+    }
+
     /// A small light.
     pub fn lamp(&mut self, x: i32, y: i32, [light, dark]: [u32; 2]) {
         let outline = self.outline();

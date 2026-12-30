@@ -1,5 +1,5 @@
-//! The windows of what stands in the world: the drop pod's three pages and the
-//! furnace. They show the game and send [`Order`]s.
+//! The windows of what stands in the world: the drop pod's three pages, the
+//! furnace and the winch. They show the game and send [`Order`]s.
 
 use oxel_2d::{Art, ArtError, Canvas, Hud, SpriteId};
 use oxel_core::libm;
@@ -14,6 +14,7 @@ use crate::hud::ease;
 use crate::panel::{CREAM, GOLD, Panel, RED, ROW, Row, WHITE, ink, over, places};
 use crate::stock::{Goods, Line, Purse, label, short};
 use crate::widgets::{DIM, Hand, Press, wrap};
+use crate::winch::Winch;
 
 /// Ticks a window takes to settle, and to change its height with its page.
 const SETTLE: f32 = 8.0;
@@ -32,10 +33,14 @@ const STATUS: [i32; 2] = [160, 62];
 /// How wide the pod's window is, and how tall at most.
 const POD: [i32; 2] = [346, 262];
 const FURNACE: [i32; 2] = [330, 168];
+/// As with the pod, there may be more room than the winch needs.
+const WINCH: [i32; 2] = [346, 226];
+/// The least height that its lists need.
+const LOW: i32 = 200;
 /// How far down the pages of the pod's window begin.
 const TOP: i32 = 60;
 /// The room for the buttons below them.
-const FOOT: i32 = 38;
+pub const FOOT: i32 = 38;
 /// The least height the pod's window needs for its lists.
 const LEAST: i32 = 220;
 /// How tall a plan is with the gap below it, and each more line of its text.
@@ -104,10 +109,15 @@ pub type Offer = Result<(Order, String), String>;
 /// So many of an item, in a sentence.
 pub fn count_of(count: &str, label: &str) -> String {
     let name = label.to_lowercase();
-    let thing = [" bar", "brick", "furnace"]
+    let thing = [" bar", "brick", "crystal", "furnace"]
         .iter()
         .any(|end| name.ends_with(end));
-    let end = if thing && count != "1" { "s" } else { "" };
+    let end = match (count, thing) {
+        ("1", _) => "",
+        (_, true) => "s",
+        _ if name.ends_with("winch") => "es",
+        _ => "",
+    };
     format!("{count} {name}{end}")
 }
 
@@ -135,7 +145,12 @@ pub fn give(game: &Mine, goods: &Goods, item: ItemId) -> Option<Offer> {
         } else if pod {
             Err("The pod is full".to_owned())
         } else if station.store.slots().iter().any(takes) {
-            Err("No room for it now".to_owned())
+            let text = if station.machine == Machine::Winch {
+                "It has enough of this"
+            } else {
+                "No room for it now"
+            };
+            Err(text.to_owned())
         } else {
             Err("It doesn't go in here".to_owned())
         }
@@ -143,7 +158,7 @@ pub fn give(game: &Mine, goods: &Goods, item: ItemId) -> Option<Offer> {
 }
 
 /// What a click on an item in a station does.
-fn take(game: &Mine, goods: &Goods, station: &Station, item: ItemId) -> Offer {
+pub fn take(game: &Mine, goods: &Goods, station: &Station, item: ItemId) -> Offer {
     let have = station.store.count(item);
     match game.hold.room(&game.items, &Stack::new(item, 1)) {
         0 => Err("The hold is full".to_owned()),
@@ -255,25 +270,28 @@ fn part(all: usize, most: usize, first: usize) -> std::ops::Range<usize> {
 
 /// The part of a window's bottom that a button takes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Half {
+pub enum Half {
     Left,
     Right,
     Both,
+    /// As [`Half::Both`], for the button that is on the right elsewhere.
+    Whole,
 }
 
 /// What a window shows.
 #[derive(Clone, Copy)]
-struct Sight<'a> {
-    goods: &'a Goods,
-    game: &'a Mine,
-    station: &'a Station,
-    desk: Desk,
+pub struct Sight<'a> {
+    pub goods: &'a Goods,
+    pub game: &'a Mine,
+    pub station: &'a Station,
+    pub desk: Desk,
 }
 
 /// The windows, and what moves in them.
 pub struct Windows {
     pod: SpriteId,
     furnace: SpriteId,
+    winch: (SpriteId, Winch),
     /// The station whose window is open.
     open: Option<(usize, Machine)>,
     /// Ticks since then.
@@ -300,6 +318,7 @@ impl Windows {
         Ok(Self {
             pod: art.sprite("icon_pod")?,
             furnace: art.sprite("icon_furnace")?,
+            winch: (art.sprite("icon_winch")?, Winch::default()),
             open: None,
             age: 0,
             page: Page::Sell,
@@ -334,7 +353,9 @@ impl Windows {
             self.page = desk.page;
             self.before = (desk.page, u32::MAX);
             self.store = counts.map(Line::new).collect();
+            self.winch.1.open(game, station);
         } else {
+            self.winch.1.tick(game, station);
             for (line, count) in self.store.iter_mut().zip(counts) {
                 line.follow(count, 0);
             }
@@ -393,7 +414,8 @@ impl Windows {
     pub fn spot(&self, canvas: [i32; 2], hold: i32) -> Option<Spot> {
         Some(match self.open?.1 {
             Machine::Pod => place(canvas, POD, LEAST, hold),
-            Machine::Furnace | Machine::Winch => place(canvas, FURNACE, FURNACE[1], hold),
+            Machine::Furnace => place(canvas, FURNACE, FURNACE[1], hold),
+            Machine::Winch => place(canvas, WINCH, LOW, hold),
         })
     }
 
@@ -454,12 +476,16 @@ impl Windows {
         };
         let icon = match station.machine {
             Machine::Pod => self.pod,
-            Machine::Furnace | Machine::Winch => self.furnace,
+            Machine::Furnace => self.furnace,
+            Machine::Winch => self.winch.0,
         };
         panel.sprite(icon, x + 10, y + 7);
         panel.text(x + 31, y + 12, station.machine.label(), CREAM);
         panel.groove(x + 8, y + 28, w - 16);
         if station.machine == Machine::Winch {
+            self.winch.1.draw(panel, sight, touch, icon, rect);
+            let aboard = game.base.riding == Some(desk.station);
+            self.pack(panel, touch, [x + w - 30 - esc, y + 6], aboard);
             return;
         }
         if !pod {
@@ -518,7 +544,7 @@ impl Windows {
     }
 
     /// A button for `order` at the bottom.
-    fn button(
+    pub fn button(
         panel: &mut Panel<'_>,
         touch: &mut Touch,
         [x, y, w, h]: [i32; 4],
@@ -527,10 +553,10 @@ impl Windows {
         order: Option<Order>,
     ) {
         let wide = match half {
-            Half::Both => w - 18,
+            Half::Both | Half::Whole => w - 18,
             Half::Left | Half::Right => (w - 28) / 2,
         };
-        let right = half == Half::Right;
+        let right = matches!(half, Half::Right | Half::Whole);
         let at = [
             if right { x + w - 9 - wide } else { x + 9 },
             y + h - 32,
@@ -922,7 +948,7 @@ impl Windows {
             panel.sprite(goods.coin, x + w - 24 - number, y + 111);
             panel.text_to(x + w - 29 - number, y + 111, "Sells for", DIM);
         }
-        self.pack(panel, touch, [x + w - 10, y + 88]);
+        self.pack(panel, touch, [x + w - 10, y + 88], false);
 
         let order = game.hold.stacks().any(|stack| {
             let one = Stack::new(stack.item, 1);
@@ -943,16 +969,20 @@ impl Windows {
         Self::button(panel, touch, rect, Half::Right, text, order);
     }
 
-    /// Packs up the furnace on the second click.
-    fn pack(&mut self, panel: &mut Panel<'_>, touch: &mut Touch, [x, y]: [i32; 2]) {
+    /// Packs up a machine on the second click, unless the robot is `aboard`.
+    fn pack(&mut self, panel: &mut Panel<'_>, touch: &mut Touch, [x, y]: [i32; 2], aboard: bool) {
         let sure = self.sure > 0;
         let text = if sure { "Click again" } else { "Pack up" };
         let wide = panel.canvas().width(text) + 14;
         let near = touch.hand.over([x - wide, y, wide, 19]);
         panel.chip(x, y, text, sure, near);
         if near && !sure {
-            let text = "Take it down with all that is in it";
-            touch.hint = Some((text.to_owned(), false));
+            let text = if aboard {
+                "Get out of the car first"
+            } else {
+                "Take it down with all that is in it"
+            };
+            touch.hint = Some((text.to_owned(), aboard));
         }
         if !touch.hand.clicked {
             return;
@@ -961,7 +991,7 @@ impl Windows {
         self.sure = 0;
         if near && sure {
             touch.order = Some(Order::PackUp);
-        } else if near {
+        } else if near && !aboard {
             self.sure = SURE;
         }
     }
@@ -1058,7 +1088,7 @@ mod tests {
     fn windows_stay_clear_of_the_hold_and_the_hotbar() {
         for canvas in [[560, 320], [560, 400], [640, 360], [700, 320], [860, 360]] {
             for hold in [172, 192, 126, 136].map(|wide| canvas[0] - wide - 8) {
-                for (size, least) in [(POD, LEAST), (FURNACE, FURNACE[1])] {
+                for (size, least) in [(POD, LEAST), (FURNACE, FURNACE[1]), (WINCH, LOW)] {
                     let spot = place(canvas, size, least, hold);
                     let at = format!("{canvas:?} {hold} {size:?} {spot:?}");
                     assert!(spot.x >= LEFT && spot.y >= 8, "{at}");
@@ -1102,6 +1132,8 @@ mod tests {
             ("1,200", "Copper bar", "1,200 copper bars"),
             ("12", "Stone", "12 stone"),
             ("2 more", "Brick", "2 more bricks"),
+            ("5", "Crystal", "5 crystals"),
+            ("2", "Winch", "2 winches"),
         ] {
             assert_eq!(count_of(count, label), text);
         }

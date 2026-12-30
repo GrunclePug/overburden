@@ -33,6 +33,7 @@ pub fn color(name: &str) -> u32 {
         "iron_bar" => 0xc9d2dc,
         "gold_bar" => 0xffe070,
         "furnace" => 0x7d889a,
+        "winch" => 0xb87a3c,
         _ => 0x9aa3b2,
     }
 }

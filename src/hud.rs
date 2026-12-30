@@ -5,15 +5,16 @@ use oxel_2d::glam::{DVec2, Vec2};
 use oxel_2d::{Art, ArtError, Canvas, Hud, Keys, SpriteId, View};
 use oxel_core::libm;
 
-use overburden::base::Machine;
+use overburden::base::{Machine, Station};
 use overburden::game::{Act, Held, KIT, Mine, Noise};
 use overburden::items::Item;
+use overburden::lift::{TALL, Trip};
 use overburden::world::HEIGHT;
 
 use crate::options::Options;
 use crate::panel::{CREAM, GOLD, LOOKS, Panel, RED, ROW, Slot, Stuff, WHITE, places, rows_height};
 use crate::scene::MineScene;
-use crate::steps::{self, Step};
+use crate::steps::{self, Known, Step};
 pub use crate::stock::color;
 use crate::stock::{Goods, Line, Purse, label};
 use crate::widgets::{Hand, wrap};
@@ -40,6 +41,8 @@ const NEWS: u32 = 240;
 const ARRIVAL: f32 = 34.0;
 /// Ticks a prompt takes to unfold.
 const PROMPT: f32 = 9.0;
+/// Ticks a car stands still before the keys that drive it show.
+const SETTLED: u32 = 14;
 /// How long a step's tip shows, and after how long it comes back, in ticks.
 const TIP: [u32; 2] = [40 * 60, 100 * 60];
 /// How long each of two tips shows that take turns, in ticks.
@@ -56,6 +59,64 @@ struct Flight {
     item: usize,
     from: DVec2,
     age: u32,
+}
+
+/// What is in reach of the robot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Near {
+    /// A station whose window Use opens.
+    Station(usize),
+    /// A winch whose car Use calls.
+    Shaft(usize),
+    /// A winch whose car is on its way to the robot.
+    Coming(usize),
+}
+
+impl Near {
+    fn of(game: &Mine) -> Option<Self> {
+        if game.base.desk.is_some() || carried(game) {
+            return None;
+        }
+        if let Some(station) = game.nearby() {
+            return Some(Self::Station(station));
+        }
+        let winch = game.callable()?;
+        if let Some(Trip::Here(_)) = game.trip(winch) {
+            return Some(Self::Shaft(winch));
+        }
+        let lift = game.base.stations.get(winch)?.lift?;
+        lift.to.map(|_| Self::Coming(winch))
+    }
+}
+
+/// The winch whose car the robot is in.
+fn ride(game: &Mine) -> Option<&Station> {
+    game.base.stations.get(game.base.riding?)
+}
+
+/// Whether the robot is in a car that is going somewhere.
+fn carried(game: &Mine) -> bool {
+    let lift = ride(game).and_then(|station| station.lift);
+    lift.is_some_and(|lift| lift.vel != 0.0 || lift.to.is_some())
+}
+
+/// Where a station's prompt stands: over it, or over the car of a winch if the
+/// robot is at that and not at the winch itself.
+fn sign(station: &Station, robot: DVec2) -> DVec2 {
+    let over = DVec2::new(station.middle().x, f64::from(station.at.y) - 0.5);
+    let Some(car) = station.car(1.0) else {
+        return over;
+    };
+    let tall = f64::from(TALL);
+    let near = |place: DVec2| place.distance_squared(robot);
+    let middle = car - DVec2::new(0.0, tall / 2.0);
+    // At the top the car is in the winch's frame.
+    let below = car.y - tall >= station.foot().y - 1.0;
+    if below && near(middle) < near(station.middle()) {
+        car - DVec2::new(0.0, tall + 0.5)
+    } else {
+        over
+    }
 }
 
 /// The interface.
@@ -82,13 +143,16 @@ pub struct Board {
     moved: u32,
     /// The layers reached, and ticks since the last one.
     reached: (usize, u32),
-    dug: bool,
+    /// What the player has shown to know already.
+    known: Known,
+    /// Ticks since the robot stands still in a winch's car.
+    aboard: u32,
     /// Ticks since the robot got out of its pod.
     out: u32,
     /// How far the hold has widened for prices, from 0 to 1.
     prices: f32,
-    /// The station in reach that has no window open, and ticks since then.
-    near: Option<(usize, u32)>,
+    /// What is in reach while no window is open, and ticks since then.
+    near: Option<(Near, u32)>,
     /// What to do next, and ticks since that came up.
     step: (Option<Step>, u32),
     /// Whether the menu is over it, which has the mouse.
@@ -128,7 +192,8 @@ impl Board {
             glad: 0,
             moved: 0,
             reached: (reached(game), NEWS),
-            dug: false,
+            known: Known::default(),
+            aboard: 0,
             out: if game.landing() { 0 } else { u32::MAX },
             prices: 0.0,
             near: None,
@@ -156,13 +221,18 @@ impl Board {
         self.purse.follow(game.money);
         let by = if self.windows.sells() { 0.125 } else { -0.125 };
         self.prices = (self.prices + by).clamp(0.0, 1.0);
-        let near = game.nearby().filter(|_| game.base.desk.is_none());
-        self.near = near.map(|station| match self.near {
-            Some((before, ticks)) if before == station => (station, ticks.saturating_add(1)),
-            _ => (station, 0),
+        self.near = Near::of(game).map(|near| match self.near {
+            Some((before, ticks)) if before == near => (near, ticks.saturating_add(1)),
+            _ => (near, 0),
         });
-        self.dug |= !game.hold.is_empty() || game.deepest > 4;
-        let step = steps::next(game, self.dug);
+        self.aboard = if game.base.riding.is_none() || carried(game) {
+            0
+        } else {
+            self.aboard.saturating_add(1)
+        };
+        self.known.dug |= !game.hold.is_empty() || game.deepest > 4;
+        self.known.rode |= carried(game);
+        let step = steps::next(game, self.known);
         self.windows.lead = match step {
             Some(Step::Turn(page)) if self.goods.options.tips => Some(page),
             _ => None,
@@ -303,24 +373,59 @@ impl Board {
         wide + (more * ease(prices)).round() as i32
     }
 
-    /// What Use does at the station in reach.
+    /// What Use does here.
     fn prompt(&self, panel: &mut Panel<'_>, game: &Mine, view: View) {
-        let Some((station, ticks)) = self.near else {
+        self.drive_keys(panel, game, view);
+        let Some((near, ticks)) = self.near else {
             return;
         };
-        let Some(station) = game.base.stations.get(station) else {
+        let key = self.goods.key(Act::Use);
+        let head = game.body.pos - DVec2::new(0.0, OVERHEAD - 0.4);
+        let (at, key, name) = match near {
+            Near::Station(station) => {
+                let Some(station) = game.base.stations.get(station) else {
+                    return;
+                };
+                // The roof is open for a rocket that is leaving.
+                if station.machine == Machine::Pod && game.base.rocket.is_some() {
+                    return;
+                }
+                let at = sign(station, game.body.pos);
+                (at, key, station.machine.label())
+            }
+            Near::Shaft(_) => (head, key, "Call the car"),
+            Near::Coming(_) => (head, None, "The car is coming"),
+        };
+        let [x, y] = panel.canvas().at(view.to_screen(at));
+        let part = ease((ticks + 1) as f32 / PROMPT);
+        panel.prompt(x, y.max(24), key.as_deref(), name, part);
+    }
+
+    /// The keys that drive the car, beside it. The one for a way that it can't
+    /// go is dark.
+    fn drive_keys(&self, panel: &mut Panel<'_>, game: &Mine, view: View) {
+        let (Some(station), true) = (ride(game), self.goods.options.tips) else {
             return;
         };
-        // The roof is open for a rocket that is leaving.
-        if station.machine == Machine::Pod && game.base.rocket.is_some() {
+        let (Some(car), Some(lift)) = (station.car(1.0), station.lift) else {
+            return;
+        };
+        if self.aboard < SETTLED {
             return;
         }
-        let top = DVec2::new(station.middle().x, f64::from(station.at.y) - 0.5);
-        let [x, y] = panel.canvas().at(view.to_screen(top));
-        let key = self.goods.key(Act::Use);
-        let part = ease((ticks + 1) as f32 / PROMPT);
-        let name = station.machine.label();
-        panel.prompt(x, y.max(24), key.as_deref(), name, part);
+        let part = ease((self.aboard - SETTLED) as f32 / PROMPT);
+        let beside = car + DVec2::new(2.0, -f64::from(TALL) / 2.0);
+        let [x, y] = panel.canvas().at(view.to_screen(beside));
+        let x = x - ((1.0 - part) * 5.0).round() as i32;
+        let down = lift.y < f64::from(game.bottom(station));
+        for (act, top, up, goes) in [
+            (Act::Up, y - 12, true, lift.y > 0.0),
+            (Act::Down, y + 6, false, down),
+        ] {
+            if let Some(key) = self.goods.key(act) {
+                panel.drive_key([x, top], &key, up, goes);
+            }
+        }
     }
 
     /// The robot, its battery and its money.
@@ -579,7 +684,9 @@ impl Board {
         let [width, height] = panel.canvas().size();
         let kit = &self.goods.kit;
         let wide = kit.len() as i32 * STEP - 4 + 7 + 18;
-        let (x, y) = ((width - wide) / 2, height - 49 + slide);
+        // Clear of a hold that reaches all the way down.
+        let beside = width - self.hold_width(self.prices) - 12 - wide;
+        let (x, y) = (((width - wide) / 2).min(beside), height - 49 + slide);
         panel.frame(x, y, wide, 44);
         let calm = self.full == 0 && !game.low;
         let mut at = x + 9;
@@ -647,7 +754,8 @@ impl Board {
         let step = step.filter(|_| ticks % again < shows);
         let step = step.and_then(|step| step.text(game, &self.goods));
         // Down in a hole it takes turns with the way up.
-        let deep = self.moved < LEARNT && game.depth() > 5;
+        let rides = game.base.riding.is_some();
+        let deep = self.moved < LEARNT && game.depth() > 5 && !rides;
         if deep && (step.is_none() || (self.tick / TURN).is_multiple_of(2)) {
             self.way_up()
         } else {
@@ -711,11 +819,59 @@ impl Board {
         {
             let head = game.body.pos - DVec2::new(0.0, OVERHEAD);
             let [x, y] = panel.canvas().at(view.to_screen(head));
+            // Over a prompt that is there already.
+            let y = match self.near {
+                Some((Near::Station(_), _)) if game.base.riding.is_none() => y,
+                Some(_) if !self.windows.is_open() => y - 24,
+                _ => y,
+            };
             let text = format!("+{count} {}", label(game, id));
             let x = x - panel.canvas().width(&text) / 2;
             // It pops up, and drifts off when nothing follows.
             let rise = 4.0 * ease(ticks as f32 / 8.0) + 8.0 * ease((ticks as f32 - 30.0) / 30.0);
             panel.text(x, y - rise as i32, &text, 0xffffff);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use oxel_core::SimRunner;
+    use oxel_tiles::Kind;
+
+    #[test]
+    fn a_winch_is_named_where_the_robot_is_at_it() {
+        let mut game = SimRunner::<Mine>::new(7).unwrap().game;
+        game.base.landing = 0;
+        game.base.stations.truncate(1);
+        let at = game.base.stations[0].at.offset(30, 2);
+        for x in 1..3 {
+            for y in 0..35 {
+                game.grid.set_front(at.offset(x, y), Kind::AIR);
+            }
+        }
+        game.base.stations.push(Station::winch(at, &game.lengths));
+        let foot = game.base.stations[1].foot();
+        let high = game.body.half.y;
+        // The robot's feet and the car, in tiles below the winch.
+        for (feet, car, near, over) in [
+            (0.0, 0.0, Some(Near::Station(1)), true),
+            (0.0, 20.0, Some(Near::Station(1)), true),
+            (20.0, 20.0, Some(Near::Station(1)), false),
+            (20.0, 0.0, Some(Near::Shaft(1)), true),
+        ] {
+            game.body.pos = foot + DVec2::new(0.0, feet - high);
+            let lift = game.base.stations[1].lift.as_mut().unwrap();
+            (lift.y, lift.prev) = (car, car);
+            assert_eq!(Near::of(&game), near, "{feet} {car}");
+            let place = sign(&game.base.stations[1], game.body.pos);
+            assert_eq!(place.y < foot.y - 5.0, over, "{feet} {car}");
+        }
+        let lift = game.base.stations[1].lift.as_mut().unwrap();
+        lift.to = Some(20.0);
+        assert_eq!(Near::of(&game), Some(Near::Coming(1)));
+        game.base.riding = Some(1);
+        assert_eq!(Near::of(&game), None, "it is on its way");
     }
 }

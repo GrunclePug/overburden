@@ -1,13 +1,15 @@
-//! The first steps: what to do next, until the robot has built its first tool.
+//! The first steps: what to do next, until the robot has built its first tool
+//! and made its first winch longer.
 
+use oxel_inventory::ItemId;
 use oxel_inventory::container::Stack;
 
 use overburden::base::{FUEL, Machine, Page, Station};
-use overburden::game::{Act, KIT, Mine};
+use overburden::game::{Act, Held, KIT, Mine};
 use overburden::items::Product;
 
-use crate::stock::Goods;
-use crate::windows::{State, lacks};
+use crate::stock::{Goods, label};
+use crate::windows::{State, count_of, lacks};
 
 /// Something the player hasn't done yet.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -24,13 +26,29 @@ pub enum Step {
     Build(usize),
     /// Turn to a page of the pod's window.
     Turn(Page),
-    /// Take the furnace in hand.
-    Hold,
+    /// Take a machine in hand.
+    Hold(Machine),
     /// Put it down.
-    Place,
+    Place(Machine),
     /// Fill the furnace.
     Fill,
+    /// Go down in the car of the winch with this number.
+    Ride(usize),
+    /// Make it longer.
+    Extend(usize),
 }
+
+/// What the player has shown to know already.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Known {
+    /// How to dig.
+    pub dug: bool,
+    /// How to drive a car.
+    pub rode: bool,
+}
+
+/// How deep the robot has been, in tiles, when a winch is worth its price.
+const DEEP: i32 = 40;
 
 /// Whether a furnace is waiting for what the robot has with it.
 fn hungry(station: &Station, game: &Mine) -> bool {
@@ -48,67 +66,114 @@ fn hungry(station: &Station, game: &Mine) -> bool {
     has(overburden::base::IN) && has(FUEL) && game.hold.stacks().any(fits)
 }
 
-/// The next step, or `None` once the robot has built its first tool. `dug` is
-/// whether the player has dug anything.
-pub fn next(game: &Mine, dug: bool) -> Option<Step> {
-    let plan = |makes: &dyn Fn(Product) -> bool| {
-        let mut plans = game.plans.iter();
-        plans.position(|plan| makes(plan.makes))
-    };
-    let tool = plan(&|makes| matches!(makes, Product::Tool(_)))?;
-    if game.built(tool) {
-        return None;
+/// What is left to do until a machine stands: build it, take it in hand and put
+/// it down.
+fn raise(game: &Mine, machine: Machine) -> Option<Step> {
+    let kit = game.kit(machine)?;
+    if game.hold.count(kit) > 0 {
+        let held = KIT[game.held].1 == Held::Machine(machine);
+        let step = if held { Step::Place } else { Step::Hold };
+        return Some(step(machine));
     }
-    let open = game.base.opened().map(|station| station.machine);
+    let mut plans = game.plans.iter();
+    let plan = plans.position(|plan| plan.makes == Product::Item(kit))?;
+    Some(pay(game, plan))
+}
+
+/// What is left to do until a plan is built.
+fn pay(game: &Mine, plan: usize) -> Step {
+    let mut takes = game.plans[plan].takes.iter();
+    if game.can_build(plan) {
+        Step::Build(plan)
+    } else if takes.any(|&(item, count)| game.supply(item) < count) {
+        Step::Bring(plan)
+    } else {
+        Step::Earn(plan)
+    }
+}
+
+/// The step itself, or the page that it takes if the pod's window is open. At
+/// that page the button says the rest.
+fn paged(game: &Mine, step: Step) -> Option<Step> {
+    let want = match step {
+        Step::Build(_) => Page::Build,
+        Step::Earn(_) => Page::Sell,
+        _ => return Some(step),
+    };
+    let pod = |station: &&Station| station.machine == Machine::Pod;
+    if game.base.opened().filter(pod).is_none() {
+        return Some(step);
+    }
     let page = game.base.desk.map(|desk| desk.page);
-    let pod = open == Some(Machine::Pod);
-    // Which page it takes, if the pod's window is open at another.
-    let at = |want: Page, step: Step| match page {
-        Some(page) if pod && page != want => Some(Step::Turn(want)),
-        Some(_) if pod => None,
-        _ => Some(step),
-    };
-    let kit = game.kit(Machine::Furnace);
-    let furnace = plan(&|makes| matches!(makes, Product::Item(item) if Some(item) == kit));
-    let placed = |station: &Station| station.machine == Machine::Furnace;
-    let short = |plan: usize| {
-        let mut takes = game.plans[plan].takes.iter();
-        takes.any(|&(item, count)| game.supply(item) < count)
-    };
-    if !game.base.stations.iter().any(placed) {
-        let furnace = furnace?;
-        if kit.is_some_and(|kit| game.hold.count(kit) > 0) {
-            let held = matches!(KIT[game.held].1, overburden::game::Held::Machine(_));
-            return Some(if held { Step::Place } else { Step::Hold });
-        }
-        if game.can_build(furnace) {
-            return at(Page::Build, Step::Build(furnace));
-        }
-        if !dug {
-            return Some(Step::Dig);
-        }
-        let rock = game.strata.get(1).map_or(0, |layer| layer.from);
-        if game.deepest < rock {
-            return Some(Step::Reach(rock));
-        }
-        return if short(furnace) {
-            Some(Step::Bring(furnace))
-        } else {
-            at(Page::Sell, Step::Earn(furnace))
-        };
+    (page != Some(want)).then_some(Step::Turn(want))
+}
+
+/// The next step, or `None` once there is nothing left to show.
+pub fn next(game: &Mine, known: Known) -> Option<Step> {
+    let mut plans = game.plans.iter();
+    let tool = plans.position(|plan| matches!(plan.makes, Product::Tool(_)))?;
+    if game.built(tool) {
+        return winch(game, known);
     }
-    if game.can_build(tool) {
-        return at(Page::Build, Step::Build(tool));
+    let furnaces = |station: &Station| station.machine == Machine::Furnace;
+    if !game.base.stations.iter().any(furnaces) {
+        let step = raise(game, Machine::Furnace)?;
+        if let Step::Bring(_) | Step::Earn(_) = step {
+            if !known.dug {
+                return Some(Step::Dig);
+            }
+            let rock = game.strata.get(1).map_or(0, |layer| layer.from);
+            if game.deepest < rock {
+                return Some(Step::Reach(rock));
+            }
+        }
+        return paged(game, step);
     }
-    if game.base.stations.iter().any(|s| hungry(s, game)) {
+    if !game.can_build(tool) && game.base.stations.iter().any(|s| hungry(s, game)) {
         // Its window says the rest.
+        let open = game.base.opened().map(|station| station.machine);
         return (open != Some(Machine::Furnace)).then_some(Step::Fill);
     }
-    if short(tool) {
-        Some(Step::Bring(tool))
-    } else {
-        at(Page::Sell, Step::Earn(tool))
+    paged(game, pay(game, tool))
+}
+
+/// The steps from the first tool to a winch that goes deeper.
+fn winch(game: &Mine, known: Known) -> Option<Step> {
+    let mut winches = Vec::new();
+    for (index, station) in game.base.stations.iter().enumerate() {
+        winches.extend(station.lift.map(|lift| (index, lift)));
     }
+    let Some(&(first, lift)) = winches.first() else {
+        let step = raise(game, Machine::Winch)?;
+        // Before that the way up is short.
+        let early = !matches!(step, Step::Hold(_) | Step::Place(_)) && game.deepest < DEEP;
+        return if early { None } else { paged(game, step) };
+    };
+    if winches.iter().any(|(_, lift)| lift.length > 0) {
+        return None;
+    }
+    if !known.rode && lift.y == 0.0 {
+        return Some(Step::Ride(first));
+    }
+    // Its window says the rest.
+    let open = game.base.opened().map(|station| station.machine);
+    (open != Some(Machine::Winch)).then_some(Step::Extend(first))
+}
+
+/// What a winch still takes to get longer, and whether the hold has any of it.
+fn wants(game: &Mine, goods: &Goods, index: usize) -> Option<(String, bool)> {
+    let station = game.base.stations.get(index)?;
+    let takes = &game.next_length(station)?.takes;
+    let left = |&(item, count): &(ItemId, u64)| {
+        let more = count.saturating_sub(station.store.count(item));
+        (more > 0).then_some((item, more))
+    };
+    let left: Vec<(ItemId, u64)> = takes.iter().filter_map(left).collect();
+    let carried = left.iter().any(|&(item, _)| game.hold.count(item) > 0);
+    let named = left
+        .iter()
+        .map(|&(item, more)| count_of(&goods.number(more), label(game, item)));
+    Some((named.collect::<Vec<_>>().join(" and "), carried))
 }
 
 impl Step {
@@ -135,6 +200,9 @@ impl Step {
                 let lacks = lacks(game, goods, plan).join(" and ");
                 format!("For the {}: {lacks}", name(plan))
             }
+            Self::Earn(plan) if game.money >= game.plans[plan].coins => {
+                format!("Empty the hold at the pod. The {} needs room.", name(plan))
+            }
             Self::Earn(plan) => {
                 let coins = goods.number(game.plans[plan].coins);
                 format!("Sell at the pod. The {} costs {coins} coins.", name(plan))
@@ -145,12 +213,41 @@ impl Step {
             }
             // The window itself points at the page.
             Self::Turn(_) => return None,
-            Self::Hold => format!("Press {} to take the furnace", goods.key(Act::Furnace)?),
-            Self::Place => {
+            Self::Hold(machine) => {
+                let act = match machine {
+                    Machine::Winch => Act::Winch,
+                    _ => Act::Furnace,
+                };
+                let name = machine.label().to_lowercase();
+                format!("Press {} to take the {name}", goods.key(act)?)
+            }
+            Self::Place(machine) => {
                 let key = goods.key(Act::Dig)?;
-                format!("Point at the ground near you. {key} puts the furnace there.")
+                if machine == Machine::Winch {
+                    format!("Point at your shaft. {key} puts the winch over it.")
+                } else {
+                    format!("Point at the ground near you. {key} puts the furnace there.")
+                }
             }
             Self::Fill => format!("Go to the furnace and press {} twice to fill it", use_key?),
+            Self::Ride(winch) => {
+                let down = goods.key(Act::Down)?;
+                let station = game.base.stations.get(winch)?;
+                if game.bottom(station) == 0 {
+                    "Dig a shaft under the winch, two tiles wide".to_owned()
+                } else if game.base.riding == Some(winch) {
+                    format!("Hold {down} to go down")
+                } else {
+                    format!("Step into the car and hold {down} to go down")
+                }
+            }
+            Self::Extend(winch) => match wants(game, goods, winch)? {
+                (_, true) => {
+                    let key = use_key?;
+                    format!("Press {key} at the winch and put in what makes it longer")
+                }
+                (wants, false) => format!("To go deeper the winch takes {wants}"),
+            },
         })
     }
 }
@@ -161,8 +258,13 @@ mod tests {
     use overburden::base::Desk;
     use oxel_core::SimRunner;
 
+    const DUG: Known = Known {
+        dug: true,
+        rode: false,
+    };
+
     /// Puts what a plan takes in the pod.
-    fn pay(game: &mut Mine, plan: usize) {
+    fn supply(game: &mut Mine, plan: usize) {
         for (item, count) in game.plans[plan].takes.clone() {
             let stack = Stack::new(item, count);
             let store = &mut game.base.stations[0].store;
@@ -185,53 +287,108 @@ mod tests {
             unreachable!("it is a tool");
         };
         game.tools[index] = false;
-        assert_eq!(next(&game, false), Some(Step::Dig));
+        assert_eq!(next(&game, Known::default()), Some(Step::Dig));
         let rock = game.strata[1].from;
-        assert_eq!(next(&game, true), Some(Step::Reach(rock)));
+        assert_eq!(next(&game, DUG), Some(Step::Reach(rock)));
         game.deepest = rock;
-        assert_eq!(next(&game, true), Some(Step::Bring(furnace)));
-        pay(&mut game, furnace);
-        assert_eq!(next(&game, true), Some(Step::Build(furnace)));
+        assert_eq!(next(&game, DUG), Some(Step::Bring(furnace)));
+        supply(&mut game, furnace);
+        assert_eq!(next(&game, DUG), Some(Step::Build(furnace)));
         let mut desk = Desk {
             station: 0,
             page: Page::Sell,
             plan: 0,
         };
         game.base.desk = Some(desk);
-        assert_eq!(next(&game, true), Some(Step::Turn(Page::Build)));
+        assert_eq!(next(&game, DUG), Some(Step::Turn(Page::Build)));
         desk.page = Page::Build;
         game.base.desk = Some(desk);
-        assert_eq!(next(&game, true), None, "the button is right there");
+        assert_eq!(next(&game, DUG), None, "the button is right there");
         game.base.desk = None;
 
         let kit = game.kit(Machine::Furnace).unwrap();
         game.hold.put(&game.items, Stack::new(kit, 1)).unwrap();
-        assert_eq!(next(&game, true), Some(Step::Hold));
+        assert_eq!(next(&game, DUG), Some(Step::Hold(Machine::Furnace)));
         game.held = 4;
-        assert_eq!(next(&game, true), Some(Step::Place));
+        assert_eq!(next(&game, DUG), Some(Step::Place(Machine::Furnace)));
         game.hold.take(kit, 1).unwrap();
         let at = game.base.stations[0].at;
         let station = Station::new(Machine::Furnace, at, &game.items, &game.recipes);
         game.base.stations.push(station);
         game.base.stations[0].store = game.hold.clone();
-        assert_eq!(next(&game, true), Some(Step::Bring(tool)));
+        assert_eq!(next(&game, DUG), Some(Step::Bring(tool)));
         for name in ["copper", "coal"] {
             let item = game.items.find(name).unwrap();
             game.hold.put(&game.items, Stack::new(item, 9)).unwrap();
         }
-        assert_eq!(next(&game, true), Some(Step::Fill));
+        assert_eq!(next(&game, DUG), Some(Step::Fill));
         for name in ["copper", "coal"] {
             let item = game.items.find(name).unwrap();
             let store = &mut game.base.stations[1].store;
             game.hold.move_to(&game.items, store, item, 9);
         }
-        assert_eq!(next(&game, true), Some(Step::Bring(tool)), "it works");
+        assert_eq!(next(&game, DUG), Some(Step::Bring(tool)), "it works");
 
-        pay(&mut game, tool);
-        assert_eq!(next(&game, true), Some(Step::Earn(tool)));
+        supply(&mut game, tool);
+        assert_eq!(next(&game, DUG), Some(Step::Earn(tool)));
         game.money = game.plans[tool].coins;
-        assert_eq!(next(&game, true), Some(Step::Build(tool)));
+        assert_eq!(next(&game, DUG), Some(Step::Build(tool)));
         game.tools[index] = true;
-        assert_eq!(next(&game, true), None, "and it knows the rest");
+        assert_eq!(next(&game, DUG), None, "a winch can wait");
+    }
+
+    #[test]
+    fn they_go_on_to_a_winch_that_goes_deeper() {
+        let mut game = SimRunner::<Mine>::new(7).unwrap().game;
+        let sheet = include_str!("../assets/sheet.ron");
+        let art = oxel_2d::Art::from_ron(sheet, &overburden::world::tiles().unwrap()).unwrap();
+        let goods = Goods::new(&art, &game).unwrap();
+        game.base.landing = 0;
+        game.base.stations.truncate(1);
+        game.hold = oxel_inventory::container::Container::loose(Some(500));
+        game.tools = [true; 3];
+        let kit = game.kit(Machine::Winch).unwrap();
+        let mut plans = game.plans.iter();
+        let plan = plans
+            .position(|plan| plan.makes == Product::Item(kit))
+            .unwrap();
+        game.money = 0;
+        game.deepest = DEEP;
+        assert_eq!(next(&game, DUG), Some(Step::Bring(plan)));
+        supply(&mut game, plan);
+        assert_eq!(next(&game, DUG), Some(Step::Earn(plan)));
+        game.money = game.plans[plan].coins;
+        assert_eq!(next(&game, DUG), Some(Step::Build(plan)));
+        // A hold with no room for it doesn't call for coins.
+        let coal = game.items.find("coal").unwrap();
+        let load = Stack::new(coal, game.capacity());
+        game.hold.put(&game.items, load).unwrap();
+        let text = next(&game, DUG).unwrap().text(&game, &goods);
+        assert_eq!(
+            text.as_deref(),
+            Some("Empty the hold at the pod. The winch needs room.")
+        );
+        game.hold.take(coal, load.count).unwrap();
+
+        game.hold.put(&game.items, Stack::new(kit, 1)).unwrap();
+        game.held = 4;
+        assert_eq!(next(&game, DUG), Some(Step::Hold(Machine::Winch)));
+        game.held = 5;
+        assert_eq!(next(&game, DUG), Some(Step::Place(Machine::Winch)));
+        game.hold.take(kit, 1).unwrap();
+        let at = game.base.stations[0].at.offset(10, 0);
+        let station = Station::winch(at, &game.lengths);
+        game.base.stations.push(station);
+        assert_eq!(next(&game, DUG), Some(Step::Ride(1)));
+        let rode = Known { rode: true, ..DUG };
+        assert_eq!(next(&game, rode), Some(Step::Extend(1)));
+        let (list, carried) = wants(&game, &goods, 1).unwrap();
+        assert_eq!(list, "12 copper bars and 10 bricks");
+        assert!(!carried);
+        let brick = game.items.find("brick").unwrap();
+        game.hold.put(&game.items, Stack::new(brick, 3)).unwrap();
+        assert!(wants(&game, &goods, 1).unwrap().1);
+        game.base.stations[1].lift.as_mut().unwrap().length = 1;
+        assert_eq!(next(&game, rode), None, "and it knows the rest");
     }
 }
