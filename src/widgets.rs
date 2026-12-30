@@ -35,6 +35,8 @@ pub struct Hand {
     pub moved: bool,
     pub clicked: bool,
     pub let_go: bool,
+    /// Whether a button held down does what it does once more.
+    pub again: bool,
 }
 
 impl Hand {
@@ -49,6 +51,7 @@ impl Hand {
             at: [-1, -1],
             moved: false,
             clicked: false,
+            again: false,
             ..self
         }
     }

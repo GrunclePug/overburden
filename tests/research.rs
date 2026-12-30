@@ -270,7 +270,7 @@ fn a_world_from_before_the_research_loads() {
         ("(\"charges\", []),", ""),
         ("(\"studied\", []),", ""),
         (
-            ", \"steel\", \"lens\", \"charge\", \"belt\", \"loader\", \"splitter\", \"hatch\", \"duct\", \"furnace\", \"winch\", \"lab\", \"rig\", \"post\"",
+            ", \"steel\", \"lens\", \"charge\", \"stone_platform\", \"belt\", \"loader\", \"splitter\", \"hatch\", \"duct\", \"furnace\", \"winch\", \"lab\", \"rig\", \"post\"",
             ", \"furnace\", \"winch\"",
         ),
     ] {

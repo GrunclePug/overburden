@@ -78,7 +78,7 @@ pub struct MineScene {
 fn color(name: &str) -> [f32; 4] {
     let [r, g, b] = match name {
         "grass" | "dirt" => [0x8a, 0x5e, 0x3a],
-        "stone" => [0x8b, 0x92, 0xa0],
+        "stone" | "stone_platform" => [0x8b, 0x92, 0xa0],
         "deepstone" => [0x55, 0x68, 0x8c],
         "granite" => [0x8c, 0x55, 0x66],
         "coal" => [0x3a, 0x3d, 0x49],
@@ -382,6 +382,7 @@ impl MineScene {
             held @ (Held::Belt
             | Held::Splitter
             | Held::Duct
+            | Held::Platform
             | Held::Machine(Machine::Loader | Machine::Hatch)) => {
                 Some((self.lines.small(held), 1.0))
             }
@@ -630,6 +631,7 @@ impl Scene for MineScene {
         Self::edges(frame);
         self.lines.draw_ducts(game, frame);
         self.lines.draw(game, alpha, frame);
+        self.lines.draw_platforms(game, frame);
         self.elevators.draw(game, alpha, frame);
         self.furnaces.draw(game, frame);
         self.works.draw(game, alpha, frame);
@@ -650,6 +652,7 @@ impl Scene for MineScene {
             Held::Belt
             | Held::Splitter
             | Held::Duct
+            | Held::Platform
             | Held::Machine(Machine::Loader | Machine::Hatch) => {
                 self.lines.ghost(game, frame);
             }

@@ -8,7 +8,7 @@
 use oxel_core::InputFrame;
 use oxel_inventory::ItemId;
 use oxel_inventory::container::Stack;
-use oxel_tiles::{Belts, Kind, Lane, Shape, TilePos, Way};
+use oxel_tiles::{Belts, Kind, Lane, TilePos, Way};
 
 use crate::base::{FUEL, IN, Machine, OUT, Station};
 use crate::game::{Act, Held, KIT, Mine, Noise};
@@ -50,6 +50,8 @@ pub(crate) enum Stroke {
     /// It takes off things of this kind with the wrench, or of the first one that it
     /// comes to. It was here last.
     Wrench { last: TilePos, kit: Option<Held> },
+    /// It draws a floor along this row, and was here last.
+    Floor(TilePos),
     /// Nothing until it is let go.
     Spent,
 }
@@ -158,12 +160,9 @@ impl Mine {
         self.small().filter(loader)
     }
 
-    /// Whether there is room for a conveyor. It passes behind torches.
+    /// Whether there is room for a conveyor. It passes behind torches and platforms.
     fn is_clear(&self, pos: TilePos) -> bool {
-        let inside = self.grid.get(pos).is_some();
-        inside
-            && self.grid.shape(&self.tiles, pos) == Shape::Open
-            && on(&self.base.stations, pos).is_none()
+        self.lets_through(pos) && on(&self.base.stations, pos).is_none()
     }
 
     /// Where the conveyor or the splitter in hand would go, and whether it can.
@@ -198,7 +197,11 @@ impl Mine {
             held,
             Held::Belt | Held::Splitter | Held::Machine(Machine::Loader)
         );
-        let parts = turns || matches!(held, Held::Duct | Held::Machine(Machine::Hatch));
+        let parts = turns
+            || matches!(
+                held,
+                Held::Duct | Held::Platform | Held::Machine(Machine::Hatch)
+            );
         if input.pressed(Act::Other) && !self.base.has_window() {
             match std::mem::take(&mut self.stroke) {
                 Stroke::Lay(mut path) => {
@@ -221,6 +224,7 @@ impl Mine {
             let small = || self.base.belts.has(pos) || self.small().is_some();
             match held {
                 Held::Duct => self.base.ducts.has(pos),
+                Held::Platform => self.has_platform(pos),
                 _ => small(),
             }
         });
@@ -236,6 +240,8 @@ impl Mine {
             self.split();
         } else if begins && held == Held::Duct {
             self.begin_duct();
+        } else if begins && held == Held::Platform {
+            self.begin_floor();
         }
         match std::mem::take(&mut self.stroke) {
             Stroke::Clear(last) => {
@@ -247,6 +253,7 @@ impl Mine {
             }
             Stroke::Lay(path) => self.lay(path),
             Stroke::Duct { from, upright } => self.draw_duct(from, upright),
+            Stroke::Floor(last) => self.draw_floor(last),
             other => self.stroke = other,
         }
         parts || self.stroke != Stroke::None
@@ -543,11 +550,20 @@ impl Mine {
     }
 
     /// Takes up what is on a tile: belts, a splitter, a loader or a hatch. With ducts
-    /// in hand only those go.
+    /// or platforms in hand only those go.
     fn strip(&mut self, pos: TilePos) {
-        if KIT[self.held].1 == Held::Duct {
-            self.take_duct(pos);
-            return;
+        match KIT[self.held].1 {
+            Held::Duct => {
+                self.take_duct(pos);
+                return;
+            }
+            Held::Platform => {
+                if self.take_platform(pos) {
+                    self.say(Noise::Place, pos.center(), Kind::AIR);
+                }
+                return;
+            }
+            _ => {}
         }
         let index = on(&self.base.stations, pos);
         let small = index.filter(|&i| self.base.stations[i].machine.is_small());

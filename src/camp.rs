@@ -8,7 +8,7 @@ use oxel_tiles::glam::DVec2;
 use oxel_tiles::{Body, Grid, Kind, Shape, TilePos, TileSet};
 
 use crate::base::{
-    BURN, Desk, FLIGHT, FUEL, IMPACT, IN, Machine, OUT, Order, Page, Rocket, Station,
+    BURN, Desk, FLIGHT, FUEL, IMPACT, IN, Machine, OUT, Order, Page, Rocket, Station, again,
 };
 use crate::belts::SPAN;
 use crate::game::{Act, Held, KIT, Mine, Noise, TOOLS};
@@ -175,6 +175,7 @@ impl Mine {
         let [w, h] = machine.size();
         let free = |pos: TilePos| {
             let empty = (self.grid.get(pos)).is_some_and(|cell| cell.front == Kind::AIR);
+            let empty = empty || machine.is_small() && self.has_platform(pos);
             empty && !self.base.stations.iter().any(|s| s.covers(pos)) && !self.base.belts.has(pos)
         };
         (0..w).all(|x| (0..h).all(|y| free(at.offset(x, y))))
@@ -258,6 +259,7 @@ impl Mine {
                 let loader = machine == Some(Machine::Loader);
                 let hatch = machine == Some(Machine::Hatch);
                 let turn = Page::ALL[(desk.page as usize + 1) % Page::ALL.len()];
+                let more = pod && desk.page == Page::Build && self.goes_on(desk.plan);
                 if input.pressed(Act::Use) {
                     Some(match desk.page {
                         Page::Sell if pod => Order::SellHold(None),
@@ -279,10 +281,16 @@ impl Mine {
                     some.then_some(Order::TakeAll)
                 } else if input.pressed(Act::Page) && pod {
                     Some(Order::Turn(turn))
+                } else if more && self.pressing.is_some_and(again) {
+                    Some(Order::More(desk.plan))
                 } else {
                     None
                 }
             }
+        };
+        self.pressing = match order {
+            Some(Order::Build(_)) => Some(1),
+            _ => (self.pressing.filter(|_| input.held(Act::Use))).map(|ticks| ticks + 1),
         };
         let said = input.command.and_then(Order::read);
         match said {
@@ -483,6 +491,12 @@ impl Mine {
                 let built = pod && self.build(plan);
                 built.then_some(Noise::Build)
             }
+            Order::More(plan) => {
+                if !pod || !self.goes_on(plan) || !self.build(plan) {
+                    return;
+                }
+                Some(Noise::Place)
+            }
             Order::PackUp => {
                 let packed = !pod && self.pack_up(desk.station);
                 packed.then_some(Noise::Build)
@@ -587,6 +601,7 @@ impl Mine {
             Held::Belt => Some(self.belt),
             Held::Splitter => Some(self.splitter),
             Held::Duct => Some(self.duct),
+            Held::Platform => Some(self.platform.0),
             Held::Block => Some(self.block()),
         }
     }
@@ -618,6 +633,13 @@ impl Mine {
     /// Whether a plan can be built now.
     pub fn can_build(&self, plan: usize) -> bool {
         self.after_building(plan).is_some()
+    }
+
+    /// Whether holding the button down builds a plan again and again. What costs
+    /// money takes a press each.
+    pub fn goes_on(&self, plan: usize) -> bool {
+        let plan = self.plans.get(plan);
+        plan.is_some_and(|plan| plan.coins == 0 && matches!(plan.makes, Product::Item(_)))
     }
 
     /// The hold and storage after building a plan, if it can be.

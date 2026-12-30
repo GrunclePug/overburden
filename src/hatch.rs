@@ -7,7 +7,7 @@
 
 use oxel_inventory::ItemId;
 use oxel_inventory::container::Container;
-use oxel_tiles::{Belts, Kind, Lane, Net, Shape, TilePos, Way};
+use oxel_tiles::{Belts, Kind, Lane, Net, TilePos, Way};
 use serde::{Deserialize, Serialize};
 
 use crate::base::{Machine, Order, Station};
@@ -261,8 +261,7 @@ impl Mine {
 
     /// Whether a duct can go on a tile. It passes behind everything but the ground.
     fn takes_duct(&self, pos: TilePos) -> bool {
-        let inside = self.grid.get(pos).is_some();
-        inside && self.grid.shape(&self.tiles, pos) == Shape::Open && !self.passes(pos)
+        self.lets_through(pos) && !self.passes(pos)
     }
 
     /// Whether there is a duct already, or the pod, which needs none.

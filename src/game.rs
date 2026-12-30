@@ -91,7 +91,7 @@ pub enum Act {
     Right,
     /// Climb up the wall beside the robot. Driving into one does so too.
     Up,
-    /// Climb down.
+    /// Climb down, or drop through a platform.
     Down,
     /// Jump, higher while held, and then fly. On a wall, kick off it.
     Jump,
@@ -218,6 +218,8 @@ pub enum Held {
     Duct,
     /// It becomes ground again: see [`Mine::block`].
     Block,
+    /// It is laid in a row to walk on. See [`crate::platform`].
+    Platform,
     /// The hand is empty.
     Nothing,
 }
@@ -232,13 +234,14 @@ const fn tool(power: f64, tier: u32) -> Held {
 
 /// What the robot has at hand: the tools, weakest first, the wrench, what it can
 /// place, and nothing.
-pub const KIT: [(&str, Held); 18] = [
+pub const KIT: [(&str, Held); 19] = [
     ("Pickaxe", tool(3.0, 0)),
     ("Drill", tool(16.0, 1)),
     ("Laser", tool(160.0, 2)),
     ("Wrench", Held::Wrench),
     ("Torch", Held::Torch),
     ("Block", Held::Block),
+    ("Platform", Held::Platform),
     ("Blasting charge", Held::Charge),
     ("Conveyor", Held::Belt),
     ("Loader", Held::Machine(Machine::Loader)),
@@ -404,8 +407,13 @@ pub struct Mine {
     pub(crate) splitter: ItemId,
     /// And ducts.
     pub(crate) duct: ItemId,
+    /// Platforms, in the hold and as a tile.
+    pub(crate) platform: (ItemId, Kind),
     /// What the mouse is doing with belts. Saves don't have it.
     pub(crate) stroke: Stroke,
+    /// For how many ticks the use key has been held down since it built something.
+    /// Saves don't have this either.
+    pub(crate) pressing: Option<u32>,
     pub(crate) grass: Grass,
     pub(crate) noise: oxel_tiles::Noise,
 }
@@ -504,7 +512,12 @@ impl Mine {
         let steer = Steer {
             x: held(Act::Right) - held(Act::Left),
             up: input.held(Act::Up) && !rides,
-            down: input.held(Act::Down) && !rides,
+            // Whoever rides goes down through platforms with the car.
+            down: if rides {
+                carried
+            } else {
+                input.held(Act::Down)
+            },
             jump: input.pressed(Act::Jump) && !carried,
             hold: input.held(Act::Jump),
             // Who digs into a wall wants to go through it.
@@ -570,7 +583,8 @@ impl Mine {
         };
         let seen = first.is_none_or(|hit| hit == pos) || self.sees(from, pos);
         let front = self.grid.get(pos).map_or(Kind::AIR, |cell| cell.front);
-        if front != Kind::AIR && (seen || !self.grid.solid(&self.tiles, pos)) {
+        let part = front != Kind::AIR && !self.has_platform(pos);
+        if part && (seen || !self.grid.solid(&self.tiles, pos)) {
             return Some(pos);
         }
         if seen && way.x.abs() > self.body.half.x {
@@ -595,7 +609,7 @@ impl Mine {
         }
         let there = |pos: &TilePos| {
             let cell = self.grid.get(*pos);
-            cell.is_some_and(|cell| cell.front != Kind::AIR)
+            cell.is_some_and(|cell| cell.front != Kind::AIR) && !self.has_platform(*pos)
         };
         self.precise_spot().filter(there)
     }
@@ -719,7 +733,12 @@ impl Game for Mine {
             belt: items::item(&items, "belt")?,
             splitter: items::item(&items, "splitter")?,
             duct: items::item(&items, "duct")?,
+            platform: (
+                items::item(&items, "stone_platform")?,
+                world::kind(&tiles, "stone_platform")?,
+            ),
             stroke: Stroke::None,
+            pressing: None,
             plans,
             lengths: items::lengths(&items)?,
             base: Base::default(),
@@ -829,6 +848,7 @@ impl Game for Mine {
             | Held::Belt
             | Held::Splitter
             | Held::Duct
+            | Held::Platform
             | Held::Nothing => {}
             Held::Machine(machine) if input.pressed(Act::Dig) => self.erect(machine),
             Held::Machine(_) => {}

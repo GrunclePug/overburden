@@ -20,6 +20,7 @@
     (name: "steel", label: "Steel", group: Some(Bar), kg: 6, worth: 115),
     (name: "lens", label: "Crystal lens", group: Some(Goods), kg: 3, worth: 480),
     (name: "charge", label: "Blasting charge", kg: 4, worth: 0),
+    (name: "stone_platform", label: "Stone platform", kg: 1, worth: 0),
     (name: "belt", label: "Conveyor", kg: 1, worth: 0),
     (name: "loader", label: "Loader", kg: 5, worth: 0, builds: Some(Loader)),
     (name: "splitter", label: "Splitter", kg: 5, worth: 0),

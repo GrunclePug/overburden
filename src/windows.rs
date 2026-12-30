@@ -128,9 +128,9 @@ pub fn count_of(count: &str, label: &str) -> String {
 
 /// What to add to a name for more than one, unless it can't be counted.
 fn plural(name: &str) -> Option<&'static str> {
-    const THINGS: [&str; 12] = [
+    const THINGS: [&str; 13] = [
         "bar", "brick", "crystal", "furnace", "charge", "station", "drill", "post", "conveyor",
-        "loader", "splitter", "duct",
+        "loader", "splitter", "duct", "platform",
     ];
     if THINGS.iter().any(|end| name.ends_with(end)) {
         Some("s")
@@ -835,7 +835,7 @@ impl Windows {
         }
     }
 
-    /// A button for `order` at the bottom.
+    /// A button for `order` at the bottom. Returns whether the mouse is over it.
     pub fn button(
         panel: &mut Panel<'_>,
         touch: &mut Touch,
@@ -843,7 +843,7 @@ impl Windows {
         half: Half,
         (text, key, extras): (&str, Option<String>, Vec<Extra>),
         order: Option<Order>,
-    ) {
+    ) -> bool {
         let wide = match half {
             Half::Both | Half::Whole => w - 18,
             Half::Left | Half::Right => (w - 28) / 2,
@@ -861,6 +861,7 @@ impl Windows {
             (Some(_), true) => Press::Other,
         };
         panel.press(at, text, key.as_deref(), &extras, press, near);
+        near
     }
 
     /// The button that fills a machine up. It shows what goes in, or says
@@ -1169,7 +1170,11 @@ impl Windows {
         };
         let order = (game.can_build(desk.plan)).then_some(Order::Build(desk.plan));
         let text = ("Build it", goods.key(Act::Use), Vec::new());
-        Self::button(panel, touch, rect, Half::Left, text, order);
+        let near = Self::button(panel, touch, rect, Half::Left, text, order);
+        let more = game.goes_on(desk.plan);
+        if near && more && touch.hand.again {
+            touch.order = Some(Order::More(desk.plan));
+        }
         let (text, color) = if game.built(desk.plan) {
             ("You have it already".to_owned(), DIM)
         } else if let Some(topic) = secret(game, desk.plan) {
@@ -1184,6 +1189,7 @@ impl Windows {
                     let have = goods.number(game.hold.count(item));
                     (format!("You carry {have}"), DIM)
                 }
+                Product::Item(_) if more => ("Hold it down for more".to_owned(), DIM),
                 Product::Item(_) => ("It goes in the hold".to_owned(), DIM),
                 Product::Tool(_) => ("It goes on the hotbar".to_owned(), DIM),
             }

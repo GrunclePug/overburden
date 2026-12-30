@@ -4,7 +4,7 @@
 use oxel_core::TICK_DT;
 use oxel_inventory::container::{Container, Rule, Slot, Stack};
 use oxel_tiles::glam::DVec2;
-use oxel_tiles::{Floor, Kind, Shape, TilePos, Way};
+use oxel_tiles::{Floor, Kind, TilePos, Way};
 use serde::{Deserialize, Serialize};
 
 use crate::base::{Machine, Station};
@@ -200,10 +200,8 @@ impl Mine {
     fn clear(&self, station: &Station) -> u32 {
         let reach = self.length(station).map_or(0, |length| length.reach);
         let top = station.shaft();
-        let open = |pos| {
-            let inside = self.grid.get(pos).is_some();
-            inside && self.grid.shape(&self.tiles, pos) == Shape::Open
-        };
+        // It goes through platforms.
+        let open = |pos| self.lets_through(pos);
         let mut rows = (0..reach).zip(0..);
         let end = rows.find(|&(_, y)| !(open(top.offset(0, y)) && open(top.offset(1, y))));
         end.map_or(reach, |(row, _)| row)
@@ -464,6 +462,7 @@ impl Mine {
         for x in LEGS {
             let pos = at.offset(x, h);
             if !self.grid.solid(&self.tiles, pos) {
+                self.take_platform(pos);
                 self.grid.set_front(pos, self.grass.dirt);
             }
         }

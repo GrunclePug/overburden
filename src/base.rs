@@ -304,6 +304,13 @@ impl Base {
     }
 }
 
+/// Whether a button that builds, held down for so many ticks, does it again now.
+/// It gets faster after a while.
+pub fn again(ticks: u32) -> bool {
+    let gap = if ticks < 90 { 6 } else { 3 };
+    ticks >= 24 && ticks.is_multiple_of(gap)
+}
+
 /// Something the player does in a station's window. Items move between the
 /// hold and the station whose window is open.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -341,6 +348,8 @@ pub enum Order {
     Pick(usize),
     /// Build the plan with this number into the hold.
     Build(usize),
+    /// Build it once more, because the button is still held down.
+    More(usize),
     /// Pack up a machine with everything in it.
     PackUp,
     /// Send a winch's car this many tiles below its foot.
@@ -387,6 +396,7 @@ impl From<Order> for Command {
             Order::SellAll => (7, 0),
             Order::Pick(plan) => (8, small(plan)),
             Order::Build(plan) => (9, small(plan)),
+            Order::More(plan) => (26, small(plan)),
             Order::PackUp => (10, 0),
             Order::Go(to) => (11, to),
             Order::Study(topic) => (12, small(topic)),
@@ -448,6 +458,7 @@ impl Order {
             23 => Self::Paste,
             24 => Self::Group(*Group::ALL.get(a as usize)?),
             25 => Self::Cut(a as usize),
+            26 => Self::More(a as usize),
             _ => return None,
         })
     }

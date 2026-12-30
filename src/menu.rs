@@ -44,7 +44,7 @@ const ACTS: [(Act, &str); 27] = [
     (Act::Left, "Move left"),
     (Act::Right, "Move right"),
     (Act::Up, "Climb up a wall"),
-    (Act::Down, "Climb down a wall"),
+    (Act::Down, "Climb or drop down"),
     (Act::Jump, "Jump, hold to fly"),
     (Act::Dig, "Dig or place"),
     (Act::Precise, "Smart or precise digging"),
@@ -478,6 +478,7 @@ impl Menu {
             moved: at != self.cursor || clicked,
             clicked,
             let_go,
+            again: false,
         };
         self.cursor = at;
         let look = &LOOKS[shell.game.frame as usize];

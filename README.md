@@ -20,6 +20,7 @@ Overburden is a 2D mining game for Linux in the spirit of Terraria. A robot land
 * **Research**: Build a research station and pick your way down a tree with four branches: robot, power, machines and processing. Each row takes money, things you made and pieces of a deeper layer.
 * **Nodes and auto drills**: The richest veins grow around a node, which never runs out. Put an auto drill on it with some coal, and it brings up ore while you do something else.
 * **Building**: Click dirt, stone, bricks or ore in your hold and place it as blocks. Machines stand on their edges, so you can dig out the middle and feed them from below.
+* **Platforms**: Lay thin stone floors to walk on. Jump up through them, or tap down to drop to the next one. Conveyors, ducts, loaders, hatches and elevators go right through, and machines can stand on them.
 * **Conveyors**: Set which way it runs, draw a line from either end, and it carries things up, down and sideways without any power. Draw straight over another line to cross it, and the two don't mix. Whatever it ends at takes what it can use, and an auto drill drops its ore on a conveyor that leads away.
 * **Loaders and splitters**: Loaders lift things between conveyors, machines and storage, so one line of coal can feed a row of furnaces. A splitter shares a conveyor out over several, or joins several into one.
 * **Hatches**: Put a hatch against the pod, and conveyors that end there store what they carry, while each one that leads away is filled with the things you line up, in that order. One loop past a row of furnaces and back feeds them all from storage.
@@ -77,19 +78,21 @@ An installed game starts with `overburden`.
 | A, D or the arrow keys | Move, and climb the wall you drive into |
 | Space | Jump, also off a wall. Hold it to fly |
 | W, S | Climb up or down the wall beside you |
+| S on a platform | Drop through it. Hold it to go on through the ones below |
 | Mouse | Aim |
 | W, S in an elevator | Drive it up or down. It stops where you let go |
-| Left button | Dig, or place what is in hand. Hold it to draw a line of blocks, conveyors or ducts |
+| Left button | Dig, or place what is in hand. Hold it to draw a line of blocks, platforms, conveyors or ducts |
 | Left button with the wrench | Take up what shines red. Hold it to take more of the same kind |
-| Shift with the wrench | Take the whole line: conveyors up to the next splitter, a duct up to its next branch, or all the loaders along a conveyor |
+| Shift with the wrench | Take the whole line: conveyors up to the next splitter, a duct up to its next branch, a row of platforms, or all the loaders along a conveyor |
 | Left button with an empty hand | Open the loader, splitter or hatch under the pointer |
 | Left button on the hold or the toolbar | Take that in hand |
-| Right button or F | Place a torch, or take up conveyors, loaders, hatches and ducts with one of those in hand |
+| Right button or F | Place a torch, or take up platforms, conveyors, loaders, hatches and ducts with one of those in hand |
 | 1, 2, 3, 4 or the wheel | Take the pickaxe, your best mining tool, the wrench or torches |
 | 5 or the wheel | Take blocks to build with: dirt, or what you last clicked in the hold |
-| 6 to 0 or the wheel | Take what else there is to put down: blasting charges, conveyors and machines, as the toolbar shows them |
+| 6 to 0 or the wheel | Take what else there is to put down: platforms, blasting charges, conveyors and machines, as the toolbar shows them |
 | The key of what is in hand | Put it away. With an empty hand nothing gets dug or placed |
 | E | Open the pod or a machine, then the orange button. In a shaft, call the elevator |
+| Hold E or the orange button | Go on building the same thing, faster and faster, unless it costs money |
 | Ctrl | Switch between smart digging and precise digging, which takes only the block under the pointer |
 | R | The blue button in a window. Outside, turn around the line of conveyors you point at, or turn a loader, a splitter's settings or what is in hand. While you draw a line, turn a corner |
 | C | Copy how the loader, splitter or hatch under the pointer is set up, and take one like it in hand if you have any |
@@ -150,7 +153,7 @@ make build      # release build
 make clean      # remove build output
 ```
 
-The rules are in `src/game.rs` and `src/world.rs`, the picture is in `src/scene.rs`, the pod and the machines are in `src/base.rs`, `src/camp.rs`, `src/stores.rs`, `src/lift.rs`, `src/rig.rs`, `src/node.rs`, `src/blocks.rs`, `src/belts.rs`, `src/hatch.rs`, `src/setup.rs` and `src/wrench.rs`, research is in `src/research.rs`, and the interface is in `src/hud.rs`, `src/windows.rs`, `src/tree.rs`, `src/menu.rs` and `src/panel.rs`. Tiles, layers, items, art and the font are RON files in `assets/`.
+The rules are in `src/game.rs` and `src/world.rs`, the picture is in `src/scene.rs`, the pod and the machines are in `src/base.rs`, `src/camp.rs`, `src/stores.rs`, `src/lift.rs`, `src/rig.rs`, `src/node.rs`, `src/blocks.rs`, `src/platform.rs`, `src/belts.rs`, `src/hatch.rs`, `src/setup.rs` and `src/wrench.rs`, research is in `src/research.rs`, and the interface is in `src/hud.rs`, `src/windows.rs`, `src/tree.rs`, `src/menu.rs` and `src/panel.rs`. Tiles, layers, items, art and the font are RON files in `assets/`.
 
 ### With a local Oxel
 

@@ -21,6 +21,8 @@ pub enum Part {
     },
     /// The splitter on this tile.
     Splitter(TilePos),
+    /// The platform on this tile.
+    Platform(TilePos),
     /// The duct on this tile.
     Duct(TilePos),
     /// The torch on this tile.
@@ -36,6 +38,7 @@ impl Mine {
         match part {
             Part::Belt { .. } => Held::Belt,
             Part::Splitter(_) => Held::Splitter,
+            Part::Platform(_) => Held::Platform,
             Part::Duct(_) => Held::Duct,
             Part::Torch(_) => Held::Torch,
             Part::Station(index) => Held::Machine(self.base.stations[index].machine),
@@ -45,15 +48,18 @@ impl Mine {
     /// The tiles that it is on.
     pub fn tiles_of(&self, part: Part) -> Vec<TilePos> {
         match part {
-            Part::Belt { pos, .. } | Part::Splitter(pos) | Part::Duct(pos) | Part::Torch(pos) => {
-                vec![pos]
-            }
+            Part::Belt { pos, .. }
+            | Part::Splitter(pos)
+            | Part::Platform(pos)
+            | Part::Duct(pos)
+            | Part::Torch(pos) => vec![pos],
             Part::Station(index) => tiles(&self.base.stations[index]).collect(),
         }
     }
 
     /// Everything on a tile that comes off, from the front to the back. The pod
-    /// stays, and so does the winch that the robot rides.
+    /// stays, and so do the winch that the robot rides and platforms with a machine
+    /// on them.
     fn parts(&self, pos: TilePos) -> Vec<Part> {
         let base = &self.base;
         let station = on(&base.stations, pos).filter(|&i| i > 0 && base.riding != Some(i));
@@ -64,6 +70,8 @@ impl Mine {
                 upright: lane.way.upright(),
             },
         });
+        let platform = self.has_platform(pos) && !self.holds_up(pos);
+        let platform = platform.then_some(Part::Platform(pos)).into_iter();
         let duct = base.ducts.has(pos).then_some(Part::Duct(pos));
         let torch = self
             .grid
@@ -71,7 +79,8 @@ impl Mine {
             .is_some_and(|cell| cell.front == self.torch);
         let station = station.map(Part::Station).into_iter();
         let behind = duct.into_iter().chain(torch.then_some(Part::Torch(pos)));
-        station.chain(lanes).chain(behind).collect()
+        let front = station.chain(lanes).chain(platform);
+        front.chain(behind).collect()
     }
 
     /// What the wrench would take: the thing that the player points at, first, and
@@ -93,8 +102,8 @@ impl Mine {
         all
     }
 
-    /// Everything of its kind that belongs to a part: the line of a conveyor, the
-    /// run of a duct, the loaders along the same conveyors and the hatches on the
+    /// Everything of its kind that belongs to a part: the line of a conveyor, a whole
+    /// floor, the run of a duct, the loaders along the same conveyors and the hatches on the
     /// same duct. Anything else, only if they touch.
     fn line_of(&self, part: Part) -> Vec<Part> {
         let base = &self.base;
@@ -111,6 +120,11 @@ impl Mine {
                 let splitters = base.belts.iter().filter(|(_, lane)| lane.splits);
                 let splitters: Net = splitters.map(|(pos, _)| pos).collect();
                 splitters.reach([pos]).iter().map(Part::Splitter).collect()
+            }
+            Part::Platform(pos) => {
+                let floor = self.floor_of(pos).into_iter();
+                let loose = floor.filter(|&pos| !self.holds_up(pos));
+                loose.map(Part::Platform).collect()
             }
             Part::Duct(pos) => base.ducts.run(pos).iter().map(Part::Duct).collect(),
             Part::Torch(_) => vec![part],
@@ -209,7 +223,7 @@ impl Mine {
         };
         let parts = self.takes(whole);
         let Some(&first) = parts.first() else {
-            if on(&self.base.stations, pos).is_some() {
+            if on(&self.base.stations, pos).is_some() || self.has_platform(pos) {
                 self.say(Noise::Refuse, self.body.pos, Kind::AIR);
                 return Stroke::Spent;
             }
@@ -249,6 +263,7 @@ impl Mine {
                         self.keep(&lane);
                     }
                 }
+                Part::Platform(pos) => _ = self.take_platform(pos),
                 Part::Duct(pos) => {
                     if self.base.ducts.take_up(pos) {
                         self.give(self.duct);

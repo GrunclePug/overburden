@@ -52,6 +52,8 @@ pub enum Step {
     Precise,
     /// Place the block that is in hand.
     Stack,
+    /// Lay the platform that is in hand.
+    Floor,
     /// Place the loader that is in hand.
     Load,
     /// Place the splitter that is in hand.
@@ -91,6 +93,8 @@ pub struct Known {
     pub wrenched: bool,
     /// How to place blocks.
     pub stacked: bool,
+    /// What platforms are for.
+    pub floored: bool,
     /// What a loader does.
     pub loaded: bool,
     /// What a splitter does.
@@ -214,6 +218,7 @@ pub fn next(game: &Mine, known: Known) -> Option<Step> {
         Held::Belt if !known.laid => return Some(Step::Lay),
         Held::Belt if !known.crossed => return Some(Step::Cross),
         Held::Block if !known.stacked => return Some(Step::Stack),
+        Held::Platform if !known.floored => return Some(Step::Floor),
         Held::Machine(Machine::Loader) if !known.loaded => return Some(Step::Load),
         Held::Splitter if !known.split => return Some(Step::Split),
         Held::Machine(Machine::Hatch) if !known.hatched => return Some(Step::Hatch),
@@ -438,6 +443,10 @@ impl Step {
                 let dig = goods.key(Act::Dig)?;
                 format!("Hold {dig} to build. Click something in your hold to build with that.")
             }
+            Self::Floor => {
+                let (dig, down) = (goods.key(Act::Dig)?, goods.key(Act::Down)?);
+                format!("Hold {dig} to draw a floor. Jump up through it, and tap {down} to drop down.")
+            }
             Self::Load => {
                 let turn = goods.key(Act::Other)?;
                 format!("It takes from behind and puts in front. {turn} turns it.")
@@ -490,6 +499,7 @@ mod tests {
         crossed: false,
         wrenched: false,
         stacked: false,
+        floored: false,
         loaded: false,
         hatched: false,
         ducted: false,

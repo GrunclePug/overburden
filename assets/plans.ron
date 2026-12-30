@@ -7,6 +7,7 @@
     (makes: Item("winch"), about: "An elevator for a shaft you dug", coins: 200, takes: [("copper_bar", 10), ("brick", 10)]),
     (makes: Item("lab"), about: "Finds out how to do everything better", coins: 250, takes: [("copper_bar", 8), ("brick", 16)]),
     (makes: Item("charge"), count: 3, about: "Place it, and stand back", takes: [("coal", 9), ("copper_bar", 1)]),
+    (makes: Item("stone_platform"), count: 2, about: "A floor to jump up and drop down through", takes: [("stone", 1)]),
     (makes: Item("belt"), count: 10, about: "Carries things anywhere, without power", takes: [("copper_bar", 1), ("brick", 2)]),
     (makes: Item("loader"), about: "Moves things between belts and machines", takes: [("copper_bar", 2), ("brick", 2)]),
     (makes: Item("splitter"), about: "Splits a conveyor up, or joins some", takes: [("copper_bar", 3), ("brick", 2)]),

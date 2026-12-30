@@ -1,5 +1,6 @@
 // The kinds of tile, softest layer first. Hardness is seconds of digging for a
-// tool of power 1; a tool one tier too weak digs at a fifth of its power. Nothing breaks a node.
+// tool of power 1; a tool one tier too weak digs at a fifth of its power. Nothing
+// breaks a node, and tools leave platforms alone.
 [
     (name: "air", shape: Open),
     (name: "grass", hardness: 0.6),
@@ -19,4 +20,5 @@
     (name: "crystal_node", hardness: 60.0, tier: 9, glow: (0.25, 0.1, 0.42)),
     (name: "torch", shape: Open, hardness: 0.1, glow: (1.0, 0.72, 0.36)),
     (name: "brick", hardness: 2.0),
+    (name: "stone_platform", shape: Platform, tier: 9),
 ]

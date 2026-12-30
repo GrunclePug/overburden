@@ -373,8 +373,10 @@ fn a_group_and_items_are_picked_together() {
     assert_eq!(names(&filter), ["coal"]);
     // Whatever isn't there to be put down is in a group.
     for (_, item) in items.iter() {
-        let placed = matches!(&*item.name, "charge" | "belt" | "splitter" | "duct")
-            || item.kind.builds.is_some();
+        let placed = matches!(
+            &*item.name,
+            "charge" | "stone_platform" | "belt" | "splitter" | "duct"
+        ) || item.kind.builds.is_some();
         assert_eq!(item.kind.group.is_none(), placed, "{}", item.name);
     }
 }

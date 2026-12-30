@@ -49,6 +49,9 @@ pub struct Lines {
     loader: SpriteId,
     arm: SpriteId,
     hatch: SpriteId,
+    platform: SpriteId,
+    /// What holds the end of a floor on a wall to its left.
+    brace: SpriteId,
     /// Level and upright, and where it doesn't just go straight on.
     duct: [SpriteId; 2],
     hub: SpriteId,
@@ -140,6 +143,8 @@ impl Lines {
             loader: art.sprite("loader")?,
             arm: art.sprite("loader_arm")?,
             hatch: art.sprite("hatch")?,
+            platform: art.sprite("platform")?,
+            brace: art.sprite("platform_brace")?,
             duct: [art.sprite("duct_0")?, art.sprite("duct_1")?],
             hub: art.sprite("duct_hub")?,
             pieces: game.items.iter().map(look).collect(),
@@ -158,6 +163,7 @@ impl Lines {
             Held::Belt => self.belt[0],
             Held::Splitter => self.splitter,
             Held::Duct => self.duct[0],
+            Held::Platform => self.platform,
             Held::Machine(Machine::Hatch) => self.hatch,
             _ => self.loader,
         }
@@ -329,6 +335,49 @@ impl Lines {
         }
     }
 
+    /// The platforms, over the conveyors and ducts that go through them.
+    pub fn draw_platforms(&self, game: &Mine, frame: &mut Frame<'_>) {
+        let (first, last) = frame.view.tiles();
+        for y in first.y - 1..=last.y {
+            for x in first.x..=last.x {
+                let pos = TilePos { x, y };
+                if game.has_platform(pos) {
+                    self.platform(game, pos, [1.0; 4], frame);
+                }
+            }
+        }
+    }
+
+    /// The platform on a tile, with a brace where it meets a wall and an edge where
+    /// it ends in the open.
+    fn platform(&self, game: &Mine, pos: TilePos, tint: [f32; 4], frame: &mut Frame<'_>) {
+        let mid = pos.center();
+        let top = DVec2::new(mid.x, f64::from(pos.y));
+        frame.sprite(
+            self.platform,
+            top + DVec2::new(0.0, 2.0 * PIXEL),
+            tinted(tint),
+        );
+        for (way, side) in [(Way::Left, -1.0), (Way::Right, 1.0)] {
+            let beside = way.after(pos);
+            if game.has_platform(beside) {
+                continue;
+            }
+            if game.grid.solid(&game.tiles, beside) {
+                let how = Sprite {
+                    flip: side > 0.0,
+                    ..tinted(tint)
+                };
+                let at = top + DVec2::new(side * 2.0, 5.5) * PIXEL;
+                frame.sprite(self.brace, at, how);
+            } else {
+                let at = top + DVec2::new(side * 3.5 - 0.5, 0.0) * PIXEL;
+                let color = mixed(shade(0x1A1826), tint);
+                frame.rect(at, DVec2::new(1.0, 4.0) * PIXEL, color, 1.0);
+            }
+        }
+    }
+
     /// The ducts.
     pub fn draw_ducts(&self, game: &Mine, frame: &mut Frame<'_>) {
         self.ducts(game, BEHIND, frame);
@@ -468,6 +517,10 @@ impl Lines {
                 Some(spot) => spot,
                 None => return,
             },
+            Held::Platform => match game.platform_spot() {
+                Some(spot) => spot,
+                None => return,
+            },
             _ => match game.belt_spot() {
                 Some(spot) => spot,
                 None => return,
@@ -494,6 +547,9 @@ impl Lines {
                     let sides = spelled_out(sides, &game.items);
                     self.marks(&sides, |_| true, mid, frame);
                 }
+            }
+            Held::Platform if !game.has_platform(spot) => {
+                self.platform(game, spot, tint, frame);
             }
             Held::Duct if !game.base.ducts.has(spot) => {
                 let ducts = &game.base.ducts;
@@ -526,7 +582,7 @@ impl Lines {
     fn points_at(game: &Mine, spot: TilePos) -> bool {
         let held = KIT[game.held].1;
         let same = |station: &Station| match held {
-            Held::Duct => false,
+            Held::Duct | Held::Platform => false,
             Held::Machine(machine) => station.machine == machine,
             _ => station.machine == Machine::Loader,
         };

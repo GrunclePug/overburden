@@ -247,6 +247,10 @@ pub struct Board {
     /// The item found last, how many of it in a row, and ticks since then.
     found: Option<(usize, u32, u32)>,
     tick: u32,
+    /// For how many ticks the mouse has held down the button that builds.
+    pressing: Option<u32>,
+    /// Whether that builds once more.
+    again: bool,
     /// Ticks since the thing in hand changed.
     held: (usize, u32),
     /// The places of what is at hand, in the order of [`KIT`].
@@ -288,8 +292,9 @@ pub struct Board {
     strays: u32,
     /// How the robot digs, and whether that changed after what is in hand did.
     precise: (bool, bool),
-    /// Blocks placed.
+    /// Blocks placed, and platforms.
     stacked: u32,
+    floored: u32,
     /// What to do next, and ticks since that came up.
     step: (Option<Step>, u32),
     /// Whether the menu is over it, which has the mouse.
@@ -324,6 +329,8 @@ impl Board {
             flights: Vec::new(),
             found: None,
             tick: 0,
+            pressing: None,
+            again: false,
             held: (game.held, NAMED),
             places: Place::all(game),
             sun: 0,
@@ -342,6 +349,7 @@ impl Board {
             strays: 0,
             precise: (game.base.precise, false),
             stacked: 0,
+            floored: 0,
             aboard: 0,
             out: if game.landing() { 0 } else { u32::MAX },
             prices: 0.0,
@@ -363,6 +371,8 @@ impl Board {
     /// Follows the game, once after every tick.
     pub fn tick(&mut self, game: &Mine) {
         self.tick = self.tick.wrapping_add(1);
+        self.pressing = self.pressing.map(|ticks| ticks + 1);
+        self.again |= self.pressing.is_some_and(overburden::base::again);
         if !game.landing() {
             self.out = self.out.saturating_add(1);
         }
@@ -393,6 +403,7 @@ impl Board {
         self.aimed += u32::from(self.step.0 == Some(Step::Precise));
         self.known.precise |= game.base.precise || self.aimed >= CROSSED;
         self.known.stacked |= self.stacked >= WALL;
+        self.known.floored |= self.floored >= LINE as u32;
         self.known.wrenched |= game.marks.len() > 1;
         self.known.split |= belts.iter().any(|(_, lane)| lane.splits);
         let loader = |station: &Station| station.machine == Machine::Loader;
@@ -478,6 +489,8 @@ impl Board {
             }
             let block = KIT[game.held].1 == Held::Block;
             self.stacked += u32::from(block && event.noise == Noise::Place);
+            let floor = KIT[game.held].1 == Held::Platform;
+            self.floored += u32::from(floor && event.noise == Noise::Place);
             let Some((id, item)) = event.item.and_then(|id| Some((id, game.items.get(id)?))) else {
                 continue;
             };
@@ -531,6 +544,7 @@ impl Board {
             moved: false,
             clicked,
             let_go: false,
+            again: std::mem::take(&mut self.again),
         };
         let mut touch = Touch::new(if paused { hand.away() } else { hand });
         let look = &LOOKS[self.goods.options.frame as usize];
@@ -570,6 +584,10 @@ impl Board {
         }
         for claim in touch.claims {
             hud.ui.claim(claim.map(|side| (side * scale as i32) as f32));
+        }
+        if clicked || hud.ui.mouse_released() || (hand.again && touch.order.is_none()) {
+            let builds = clicked && matches!(touch.order, Some(Order::Build(_)));
+            self.pressing = builds.then_some(0);
         }
         if let Some(order) = touch.order {
             hud.ui.send(order.into());
@@ -1038,7 +1056,7 @@ impl Board {
                 let name = match KIT[i] {
                     _ if self.precise == (true, true) => "Precise digging".to_owned(),
                     _ if self.precise == (false, true) => "Smart digging".to_owned(),
-                    (name, Held::Charge | Held::Belt) => {
+                    (name, Held::Charge | Held::Belt | Held::Platform) => {
                         format!("{name} ×{}", self.goods.number(place.stock))
                     }
                     (_, Held::Block) => {
@@ -1120,6 +1138,7 @@ impl Board {
                     | Step::Blast
                     | Step::Wrench
                     | Step::Lay
+                    | Step::Floor
                     | Step::Load
                     | Step::Split
                     | Step::Hatch
