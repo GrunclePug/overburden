@@ -33,6 +33,8 @@ Sheet(
         'Б': "ffc46858", 'Г': "ffa84a38", 'Д': "ff90381c",
         // Glass, and what glows behind it.
         'Č': "c6f8ff", 'Л': "2f8fb0", 'Ц': "1d3f5c",
+        // Dark rock around a node, iron and verdigris.
+        'Ъ': "2a2733", 'ъ': "36323f", 'Ы': "48424f", 'Ф': "f2ddcb", 'Ю': "c9ac97", 'Я': "8c7466", 'ю': "5c463e", 'я': "5fb89a",
     },
     sprites: {
         "item_steel": "
@@ -703,6 +705,116 @@ Sheet(
             .....1GgggD1........
             ....1GggggDD1.......
             ....111111111.......
+        ",
+        "node_crystal": "
+            ...111ЫЫъ1111Ы1111ъ111111...
+            ..1ЪъЫЫ11ЪЪъъ1m1ъъъъъъъъъ1..
+            .1ЪЪъЫ1mp1ЪЪъ1m1ЪЪЪЪъ11ъъъ1.
+            .1Ъъъъ1mpp1Ъ1mmp1ЪЪЪ1mm1ъЪ1.
+            1ъЫЫЫъ1lmpq11mmp1ъЪ1lmp1ъЪъ1
+            1ъЫЫЫъ1lmpp1lmmpq11lmmp1ъЪЪъ
+            1ъ111Ы1lmmp1lmmpq1llmpp111ЪЪ
+            11ppq11llm1llmmpqq1mmpq1mm1Ъ
+            11mmpqq1lm1llmmpqq1mppq1pp11
+            1ъ1mmp11ll1llmmpqq1mpq1pp1Ъ1
+            1Ъ1ll1p1ll1llmmpqq1pp1m1q1ъъ
+            1ЪЪ1l1pp1l1llmmpqq1p1mp11Ъъ1
+            1ъЪЪ11mpq11llmmpqq11lmp1ЪЪЪ1
+            111111mppq1llmmpqq1llmp1111.
+            1mppq1lmpq1ppppqqq1lmpq1mmp1
+            .1mmp1lmpqq1pppqq1plmpq1pp11
+            .11llm1mpqq1pppqq1ppqq1pq1Ъ1
+            ..11ll1ppqq1pppqq1ppqq1q1ъ1.
+            ..1Ъ11111111111111111111ъ1..
+            ...1111111111.111111ЫЫЫ11...
+        ",
+        "node_gold": "
+            ......11111...11Ъ1111Ъ1.....
+            ...1111ЪЪЪЪ111ββ1W11ъЪ111...
+            ..11βWZ1ъъъЫЫ1βββWZa11WZ11..
+            .1ββββWu11111111WZua21βZu11.
+            .1βββWZu1βββWWZa1Zu221WZu11.
+            .1βWWZua1βββWWZu21a221Zua211
+            .1ZZuua1βββWWZua212221ua2211
+            .1uua21WββWWZua2111221a22211
+            .11221ZZWWZZuaa1βWZ11a222211
+            .1Ы1111uZZuuaa1βββWZ122221ъ1
+            1ЫЫЫ11Ы1uuaa21βββWZua1111ъъ1
+            1ЫЫ1WZ11122221ββWZZa22111Ыъ1
+            1Ы1βW1βββ12221WWZuu22221Z11.
+            11βWW1βββW1111Zuua22221Wu21.
+            11ZZu1WWWZu221aa2222221ua211
+            .1aa21uuua222112222211a2221Ъ
+            .111111222221ъъ11111122221Ъ1
+            ..1ЪЪъъ11111ЪЪъъъЪЪЪЪ1111Ъ1.
+            ...111ЪъъъъЪЪЪЪ11ЪЪЪ11ЪЪЪ1..
+            ......11ЪЪЪЪ111..111..111...
+        ",
+        "node_iron": "
+            .....1111111ЫЫ111111ФФФФЯ1..
+            ....1ФФФФЯ1ЫЫЫъъъъ1βββββЯ1..
+            ...1βββββЯ1ъъъъъъ1ФЮЮЮЮЯЯ11.
+            ..1ФЮЮЮЮЯЯ1ъ11111111ЮЮЮЯю11.
+            .11ФβЮЮЮЯю11ФФФФФФФЯφЮЮюю1ъ1
+            .11ФφЮЮЮю11βββββββЯЯ1ЮЮю1ЪЪ1
+            .11ЯЯЯЯЯ11ββββββββЯЯ1ЯЯ1ЪЪЪ1
+            .1ъ111111ФЮЮЮЮЮЮЮЯЯЯ111ъЪЪЪ1
+            .1ъъъЪЪ11ФβЮЮЮЮЮЮЯЯЯ1ЫЫъ1111
+            .1ъ1111Ф1ФЮЮЮЮЮЮЮЯЯю1ЫЫ1ФФЯ1
+            .11ФФ1ββ1ФЮЮφφЮЮЮЯюю111βββЯ1
+            .1ββ1ФЮЮ1ФЮЮЮЮφЮЮююю1ФЯ1ЮЯЯ1
+            1ФЮЮ1ФβЮ1ФЮЮЮЮЮЮЮюю1ββЯ1ЮЯю1
+            1ФβЮ1ФЮЮ1ФЮЮЮЮЮЮЮю1ЮЮЯЯ1Юю11
+            1ФЮЮ1ЯЯЯ1ЯЯЯЯЯЯЯЯ1βφЮЯю1Я1ъ1
+            1ЯЯЯ1111111111111ФЮЮЮю111Ы1.
+            1111ЪъЫЫЫЫъЪЪЪЪЪ1ЯЯЯЯ1ЪЪъЫ1.
+            .11ъъъЫЫЫЫъЪЪЪЪЪЪ1111ЪЪъъЫ1.
+            ...1ъъъЫЫЫъЪЪЪЪЪЪЪЪЪЪЪЪЪ11..
+            ....111111ъЪ111111111111....
+        ",
+        "node_copper": "
+            ......11Ы111111111111111....
+            ..111111ЫЫъъъъъъ11PPPHOo1...
+            .11PPPHO1ъЪЪЪЪЪ1PPPPPHOod1..
+            11PPPPHOo1ъъъ11Ы1PPHHHOoλλ1.
+            11PPPHOodλ111HO11HHHOOodλλ11
+            .1HHOOodλ1PPPPHOo1OOoodλλλ11
+            11OOood11PPPPHHOod1ddλλλλλ11
+            11dddλ1PPPPPHHOOodλ1λλλλя1Ъ1
+            1Ы1λλ1HPPPPHHOOoddя1λλλ11Ъ1.
+            1Ы1111HPPHHHOOoodλλλ111PH1Ъ1
+            11PPH1HHHHOOOoodλλλλ111PHo11
+            11PPH1OOOOOooddλλλλλ111POoλ1
+            1PPHO1ooooooddλλλλλ1HOd1odλ1
+            1OHOod1dddddλλλλλλλ1Ood1dλλ1
+            11oodλ1λяλλλλλλλλя1Oodλλ1λλ1
+            .1λλλλλ1111λλλλλλ1odλλλλ1λ1.
+            .111111Ъъъъ1λλλ11λλλλλλ1111.
+            .1ЪъЪЪЪЪЪъъъ111ЪЪ111111ъъъ1.
+            .1ЪъъЪЪЪЪЪ111ЪЪЪЪЪ1ЪЪъЫ111..
+            ..11111ЪЪ1...11111.1111.....
+        ",
+        "node_coal": "
+            ....1ЪЪЪЪ11111111111111Ы11..
+            ...1ъъ11111ъЫЫЫ111BB111ЫЫЫ1.
+            ..1ЪЪ1BBBBB1Ыъ1NNBBBBBB11ЫЫ1
+            .1Ъъ1NNBBBBC11NNNNBBBBCCC1Ы1
+            .1ъ1NNNNNNCCC1NNNNEEECCCC1Ы1
+            .11NNNNEEECCC1NNNEAAAECCC1ъ1
+            1Ы1EEEAAAEE111σ1EEEEEECCCC11
+            ЫЫ1EEEEA111BBBρB11EEECCCC1ъ1
+            ъъъ111E1NNNNBτBBBB1CCCCC1Ыъ1
+            1ъ1τBB11NNσNBBBBBCC1C1111ЫЫъ
+            11NBBB1NσρNNEEEBCCCC1σNBB1ЫЫ
+            1NNNEB1τNNNAEEEACCCCρNNBBC1Ы
+            1NNAEE1AAAAAEEAECCCCσ1EAECC1
+            1EEAAE1AAAAEEEAECCCτ1AAEECC1
+            1AECEC1AAAACEEACCCCC1AEEECC1
+            .1ACCCCτAACCCCCCCCC1AACCCCC1
+            .111111ЪσCCCCCCCCC1Ы1CCCCC1.
+            ..1ЪЪЪЪЪЪ11CCCCCC1τЫЪ11111..
+            ..1ЪЪЪЪЪЪЪЪ111111ЫЫъЪЪЪЪ1...
+            ...11Ъ111111111ЪЪЪЪ11111....
         ",
         "lab_check": "
             .......δ
