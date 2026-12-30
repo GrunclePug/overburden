@@ -9,7 +9,7 @@ use oxel_core::{
     Snapshot, SoundEvent, SoundId, TICK_DT,
 };
 use oxel_inventory::ItemId;
-use oxel_inventory::container::{Container, Stack};
+use oxel_inventory::container::Container;
 use oxel_tiles::{
     Aim, Body, Dig, Digs, Edits, Grid, Kind, Legs, Steer, Stride, TilePos, TileSet, Tool,
     first_solid, in_the_way,
@@ -25,6 +25,7 @@ use crate::items::{self, Items, Length, Plan, Recipe};
 use crate::map::Seen;
 use crate::node::Node;
 use crate::research::{self, Perks, Topic};
+use crate::stores::{has_room, stow};
 use crate::world::{self, SURFACE, Stratum, WIDTH};
 
 /// How far the robot reaches, in tiles.
@@ -202,6 +203,8 @@ pub enum Held {
     Splitter,
     /// It becomes ground again: see [`Mine::block`].
     Block,
+    /// The hand is empty.
+    Nothing,
 }
 
 const fn tool(power: f64, tier: u32) -> Held {
@@ -212,8 +215,9 @@ const fn tool(power: f64, tier: u32) -> Held {
     })
 }
 
-/// What the robot has at hand: the tools, weakest first, and what it can place.
-pub const KIT: [(&str, Held); 14] = [
+/// What the robot has at hand: the tools, weakest first, what it can place, and
+/// nothing.
+pub const KIT: [(&str, Held); 15] = [
     ("Pickaxe", tool(3.0, 0)),
     ("Drill", tool(16.0, 1)),
     ("Laser", tool(160.0, 2)),
@@ -228,7 +232,11 @@ pub const KIT: [(&str, Held); 14] = [
     ("Research station", Held::Machine(Machine::Lab)),
     ("Auto drill", Held::Machine(Machine::Rig)),
     ("Charging post", Held::Machine(Machine::Post)),
+    ("Nothing", Held::Nothing),
 ];
+
+/// An empty hand, in [`KIT`]. It has no place in [`Mine::bar`].
+pub const EMPTY: usize = KIT.len() - 1;
 
 /// How many of [`KIT`] are tools.
 pub const TOOLS: usize = 3;
@@ -629,11 +637,10 @@ impl Mine {
             let way = to - drop.body.pos;
             let far = way.length();
             let near = far < PULL;
-            let one = Stack::new(drop.item, 1);
             // What doesn't fit stays on the ground until it does.
-            let fits = self.hold.room(&self.items, &one) > 0;
+            let fits = has_room(&self.hold, &self.items, drop.item);
             self.full |= near && !fits;
-            if fits && far < 0.9 && self.hold.put(&self.items, one).is_ok() {
+            if fits && far < 0.9 && stow(&mut self.hold, &self.items, drop.item) {
                 self.say_item(Noise::Collect, drop.body.pos, drop.item);
                 return false;
             }
@@ -747,15 +754,20 @@ impl Game for Mine {
                 let mut bar = self.bar();
                 bar.retain(|&index| self.owns(index));
                 let at = bar.iter().position(|&index| index == self.held);
-                self.held =
-                    bar[(at.unwrap_or(0) + if back { bar.len() - 1 } else { 1 }) % bar.len()];
+                let last = bar.len() - 1;
+                self.held = bar[match at {
+                    Some(at) => (at + if back { last } else { 1 }) % bar.len(),
+                    None if back => last,
+                    None => 0,
+                }];
             }
         }
         if (1..TOOLS).contains(&self.held) {
             // A better one takes its place.
             self.held = self.digger();
         }
-        if !self.owns(self.held) && KIT[self.held].1 != Held::Block {
+        let stays = matches!(KIT[self.held].1, Held::Block | Held::Nothing);
+        if !self.owns(self.held) && !stays {
             // The last one was put down. Blocks stay in hand, or else a tool would
             // dig up what they built.
             self.held = (0..TOOLS).rev().find(|&i| self.owns(i)).unwrap_or(0);
@@ -783,12 +795,12 @@ impl Game for Mine {
             Held::Torch if input.pressed(Act::Dig) => self.place(self.torch),
             Held::Charge if input.pressed(Act::Dig) => self.light(),
             Held::Block => self.place_blocks(input),
-            Held::Torch | Held::Charge | Held::Belt | Held::Splitter => {}
+            Held::Torch | Held::Charge | Held::Belt | Held::Splitter | Held::Nothing => {}
             Held::Machine(machine) if input.pressed(Act::Dig) => self.erect(machine),
             Held::Machine(_) => {}
         }
         self.digs.heal(sim.tick.0, HEAL);
-        if input.pressed(Act::Torch) && !busy {
+        if input.pressed(Act::Torch) && !busy && self.held != EMPTY {
             self.place(self.torch);
         }
         if input.pressed(Act::Dump) {

@@ -1,7 +1,7 @@
 //! The rules, without a window.
 
 use overburden::base::{FLIGHT, FUEL, IN, LANDING, Machine, Order, Page, Station};
-use overburden::game::{Act, KIT, Mine, Noise, TOOLS};
+use overburden::game::{Act, EMPTY, Held, KIT, Mine, Noise, TOOLS};
 use oxel_core::{Command, InputScript, SimRunner};
 use oxel_inventory::ItemId;
 use oxel_inventory::container::Stack;
@@ -279,7 +279,7 @@ fn bury(runner: &mut Runner, kind: &str) {
 fn a_full_hold_leaves_the_rest_on_the_ground_until_dirt_is_dumped() {
     let mut runner = start();
     let [dirt, gold] = ["dirt", "gold"].map(|name| item(&runner, name));
-    let room = runner.game.capacity() - 4;
+    let room = runner.game.capacity();
     give(&mut runner, "dirt", room);
     assert_eq!(runner.game.kg(), room, "a piece of dirt weighs a kilogram");
     bury(&mut runner, "gold");
@@ -296,6 +296,88 @@ fn a_full_hold_leaves_the_rest_on_the_ground_until_dirt_is_dumped() {
 
     let noises = play(&mut runner, 1, "[(from: 0, to: 0, press: [Dump])]");
     assert!(!noises.contains(&Noise::Dump), "there is no dirt left");
+}
+
+#[test]
+fn the_last_piece_goes_in_as_long_as_there_is_any_room() {
+    let mut runner = start();
+    let gold = item(&runner, "gold");
+    let most = runner.game.capacity();
+    give(&mut runner, "dirt", most - 1);
+    assert_eq!(runner.game.room(gold), 1);
+    bury(&mut runner, "gold");
+    let dig = "[(from: 0, to: 0, look: (-32, 64), press: [Drill]), (from: 1, to: 59, hold: [Dig])]";
+    let noises = play(&mut runner, 60, dig);
+    let collected = noises.iter().filter(|&&n| n == Noise::Collect).count();
+    assert_eq!(
+        (collected, runner.game.hold.count(gold)),
+        (1, 1),
+        "just one"
+    );
+    assert!(runner.game.full && runner.game.kg() > most);
+    assert_eq!(runner.game.capacity(), most);
+
+    // Out of storage, too. A machine has to fit, though.
+    let mut runner = at_the_pod();
+    let [stone, furnace] = ["stone", "furnace"].map(|name| item(&runner, name));
+    give(&mut runner, "stone", 200);
+    give(&mut runner, "furnace", 1);
+    ask(&mut runner, Order::PutAll);
+    for order in [Order::Take(stone), Order::TakeAll] {
+        give(&mut runner, "dirt", most - 21);
+        ask(&mut runner, Order::Take(furnace));
+        assert_eq!(
+            (runner.game.room(furnace), runner.game.kg()),
+            (0, most - 21)
+        );
+        assert_eq!(runner.game.room(stone), 11);
+        assert_eq!(ask(&mut runner, order), [Noise::Move]);
+        assert_eq!(count(&runner, "stone"), 11);
+        assert_eq!(runner.game.stored(stone), 189);
+        assert_eq!(runner.game.kg(), most + 1);
+        assert_eq!(ask(&mut runner, order), [Noise::Refuse], "it is full now");
+        play(&mut runner, 1, "[(from: 0, to: 0, press: [Dump])]");
+        ask(&mut runner, Order::Put(stone));
+    }
+}
+
+#[test]
+fn the_key_of_what_is_in_hand_empties_it() {
+    let mut runner = start();
+    bury(&mut runner, "dirt");
+    give(&mut runner, "dirt", 5);
+    let hand = |runner: &Runner| KIT[runner.game.held].1;
+    let press = |runner: &mut Runner, key: &str| {
+        let script = format!("[(from: 0, to: 0, press: [{key}])]");
+        play(runner, 1, &script)
+    };
+    let before = runner.game.grid.edits();
+    for key in ["Pick", "Drill", "Third", "Fourth"] {
+        runner.game.held = EMPTY;
+        press(&mut runner, key);
+        assert_ne!(hand(&runner), Held::Nothing, "{key}");
+        press(&mut runner, key);
+        assert_eq!(hand(&runner), Held::Nothing, "{key}");
+    }
+    // It neither digs nor places anything, and stays empty.
+    let both = "[(from: 0, to: 0, look: (-32, 64)), (from: 1, to: 119, hold: [Dig, Torch])]";
+    assert_eq!(play(&mut runner, 120, both), []);
+    assert_eq!(runner.game.grid.edits(), before);
+    let mut runner = Runner::load(&runner.save().unwrap()).unwrap();
+    assert_eq!(hand(&runner), Held::Nothing);
+    for (key, name) in [("Next", "Pickaxe"), ("Back", "Block")] {
+        runner.game.held = EMPTY;
+        press(&mut runner, key);
+        assert_eq!(KIT[runner.game.held].0, name);
+    }
+    // So does a click on it, in the toolbar and in the hold.
+    let dirt = item(&runner, "dirt");
+    for order in [Order::Wield(dirt), Order::Hand(3)] {
+        assert_eq!(hand(&runner), Held::Block);
+        ask(&mut runner, order);
+        assert_eq!(hand(&runner), Held::Nothing);
+        ask(&mut runner, order);
+    }
 }
 
 #[test]

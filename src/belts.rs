@@ -15,6 +15,7 @@ use crate::base::{FUEL, IN, Machine, OUT, Station};
 use crate::game::{Act, Drop, Held, KIT, Mine, Noise};
 use crate::items::{Items, Recipe};
 use crate::rig::{STASH, TANK};
+use crate::stores::stow;
 
 /// How far things ride in a tick, of [`Belts::LONG`] for a tile.
 pub const SPEED: u16 = 4;
@@ -517,7 +518,7 @@ impl Mine {
 
     /// Puts an item in the hold, or on the ground if it is full.
     fn give(&mut self, at: DVec2, item: ItemId) {
-        if self.hold.put(&self.items, Stack::new(item, 1)).is_err() {
+        if !stow(&mut self.hold, &self.items, item) {
             let body = Body::standing(at, DVec2::splat(0.5));
             self.drops.push(Drop { item, body });
         }

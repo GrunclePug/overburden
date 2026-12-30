@@ -358,6 +358,7 @@ impl MineScene {
         let mut turn = libm::atan2(look.y, look.x);
         let mut out = 1.0;
         let placing = match KIT[game.held].1 {
+            Held::Nothing => return,
             Held::Tool(_) => None,
             Held::Torch => Some((self.torch, 0.75)),
             Held::Charge => Some((self.works.charge(), 1.0)),
@@ -621,7 +622,7 @@ impl Scene for MineScene {
         // What placing would add, half there.
         match KIT[game.held].1 {
             _ if game.landing() => {}
-            Held::Tool(_) => {}
+            Held::Tool(_) | Held::Nothing => {}
             Held::Machine(machine) if !carries(game, machine) => {}
             Held::Belt | Held::Splitter | Held::Machine(Machine::Loader) => {
                 self.lines.ghost(game, frame);

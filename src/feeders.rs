@@ -3,7 +3,6 @@
 use oxel_2d::{Art, ArtError, SpriteId};
 use oxel_core::libm;
 use oxel_inventory::ItemId;
-use oxel_inventory::container::Stack;
 use oxel_tiles::Kind;
 
 use overburden::base::{BURN, Machine, Order, Station};
@@ -316,10 +315,10 @@ impl Feeders {
         panel.text_to(end, top + 20, &second, color);
 
         Windows::fill(panel, sight, touch, rect, Half::Left, "Put in coal");
-        let some = station.store.get(STASH).is_some_and(|stack| {
-            let one = Stack::new(stack.item, 1);
-            game.hold.room(&game.items, &one) > 0
-        });
+        let some = station
+            .store
+            .get(STASH)
+            .is_some_and(|stack| game.room(stack.item) > 0);
         let order = some.then_some(Order::TakeAll);
         let text = ("Take it all", goods.key(Act::Other), Vec::new());
         Windows::button(panel, touch, rect, Half::Right, text, order);
@@ -666,6 +665,8 @@ fn cable(panel: &mut Panel<'_>, [from, to, y]: [i32; 3], live: bool, age: u32) {
 
 #[cfg(test)]
 mod tests {
+    use oxel_inventory::container::Stack;
+
     use super::*;
     use oxel_core::{InputFrame, SimRunner};
     use oxel_tiles::glam::DVec2;

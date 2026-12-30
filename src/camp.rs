@@ -16,6 +16,7 @@ use crate::items::Product;
 use crate::lift::TALL;
 use crate::research::Standing;
 use crate::rig::TANK;
+use crate::stores::{has_room, stow};
 use crate::world::{self, WIDTH};
 
 /// How far from a station's edge the robot reaches it, in tiles.
@@ -368,11 +369,21 @@ impl Mine {
             }
             Order::Lock(item) => self.lock(desk.station, item).then_some(Noise::Move),
             Order::Take(item) => {
-                let moved = station.store.move_to(items, &mut self.hold, item, u64::MAX);
+                let to = &mut self.hold;
+                let mut moved = station.store.move_to(items, to, item, u64::MAX);
+                if station.store.count(item) > 0 && stow(to, items, item) {
+                    moved += station.store.take(item, 1).map_or(0, |()| 1);
+                }
                 (moved > 0).then_some(Noise::Move)
             }
             Order::TakeAll if pod => {
-                let moved = station.store.move_all(items, &mut self.hold);
+                let to = &mut self.hold;
+                let mut moved = station.store.move_all(items, to);
+                let rest: Vec<_> = station.store.stacks().map(|stack| stack.item).collect();
+                let last = rest.into_iter().find(|&item| has_room(to, items, item));
+                if let Some(item) = last.filter(|&item| stow(to, items, item)) {
+                    moved += station.store.take(item, 1).map_or(0, |()| 1);
+                }
                 (moved > 0).then_some(Noise::Move)
             }
             Order::TakeAll => {
@@ -386,7 +397,9 @@ impl Mine {
                     let Some(stack) = station.store.get(slot).cloned() else {
                         continue;
                     };
-                    let count = self.hold.put_some(items, stack);
+                    let (item, all) = (stack.item, stack.count);
+                    let mut count = self.hold.put_some(items, stack);
+                    count += u64::from(count < all && stow(&mut self.hold, items, item));
                     station.store.take_from(slot, count);
                     moved += count;
                 }
@@ -520,7 +533,7 @@ impl Mine {
     /// The item that putting down this thing in [`KIT`] takes, if any.
     pub fn item_of(&self, index: usize) -> Option<ItemId> {
         match KIT.get(index)?.1 {
-            Held::Tool(_) | Held::Torch => None,
+            Held::Tool(_) | Held::Torch | Held::Nothing => None,
             Held::Charge => Some(self.charge),
             Held::Machine(machine) => self.kit(machine),
             Held::Belt => Some(self.belt),

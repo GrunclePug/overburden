@@ -6,6 +6,7 @@ use oxel_inventory::container::{Container, Rule, Stack};
 
 use crate::base::{IN, Machine, Station};
 use crate::game::Mine;
+use crate::items::Items;
 
 /// So many of an item that go into a station.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -25,6 +26,30 @@ impl Load {
     }
 }
 
+/// The heaviest thing that the last bit of room in the hold is enough for, in
+/// kilograms.
+const SMALL: u64 = 12;
+
+/// Whether one more of an item goes in the hold. As long as there is any room, a
+/// small one does, or else a kilogram could be left that nothing fits in.
+pub(crate) fn has_room(hold: &Container, items: &Items, item: ItemId) -> bool {
+    let small = items.get(item).is_some_and(|item| item.weight <= SMALL);
+    let some = || hold.limit().is_none_or(|limit| hold.weight(items) < limit);
+    hold.room(items, &Stack::new(item, 1)) > 0 || small && some()
+}
+
+/// Puts one of an item in the hold, if there is room as [`has_room`] says.
+pub(crate) fn stow(hold: &mut Container, items: &Items, item: ItemId) -> bool {
+    if !has_room(hold, items, item) {
+        return false;
+    }
+    let limit = hold.limit();
+    hold.set_limit(None);
+    let done = hold.put(items, Stack::new(item, 1)).is_ok();
+    hold.set_limit(limit);
+    done
+}
+
 impl Mine {
     /// How many of an item there are to use: in the hold and in storage.
     pub fn supply(&self, item: ItemId) -> u64 {
@@ -35,6 +60,16 @@ impl Mine {
     pub fn stored(&self, item: ItemId) -> u64 {
         let pod = self.base.stations.first();
         pod.map_or(0, |pod| pod.store.count(item))
+    }
+
+    /// How many more of an item go in the hold. The last one may be a bit too heavy
+    /// for what room there is.
+    pub fn room(&self, item: ItemId) -> u64 {
+        let room = self.hold.room(&self.items, &Stack::new(item, 1));
+        let weight = self.items.get(item).map_or(0, |item| item.weight);
+        let left = self.capacity().saturating_sub(self.kg());
+        let more = weight <= SMALL && left > room.saturating_mul(weight);
+        room.saturating_add(u64::from(more))
     }
 
     /// The hold and storage without all of this, if it is there.

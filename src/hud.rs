@@ -7,7 +7,7 @@ use oxel_core::libm;
 use oxel_tiles::{Kind, TilePos};
 
 use overburden::base::{Machine, Order, Station};
-use overburden::game::{Act, Held, KIT, Mine, Noise, TOOLS};
+use overburden::game::{Act, EMPTY, Held, KIT, Mine, Noise, TOOLS};
 use overburden::items::Item;
 use overburden::lift::{TALL, Trip};
 use overburden::node::{self, Node};
@@ -866,7 +866,8 @@ impl Board {
         let full = self.full > 0 || kg >= capacity;
         let color = if full { RED } else { CREAM };
         let number = |kg| self.goods.number(kg);
-        let weight = format!("{} / {} kg", number(kg), number(capacity));
+        // The last piece may be a bit too heavy for what room there was.
+        let weight = format!("{} / {} kg", number(kg.min(capacity)), number(capacity));
         panel.text_to(x + wide - 12, y + 11, &weight, color);
         panel.bar(x + 10, y + 26, wide - 20, &parts, capacity, full);
         let mut found = vec![None; game.items.len()];
@@ -970,6 +971,9 @@ impl Board {
                 panel.tag((left + 13).min(most), y - 19, &name);
             }
             at += STEP as f32 * ease(place.open);
+        }
+        if game.held == EMPTY && self.held.1 < NAMED && calm {
+            panel.tag(x + wide / 2, y - 19, "Nothing in hand");
         }
         let open = self.windows.is_open();
         if self.full > 0 && !open {

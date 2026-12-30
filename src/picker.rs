@@ -27,7 +27,8 @@ const ACROSS: i32 = 9;
 /// What a loader can be told to take: everything but what the robot puts down.
 fn goods(game: &Mine) -> impl Iterator<Item = ItemId> {
     let placed = |item: &ItemId| {
-        let held = |kit: &(&str, Held)| matches!(kit.1, Held::Tool(_) | Held::Torch);
+        let held =
+            |kit: &(&str, Held)| matches!(kit.1, Held::Tool(_) | Held::Torch | Held::Nothing);
         let mut kit = (0..KIT.len()).filter(|&i| !held(&KIT[i]));
         kit.any(|index| game.item_of(index) == Some(*item))
     };

@@ -7,7 +7,7 @@ use oxel_tiles::{Kind, Shape, TilePos};
 
 use crate::base::Machine;
 use crate::belts::{Stroke, walk};
-use crate::game::{Act, Held, KIT, Mine, Noise, REACH, TOOLS};
+use crate::game::{Act, EMPTY, Held, KIT, Mine, Noise, REACH, TOOLS};
 
 /// The most tiles that a stroke goes on in a tick.
 const FAST: usize = 24;
@@ -102,23 +102,27 @@ impl Mine {
         })
     }
 
-    /// Takes an item out of the hold in hand, to put it down.
+    /// Takes an item out of the hold in hand, to put it down, or puts it away if it
+    /// is in hand already.
     pub(crate) fn wield(&mut self, item: ItemId) {
         let index = self.hand_for(item).filter(|_| self.hold.count(item) > 0);
         let Some(index) = index else {
             self.say(Noise::Refuse, self.body.pos, Kind::AIR);
             return;
         };
+        let same = index == self.held && self.item_of(index) == Some(item);
         if KIT[index].1 == Held::Block {
             self.base.block = Some(item);
         }
-        self.held = index;
+        self.held = if same { EMPTY } else { index };
         self.say(Noise::Move, self.body.pos, Kind::AIR);
     }
 
-    /// Takes the thing at this place of [`Mine::bar`] in hand.
+    /// Takes the thing at this place of [`Mine::bar`] in hand. If it is in hand
+    /// already, that is empty from now on, so that nothing gets broken or placed.
     pub(crate) fn take_in_hand(&mut self, at: usize) {
         match self.bar().get(at) {
+            Some(&index) if index == self.held => self.held = EMPTY,
             Some(&index) if self.owns(index) => self.held = index,
             _ => self.say(Noise::Refuse, self.body.pos, Kind::AIR),
         }

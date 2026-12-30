@@ -170,6 +170,9 @@ pub fn wield(game: &Mine, item: ItemId) -> Option<Offer> {
     let index = game.hand_for(item).filter(|_| game.hold.count(item) > 0)?;
     let name = label(game, item).to_lowercase();
     let text = match KIT[index].1 {
+        _ if index == game.held && game.item_of(index) == Some(item) => {
+            format!("Put the {name} away")
+        }
         Held::Block => format!("Build with {name}"),
         _ => format!("Take the {name}"),
     };
@@ -249,7 +252,7 @@ pub fn put(game: &Mine, goods: &Goods, index: usize, item: ItemId) -> Offer {
 /// What a click on an item in a station does.
 pub fn take(game: &Mine, goods: &Goods, station: &Station, item: ItemId) -> Offer {
     let have = station.store.count(item);
-    match game.hold.room(&game.items, &Stack::new(item, 1)) {
+    match game.room(item) {
         0 => Err("The hold is full".to_owned()),
         room => {
             let many = count_of(&goods.number(have.min(room)), label(game, item));
@@ -1020,7 +1023,7 @@ impl Windows {
         let order = (!game.hold.is_empty()).then_some(Order::PutAll);
         let text = ("Put it all in", goods.key(Act::Use), Vec::new());
         Self::button(panel, touch, rect, Half::Left, text, order);
-        let room = |stack: &Stack| game.hold.room(&game.items, stack) > 0;
+        let room = |stack: &Stack| game.room(stack.item) > 0;
         let order = station.store.stacks().any(room).then_some(Order::TakeAll);
         let text = ("Take it all", goods.key(Act::Other), Vec::new());
         Self::button(panel, touch, rect, Half::Right, text, order);
@@ -1321,7 +1324,7 @@ impl Windows {
             many(&stock::short(label(game, item)))
         });
         let text = format!("Take the {}", text.rsplit(' ').next().unwrap_or(&text));
-        let room = |item| game.hold.room(&game.items, &Stack::new(item, 1)) > 0;
+        let room = |item| game.room(item) > 0;
         let order = made.is_some_and(room).then_some(Order::TakeAll);
         let text = (&*text, goods.key(Act::Other), Vec::new());
         Self::button(panel, touch, rect, Half::Right, text, order);

@@ -79,6 +79,7 @@ An installed game starts with `overburden`.
 | 1, 2, 3 or the wheel | Take the pickaxe, your best mining tool or torches |
 | 4 or the wheel | Take blocks to build with: dirt, or what you last clicked in the hold |
 | 5 to 0 or the wheel | Take what else there is to put down: blasting charges, conveyors and machines, as the toolbar shows them |
+| The key of what is in hand | Put it away. With an empty hand nothing gets dug or placed |
 | E | Open the pod or a machine, then the orange button. In a shaft, call the elevator |
 | Ctrl | Switch between smart digging and precise digging, which takes only the block under the pointer |
 | R | The blue button in a window. Outside, turn around the line of conveyors you point at, or turn a loader or what is in hand. While you draw a line, turn a corner |
