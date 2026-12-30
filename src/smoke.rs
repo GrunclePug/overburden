@@ -20,6 +20,8 @@ pub enum Stuff {
     Steam,
     /// Dust off the ground.
     Dust,
+    /// What a blast leaves: it glows at first, and then it is dark smoke.
+    Fumes,
 }
 
 struct Puff {
@@ -78,6 +80,7 @@ impl Smoke {
             Stuff::Trail | Stuff::Smoke => 70,
             Stuff::Steam => 26,
             Stuff::Dust => 62,
+            Stuff::Fumes => 58,
         } + self.rng.below(18);
         let vel = vel * (1.0 + 0.25 * self.spread());
         self.puffs.push(Puff {
@@ -119,6 +122,7 @@ impl Smoke {
             puff.vel.y -= match puff.stuff {
                 Stuff::Dust => 0.0,
                 Stuff::Smoke => 0.17,
+                Stuff::Fumes => 0.12,
                 _ => 0.08,
             };
         }
@@ -166,7 +170,11 @@ impl Smoke {
             // It swells, stays a while, and comes apart.
             let less = usize::from(t < 0.12) + usize::from(t > 0.6) + usize::from(t > 0.82);
             let size = (puff.size + less).min(self.looks.len() - 1);
-            let hot = puff.stuff == Stuff::Burning && t < 0.45;
+            let hot = match puff.stuff {
+                Stuff::Burning => t < 0.45,
+                Stuff::Fumes => t < 0.15,
+                _ => false,
+            };
             let [r, g, b, _] = match puff.stuff {
                 Stuff::Burning if t < 0.12 => srgb_rgb(0xff, 0xec, 0xa0),
                 Stuff::Burning if t < 0.26 => srgb_rgb(0xff, 0xa8, 0x48),
@@ -175,6 +183,9 @@ impl Smoke {
                 Stuff::Trail | Stuff::Smoke => srgb_rgb(0x9a, 0x98, 0xa4),
                 Stuff::Steam => srgb_rgb(0xf4, 0xfb, 0xff),
                 Stuff::Dust => srgb_rgb(0xc4, 0x9a, 0x70),
+                Stuff::Fumes if t < 0.06 => srgb_rgb(0xff, 0xa8, 0x48),
+                Stuff::Fumes if hot => srgb_rgb(0xb8, 0x48, 0x2c),
+                Stuff::Fumes => srgb_rgb(0x7a, 0x72, 0x7c),
             };
             // Fire is brighter than what it is drawn with.
             let bright = if hot { 1.4 } else { 1.0 };

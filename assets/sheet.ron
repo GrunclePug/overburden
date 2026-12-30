@@ -260,27 +260,27 @@ Sheet(
             ...kkkkkkk......kηgDk...
             .kkkkkkkkkkkkkkkkkkkkkk.
             kHHHOOOOOOOOOooooooooddk
-            kHOkkkkkkkkkoookkkkkkodk
-            kOkkκκκκκκkkoGokbbbbkodk
-            kOkκκκκκκκκkoookbbbbkodk
-            kOkκκκκκκκκkoGokbbbbkodk
-            kOkκκκκκκκκkoookbbbbkodk
-            kokκκκκκκκκkoGokAAAAkodk
-            kokκκκκκκκκkoookkkkkkdλk
-            kokkκκκκκκkkoooooooodddk
-            kdokkkkkkkkkoooooodddλλk
-            kdddddddddddddddddddλλλk
-            .kkkkkkkkkkkkkkkkkkkkkk.
-            .kkGgDkkGGηηgggDDkkGgDkk
-            .kkGgDkkkkkkkkkkkkkGgDkk
-            ..kGgDk...........kGgDk.
-            .kGgDk.............kGgDk
-            .kGgDk.............kGgDk
-            .kGgDk.............kGgDk
-            kGgDk..............kGgDk
+            kHkkkkkkkkkkokkkkkkkkodk
+            kOkκκκκκκκκkokbbbbbbkodk
+            kOkκκκκκκκκkokbbbbbbkodk
+            kOkκκκκκκκκkokbbbbbbkodk
+            kOkκκκκκκκκkokAAAAAAkodk
+            kOkκκκκκκκκkokkkkkkkkodk
+            kokκκκκκκκκkoooooooooodk
+            kokκκκκκκκκkooGkGkGkodλk
+            kokκκκκκκκκkoooooooooddk
+            kdkkkkkkkkkkoooooddddλλk
+            kkkkkkkkkkkkkkkkkkkkkkkk
+            .kGηgDk.kGηgθDk.kGηgDk..
+            .kGηgDk.kGηgθDk.kGηgDk..
+            .kGηgDk.kkkkkkk.kGηgDk..
+            kGηgDk...........kGηgDk.
+            kGηgDk...........kGηgDk.
+            kGηgDk...........kGηgDk.
             kkkkkkk..........kkkkkkk
-            kGηggDk.kkkkkkkk.kGηggDk
-            kθθDDDkkGGηggθDDkkθθDDDk
+            ksGηgDk.kkkkkkkk.ksGηgDk
+            kGηgθDkkGGηηgθDDkkGηgθDk
+            kηgθDDkkηηggθDDκkkηgθDDk
             kkkkkkkkkkkkkkkkkkkkkkkk
         ",
         "post": "
@@ -704,6 +704,69 @@ Sheet(
             ....1GggggDD1.......
             ....111111111.......
         ",
+        "lab_check": "
+            .......δ
+            ......δε
+            δ....δε.
+            εδ..δε..
+            .εδδε...
+        ",
+        "rig_bit_2": "
+            ...k...
+            .kGkyk.
+            .yηkgk.
+            kGkokDk
+            .kgkgy.
+            .kykDk.
+            ...k...
+        ",
+        "rig_bit_1": "
+            .k...k.
+            kGykηgk
+            .kηkyk.
+            .kyokg.
+            .kgkgk.
+            kgykDDk
+            .k...k.
+        ",
+        "rig_bit_0": "
+            ..k.k..
+            .kyGgk.
+            kGkηkyk
+            .ηyokg.
+            kykgkDk
+            .kgDyk.
+            ..k.k..
+        ",
+        "rig_beacon": "
+            .kk.
+            kβαk
+            kαγk
+            kkkk
+        ",
+        "rig_engine": "
+            ........................
+            ........................
+            ........................
+            .kkkkkkkkkkk...kkkkkkk..
+            .kHHOOOOoodk...kGηgθDk..
+            ..kHOOOoodk....kkkkkkk..
+            ...kHOoodk......kηgDk...
+            ...kkkkkkk......kηgDk...
+            .kkkkkkkkkkkkkkkkkkkkkk.
+            kHHHOOOOOOOOOooooooooddk
+            kHkkkkkkkkkkokkkkkkkkodk
+            kOkκκκκκκκκkokbbbbbbkodk
+            kOkκκκκκκκκkokbbbbbbkodk
+            kOkκκκκκκκκkokbbbbbbkodk
+            kOkκκκκκκκκkokAAAAAAkodk
+            kOkκκκκκκκκkokkkkkkkkodk
+            kokκκκκκκκκkoooooooooodk
+            kokκκκκκκκκkooGkGkGkodλk
+            kokκκκκκκκκkoooooooooddk
+            kdkkkkkkkkkkoooooddddλλk
+            kkkkkkkkkkkkkkkkkkkkkkkk
+        ",
         "charge_lit": "
             ...k.TY.
             .kkkTkkk
@@ -824,19 +887,17 @@ Sheet(
             kABAAkABAAk
         ",
         "lab_sample": "
-            ..Gη..
-            .Gηgg.
-            Gηggθθ
-            gηgθθD
-            .gθθD.
-            ..DD..
+            .ww.
+            wwGg
+            wGgg
+            .gD.
         ",
         "lab_arm": "
-            .kkkkkkk
-            kodkGgθk
-            cČkkHOok
-            kodkGgθk
-            .kkkkkkk
+            .kkkkkk
+            kodkGgk
+            cČkkHOk
+            kodkGgk
+            .kkkkkk
         ",
         "lab_dish_4": "
             ...kkkkk...

@@ -3,9 +3,10 @@
 use oxel_2d::glam::{DVec2, Vec2};
 use oxel_2d::{Art, Frame, Hud, Keys, Pointer, Scene, Shell, Sprite, SpriteId, srgb_rgb};
 use oxel_core::{Command, Rng, Sim, libm};
-use oxel_tiles::{Kind, Lamp};
+use oxel_tiles::{Kind, Lamp, TilePos};
 
 use overburden::base::{Machine, Order};
+use overburden::blast::BLAST;
 use overburden::game::{Act, Held, KIT, Mine, Noise};
 use overburden::world::{HEIGHT, SURFACE, WIDTH};
 
@@ -53,6 +54,8 @@ pub struct MineScene {
     rng: Rng,
     tick: u64,
     camera: [DVec2; 2],
+    /// How far blasts shake it off its place.
+    jolt: [DVec2; 2],
     board: Board,
     menu: Menu,
     /// How much the robot is in a winch's car, from 0 to 1.
@@ -79,8 +82,11 @@ fn color(name: &str) -> [f32; 4] {
         "copper_bar" => [0xf0, 0x90, 0x50],
         "iron_bar" => [0xc9, 0xd2, 0xdc],
         "gold_bar" => [0xff, 0xd0, 0x40],
-        "furnace" => [0x7d, 0x88, 0x9a],
-        "winch" => [0xd9, 0x72, 0x2b],
+        "steel" => [0x8a, 0xa2, 0xcf],
+        "lens" => [0xd2, 0xa6, 0xff],
+        "charge" => [0xff, 0x5a, 0x4a],
+        "furnace" | "lab" | "post" => [0x7d, 0x88, 0x9a],
+        "winch" | "rig" => [0xd9, 0x72, 0x2b],
         _ => [0xb9, 0x82, 0x46],
     };
     srgb_rgb(r, g, b)
@@ -100,6 +106,23 @@ impl MineScene {
                 ticks,
                 color,
             });
+        }
+    }
+
+    /// Bits of the ground around a blast, thrown out of its middle.
+    fn scatter(&mut self, game: &Mine, at: DVec2) {
+        for i in 0..28 {
+            let turn = f64::from(i) * std::f64::consts::TAU / 28.0;
+            let way = DVec2::new(libm::cos(turn), libm::sin(turn));
+            // What it broke is gone, but the same ground goes on behind it.
+            let mut kinds = (0..8).filter_map(|step| {
+                let pos = TilePos::at(at + way * (1.0 + f64::from(step)));
+                let kind = game.grid.get(pos)?.front;
+                (kind != Kind::AIR).then_some(kind)
+            });
+            if let Some(kind) = kinds.next() {
+                self.throw(at + way * BLAST * 0.6, kind, 3, 22.0);
+            }
         }
     }
 
@@ -371,6 +394,8 @@ impl Scene for MineScene {
 
     fn new(art: &Art, game: &Mine, sim: &Sim) -> anyhow::Result<Self> {
         let cracks = (0..4).map(|i| art.sprite(&format!("crack_{i}")));
+        let pieces = game.items.iter().map(|(_, item)| color(&item.name));
+        let pieces: Vec<_> = pieces.collect();
         let camera = pod::camera(game, game.body.pos).unwrap_or(game.body.pos);
         Ok(Self {
             robot: [art.sprite("robot_a")?, art.sprite("robot_b")?],
@@ -386,20 +411,17 @@ impl Scene for MineScene {
             cloud: art.sprite("cloud")?,
             cracks: cracks.collect::<Result<_, _>>()?,
             colors: game.tiles.iter().map(|(_, def)| color(&def.name)).collect(),
-            pieces: game
-                .items
-                .iter()
-                .map(|(_, item)| color(&item.name))
-                .collect(),
+            pieces: pieces.clone(),
             chips: Vec::new(),
             smoke: Smoke::new(art, sim.seed())?,
             pod: Pod::new(art)?,
             furnaces: Furnaces::new(art)?,
             elevators: Elevators::new(art)?,
-            works: Works::new(art)?,
+            works: Works::new(art, pieces)?,
             rng: Rng::new(sim.seed()),
             tick: 0,
             camera: [camera; 2],
+            jolt: [DVec2::ZERO; 2],
             board: Board::new(art, game)?,
             menu: Menu::new(art)?,
             inside: 0.0,
@@ -411,6 +433,7 @@ impl Scene for MineScene {
     fn set_options(&mut self, options: &Options, keys: &Keys<Self>) {
         self.ambient = options.ambient();
         self.click = options.click;
+        self.works.set_jolts(options.jolts);
         self.board.set_options(options, keys);
     }
 
@@ -432,6 +455,7 @@ impl Scene for MineScene {
                 Noise::Break => self.throw(event.at, event.kind, 9, 8.0),
                 Noise::Dump => self.throw(event.at, event.kind, 60, 9.0),
                 Noise::Land => self.throw(event.at, event.kind, 46, 15.0),
+                Noise::Blast => self.scatter(game, event.at),
                 _ => {}
             }
         }
@@ -460,11 +484,13 @@ impl Scene for MineScene {
         self.furnaces.tick(game, &mut self.smoke);
         self.elevators.tick(game, &mut self.smoke);
         self.works.tick(game, &mut self.smoke);
+        self.jolt = [self.jolt[1], self.works.jolt(game)];
         self.board.tick(game);
     }
 
     fn camera(&self, _: &Mine, _: &Sim, alpha: f64) -> DVec2 {
-        self.camera[0].lerp(self.camera[1], alpha)
+        let jolt = self.jolt[0].lerp(self.jolt[1], alpha);
+        self.camera[0].lerp(self.camera[1], alpha) + jolt
     }
 
     fn pointer(&self, game: &Mine, _: &Sim) -> Option<Pointer> {

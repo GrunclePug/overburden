@@ -6,7 +6,7 @@ use oxel_2d::{Art, Frame, Sprite, SpriteId, srgb_rgb};
 use oxel_core::libm;
 use oxel_tiles::Lamp;
 
-use overburden::base::{IMPACT, LANDING, Station};
+use overburden::base::{IMPACT, LANDING, Machine, Station};
 use overburden::game::Mine;
 
 use crate::smoke::{PIXEL, Smoke, Stuff, dot};
@@ -137,7 +137,14 @@ impl Pod {
     pub fn tick(&mut self, game: &Mine, smoke: &mut Smoke) {
         self.tick += 1;
         self.cable[0] = self.cable[1];
-        let step = if game.base.charging { 0.1 } else { -0.14 };
+        // A charging post needs no cable.
+        let mut stations = game.base.stations.iter();
+        let post = stations.any(|s| s.machine == Machine::Post && s.works());
+        let step = if game.base.charging && !post {
+            0.1
+        } else {
+            -0.14
+        };
         self.cable[1] = (self.cable[1] + step).clamp(0.0, 1.0);
         let Some(pod) = game.base.stations.first() else {
             return;
