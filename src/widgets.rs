@@ -2,6 +2,9 @@
 //! else is on.
 
 use oxel_2d::{Canvas, SpriteId};
+use oxel_core::libm;
+
+use overburden::game::Mine;
 
 use crate::panel::{CREAM, GOLD, Panel, RED, WHITE, ink, over};
 
@@ -60,6 +63,31 @@ pub enum Press {
     Other,
     /// Nothing to do right now.
     Off,
+}
+
+/// What a battery's ten cells look like.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Cells {
+    /// How full it is, from 0 to 1.
+    pub power: f64,
+    /// Whether that is little.
+    pub low: bool,
+    /// How many times as long it lasts as the first one.
+    pub times: f64,
+    /// Ticks for as long as it charges, or `None`.
+    pub beat: Option<u32>,
+}
+
+impl Cells {
+    /// Those of the robot.
+    pub fn of(game: &Mine, beat: Option<u32>) -> Self {
+        Self {
+            power: game.power,
+            low: game.low || game.power <= 0.25,
+            times: game.perks.battery,
+            beat: beat.filter(|_| game.power < 1.0),
+        }
+    }
 }
 
 /// `text` in lines that fit into `width`.
@@ -250,6 +278,100 @@ impl Panel<'_> {
             }
         }
         self.key_in(x + 10, y, key, cap);
+    }
+
+    /// A battery whose first cell is at `(x, y)`. A bigger one has two rows of
+    /// cells, and the biggest is made of crystal.
+    pub fn battery(&mut self, [x, y]: [i32; 2], [wide, tall]: [i32; 2], cells: Cells) {
+        let outline = self.outline();
+        // Half pixels between the cells.
+        let place = |cell: i32| (cell * (2 * wide + 3) + 1) / 2;
+        let long = place(9) + wide;
+        self.rect(x - 2, y - 1, long + 5, tall + 2, outline);
+        self.rect(x - 1, y - 2, long + 3, tall + 4, outline);
+        self.rect(x + long + 3, y + 2, 3, tall - 4, outline);
+        self.rect(x + long + 3, y + 3, 2, tall - 6, 0x8d8496);
+        let (light, dark) = if cells.low {
+            (0xff6a55, 0xc43c33)
+        } else if cells.times > 2.0 {
+            (0xdcb0ff, 0x9a5fe0)
+        } else {
+            (0x6cecff, 0x2fa9cf)
+        };
+        let rows = if cells.times > 1.0 {
+            let half = (tall - 1) / 2;
+            vec![(y, half), (y + half + 1, tall - half - 1)]
+        } else {
+            vec![(y, tall)]
+        };
+        let full = (cells.power * 10.0).ceil() as i32;
+        for cell in 0..10 {
+            let x = x + place(cell);
+            for &(y, tall) in &rows {
+                if cell < full {
+                    let top = tall - tall * 5 / 11;
+                    self.rect(x, y, wide, top, light);
+                    self.rect(x, y + top, wide, tall - top, dark);
+                    self.veil(x, y, wide, 1, WHITE, 0.6);
+                } else {
+                    self.rect(x, y, wide, tall, 0x2a2533);
+                    self.veil(x, y, wide, 2, 0, 0.35);
+                }
+            }
+        }
+        // The cell that fills up now.
+        if let Some(beat) = cells.beat {
+            let glow = libm::sinf(beat as f32 * 0.13) * 0.5 + 0.5;
+            let x = x + place(full.min(9));
+            for (y, tall) in rows {
+                self.veil(x, y, wide, tall, light, 0.15 + 0.5 * glow);
+            }
+        }
+    }
+
+    /// A small sun around `(x, y)`. Its rays change places as `beat` goes on.
+    pub fn sun(&mut self, x: i32, y: i32, beat: u32) {
+        const RAY: u32 = 0xffb52e;
+        let turned = beat % 48 < 24;
+        for (dx, dy) in [(0, -1), (1, 0), (0, 1), (-1, 0)] {
+            let from = if turned { 4 } else { 5 };
+            for far in from..=5 {
+                self.rect(x + dx * far, y + dy * far, 1, 1, RAY);
+            }
+        }
+        for (dx, dy) in [(1, -1), (1, 1), (-1, 1), (-1, -1)] {
+            let to = if turned { 3 } else { 4 };
+            for far in 3..=to {
+                self.rect(x + dx * far, y + dy * far, 1, 1, RAY);
+            }
+        }
+        self.round([x - 2, y - 2, 5, 5], 1, ink(GOLD));
+        self.rect(x - 1, y - 1, 2, 2, 0xfff3b0);
+    }
+
+    /// A small lock, 9 pixels wide and 11 tall.
+    pub fn lock(&mut self, x: i32, y: i32, [light, mid, dark]: [u32; 3]) {
+        const BLACK: u32 = 0x0d0a12;
+        self.round([x + 1, y - 1, 7, 7], 2, ink(BLACK));
+        self.round([x + 2, y, 5, 6], 1, ink(light));
+        self.rect(x + 3, y + 1, 3, 5, BLACK);
+        self.rect(x - 1, y + 4, 11, 8, BLACK);
+        self.rect(x, y + 5, 9, 6, mid);
+        self.rect(x, y + 5, 9, 1, light);
+        self.rect(x, y + 10, 9, 1, dark);
+        self.rect(x + 4, y + 7, 1, 2, BLACK);
+    }
+
+    /// A word on a small gold label with its left edge at `x`. Returns how
+    /// wide it is.
+    pub fn badge(&mut self, x: i32, y: i32, text: &str, shine: f32) -> i32 {
+        let w = self.canvas().width(text) + 7;
+        self.round([x, y - 3, w, 16], 2, ink(0x120e16));
+        self.round([x + 1, y - 2, w - 2, 14], 1, ink(GOLD));
+        self.veil(x + 1, y - 2, w - 2, 13, WHITE, shine);
+        self.rect(x + 2, y + 11, w - 4, 1, 0xc98a1e);
+        self.dark_text(x + 4, y, text);
+        w
     }
 
     /// A small light.

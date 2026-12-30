@@ -168,10 +168,14 @@ pub struct Row {
 pub struct Slot {
     /// What is in it, or `None` if the robot doesn't have that yet.
     pub icon: Option<SpriteId>,
-    /// Its number, from 1.
-    pub number: usize,
+    /// The number of its key, if it has one.
+    pub number: Option<usize>,
     /// Whether it is in hand.
     pub picked: bool,
+    /// How far it has opened, from 0 to 1.
+    pub open: f32,
+    /// How brightly it still shines after getting more, from 0 to 1.
+    pub glow: f32,
     /// How far its icon is off the ground.
     pub hop: i32,
     /// How many there are, if they run out.
@@ -315,6 +319,11 @@ impl<'a> Panel<'a> {
     /// As [`Panel::text`], ending at `x`.
     pub fn text_to(&mut self, x: i32, y: i32, text: &str, color: u32) {
         self.text(x - self.canvas.width(text), y, text, color);
+    }
+
+    /// Dark text without a shadow, for something bright.
+    pub fn dark_text(&mut self, x: i32, y: i32, text: &str) {
+        self.canvas.text([x, y - 2], text, ink(0x2a2028));
     }
 
     /// The container, with 5 pixels of frame on each side.
@@ -536,6 +545,15 @@ impl<'a> Panel<'a> {
     /// the robot has nothing there.
     pub fn slot(&mut self, x: i32, y: i32, slot: &Slot) {
         const SIDE: i32 = 26;
+        if slot.open < 1.0 {
+            // Only its hole, for as long as it opens or closes.
+            let w = (SIDE as f32 * slot.open).round() as i32;
+            if w > 2 {
+                self.well(x, y, w, SIDE, PIT);
+                self.inset(x, y, w, SIDE);
+            }
+            return;
+        }
         let picked = slot.picked;
         if picked {
             let around = |by: i32| [x - by, y - by, SIDE + 2 * by, SIDE + 2 * by];
@@ -551,13 +569,18 @@ impl<'a> Panel<'a> {
             (None, false) => PIT,
         };
         self.well(x, y, SIDE, SIDE, hole);
+        if slot.glow > 0.0 {
+            self.veil(x, y, SIDE, SIDE, GOLD, slot.glow * 0.6);
+        }
         self.inset(x, y, SIDE, SIDE);
         let color = match (slot.icon, picked) {
             (_, true) => GOLD,
             (Some(_), false) => 0x8d8496,
             (None, false) => 0x3f3a48,
         };
-        self.digit(x + 2, y + 3, slot.number, color);
+        if let Some(number) = slot.number {
+            self.digit(x + 2, y + 3, number, color);
+        }
         let Some(icon) = slot.icon else {
             return;
         };
@@ -566,15 +589,22 @@ impl<'a> Panel<'a> {
                 let light = if slot.none { 0.3 } else { 1.0 };
                 self.lit_sprite(icon, x + 6, y + 5 - slot.hop, light);
                 let color = if slot.none { 0x6f687a } else { CREAM };
-                self.text_to(x + SIDE - 1, y + SIDE - 9, count, color);
+                // On top of a picture it needs an edge of its own.
+                let (left, line) = (x + SIDE - 1 - self.canvas.width(count), y + SIDE - 10);
+                for (dx, dy) in [(-1, 0), (1, 0), (0, -1), (0, 1), (1, 1)] {
+                    let at = [left + dx, line - 2 + dy];
+                    self.canvas.text(at, count, ink(0x0e0b14));
+                }
+                self.canvas.text([left, line - 2], count, ink(color));
             }
             None => self.sprite(icon, x + 6, y + 5 - slot.hop),
         }
     }
 
-    /// A digit from 1 to 9, 3 pixels wide.
+    /// A digit, 3 pixels wide.
     fn digit(&mut self, x: i32, y: i32, digit: usize, color: u32) {
-        const DIGITS: [&str; 9] = [
+        const DIGITS: [&str; 10] = [
+            "####.##.##.####",
             ".#.##..#..#.###",
             "##...#.#.#..###",
             "##...#.#...###.",
@@ -585,7 +615,7 @@ impl<'a> Panel<'a> {
             "####.#####.####",
             "####.####..####",
         ];
-        let dots = DIGITS.get(digit.wrapping_sub(1)).copied().unwrap_or("");
+        let dots = DIGITS.get(digit).copied().unwrap_or("");
         for (i, dot) in (0..).zip(dots.bytes()) {
             if dot == b'#' {
                 self.rect(x + i % 3, y + i / 3, 1, 1, color);

@@ -130,7 +130,7 @@ impl Goods {
     pub fn row(&self, game: &Mine, id: ItemId, line: &Line, name: bool) -> Option<Row> {
         const HOP: [i32; 7] = [2, 3, 4, 3, 2, 1, 0];
         let item = &game.items.get(id)?.kind;
-        let glow = (1.0 - line.since as f32 / GLOW as f32).max(0.0);
+        let glow = line.glow();
         let hop = HOP.get(line.since as usize / 2).copied().unwrap_or(0);
         Some(Row {
             icon: self.icon(id),
@@ -179,6 +179,11 @@ impl Line {
             since: GLOW,
             roll: None,
         }
+    }
+
+    /// How brightly it still shines after getting more, from 0 to 1.
+    pub fn glow(&self) -> f32 {
+        (1.0 - self.since as f32 / GLOW as f32).max(0.0)
     }
 
     /// Whether its number is running down.

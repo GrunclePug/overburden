@@ -7,10 +7,10 @@ use oxel_inventory::ItemId;
 use oxel_inventory::container::Stack;
 
 use overburden::base::{BURN, Desk, FLIGHT, FUEL, IN, Machine, OUT, Order, Page, Station};
-use overburden::game::{Act, Mine};
+use overburden::game::{Act, KIT, Mine};
 use overburden::items::{Plan, Product, Recipe};
 
-use crate::feeders;
+use crate::feeders::{self, Feeders};
 use crate::hud::ease;
 use crate::panel::{CREAM, GOLD, Panel, RED, ROW, Row, WHITE, ink, over, places};
 use crate::stock::{Goods, Line, Purse, label, short};
@@ -53,7 +53,7 @@ const NOTCH: f32 = 36.0;
 /// The ID of the first list, for Oxel.
 const LISTS: u64 = 0x6f62_0000_0000;
 /// A furnace that burns.
-const FIRE: u32 = 0xffb35c;
+pub const FIRE: u32 = 0xffb35c;
 
 const PAGES: [(Page, &str); 3] = [
     (Page::Sell, "Sell"),
@@ -111,16 +111,27 @@ pub type Offer = Result<(Order, String), String>;
 /// So many of an item, in a sentence.
 pub fn count_of(count: &str, label: &str) -> String {
     let name = label.to_lowercase();
-    let thing = [" bar", "brick", "crystal", "furnace"]
-        .iter()
-        .any(|end| name.ends_with(end));
-    let end = match (count, thing) {
-        ("1", _) => "",
-        (_, true) => "s",
-        _ if name.ends_with("winch") => "es",
-        _ => "",
-    };
+    let end = plural(&name).filter(|_| count != "1").unwrap_or("");
     format!("{count} {name}{end}")
+}
+
+/// What to add to a name for more than one, unless it can't be counted.
+fn plural(name: &str) -> Option<&'static str> {
+    const THINGS: [&str; 8] = [
+        "bar", "brick", "crystal", "furnace", "charge", "station", "drill", "post",
+    ];
+    if THINGS.iter().any(|end| name.ends_with(end)) {
+        Some("s")
+    } else {
+        (name.ends_with("winch") || name.ends_with("lens")).then_some("es")
+    }
+}
+
+/// Any number of an item, in a sentence.
+fn many(label: &str) -> String {
+    let name = label.to_lowercase();
+    let end = plural(&name).unwrap_or("");
+    name + end
 }
 
 /// What a click on an item in the hold does while a window is open.
@@ -227,7 +238,7 @@ fn ahead(station: &Station, recipe: &Recipe) -> (u64, u64, bool) {
 }
 
 /// How long ticks are, for the player.
-fn span(ticks: u64) -> String {
+pub fn span(ticks: u64) -> String {
     let seconds = ticks.div_ceil(60);
     match (seconds / 60, seconds % 60) {
         (0, seconds) => format!("{seconds} s"),
@@ -289,14 +300,62 @@ pub struct Sight<'a> {
     pub desk: Desk,
 }
 
+/// The plans on the build page, and what of them is new.
+struct Shelf {
+    /// Which plans are known.
+    known: Vec<bool>,
+    /// Which became known and weren't picked since.
+    new: Vec<bool>,
+    /// The plans from the top of the page down.
+    order: Vec<usize>,
+}
+
+impl Shelf {
+    /// The shelf of a game as it is, where nothing is new.
+    fn new(game: &Mine) -> Self {
+        let known = |plan| game.secret(plan).is_none();
+        let mut shelf = Self {
+            known: (0..game.plans.len()).map(known).collect(),
+            new: vec![false; game.plans.len()],
+            order: Vec::new(),
+        };
+        shelf.sort(game);
+        shelf
+    }
+
+    /// Follows the game for a tick. `picked` is the plan the player is at.
+    fn follow(&mut self, game: &Mine, picked: Option<usize>) {
+        for (plan, (known, new)) in self.known.iter_mut().zip(&mut self.new).enumerate() {
+            let now = game.secret(plan).is_none();
+            *new = (*new || now && !*known) && picked != Some(plan);
+            *known = now;
+        }
+    }
+
+    /// Puts what is new first, and what can't be built yet last. The page does
+    /// this when it opens, so that nothing moves under the mouse.
+    fn sort(&mut self, game: &Mine) {
+        self.order = (0..game.plans.len()).collect();
+        self.order.sort_by_key(|&plan| {
+            if self.new[plan] {
+                0
+            } else if !self.known[plan] {
+                3
+            } else {
+                1 + u32::from(game.built(plan))
+            }
+        });
+    }
+}
+
 /// The windows, and what moves in them.
 pub struct Windows {
     pod: SpriteId,
     furnace: SpriteId,
     winch: (SpriteId, Winch),
     lab: (SpriteId, Tree),
-    /// The pictures of an auto drill and a charging post.
-    feeders: [SpriteId; 2],
+    feeders: Feeders,
+    shelf: Shelf,
     /// The station whose window is open.
     open: Option<(usize, Machine)>,
     /// Ticks since then.
@@ -325,7 +384,8 @@ impl Windows {
             furnace: art.sprite("icon_furnace")?,
             winch: (art.sprite("icon_winch")?, Winch::default()),
             lab: (art.sprite("icon_lab")?, Tree::new(art, game)?),
-            feeders: [art.sprite("icon_rig")?, art.sprite("icon_post")?],
+            feeders: Feeders::new(art)?,
+            shelf: Shelf::new(game),
             open: None,
             age: 0,
             page: Page::Sell,
@@ -342,6 +402,10 @@ impl Windows {
     /// Follows the game, once after every tick.
     pub fn tick(&mut self, game: &Mine) {
         let station = game.base.opened();
+        let desk = game.base.desk.filter(|desk| desk.page == Page::Build);
+        let pod = station.is_some_and(|station| station.machine == Machine::Pod);
+        let picked = desk.filter(|_| pod).map(|desk| desk.plan);
+        self.shelf.follow(game, picked);
         let (Some(desk), Some(station)) = (game.base.desk, station) else {
             self.open = None;
             self.list = None;
@@ -355,6 +419,7 @@ impl Windows {
         let open = Some((desk.station, station.machine));
         if self.open != open {
             self.open = open;
+            self.shelf.sort(game);
             self.age = 0;
             self.sure = 0;
             self.lists += 1;
@@ -370,6 +435,7 @@ impl Windows {
         }
         if self.page != desk.page {
             self.before = (self.page, 0);
+            self.shelf.sort(game);
             self.page = desk.page;
             self.lists += 1;
         }
@@ -490,8 +556,7 @@ impl Windows {
             Machine::Furnace => self.furnace,
             Machine::Winch => self.winch.0,
             Machine::Lab => self.lab.0,
-            Machine::Rig => self.feeders[0],
-            Machine::Post => self.feeders[1],
+            Machine::Rig | Machine::Post => self.feeders.icon(station.machine),
         };
         panel.sprite(icon, x + 10, y + 7);
         panel.text(x + 31, y + 12, station.machine.label(), CREAM);
@@ -506,8 +571,11 @@ impl Windows {
             let pack = [x + w - 30 - esc, y + 6];
             match station.machine {
                 Machine::Lab => self.lab.1.draw(panel, sight, touch, rect),
-                Machine::Rig => feeders::rig(panel, sight, touch, rect),
-                Machine::Post => feeders::post(panel, sight, touch, rect),
+                Machine::Rig => {
+                    let moves = (&*self.store, self.age);
+                    self.feeders.rig(panel, sight, touch, rect, moves);
+                }
+                Machine::Post => self.feeders.post(panel, sight, touch, rect, self.age),
                 _ => {
                     self.furnace(panel, sight, touch, rect);
                     return;
@@ -560,6 +628,10 @@ impl Windows {
                 panel.round([at, y + 34, wide, 18], 3, ink(0x2b2023));
             }
             panel.page([at, y + 34, wide], name, on, near);
+            if page == Page::Build && !on && self.shelf.new.contains(&true) {
+                let middle = at + wide / 2 + panel.canvas().width(name) / 2;
+                panel.lamp(middle + 5, y + 40, [0xfff3b0, GOLD]);
+            }
             at += wide + 4;
         }
         if let Some(key) = key {
@@ -773,23 +845,28 @@ impl Windows {
         } = sight;
         let (top, tall) = (y + TOP, h - TOP - FOOT);
         let texts = cards(panel.canvas(), game, w - 18);
-        // As many as fit, counted from the last.
-        let mut room = tall;
-        let fits = texts.iter().rev().take_while(|text| {
-            room -= card(text);
-            room >= 0
-        });
-        let most = fits.count().max(1);
-        let hidden = texts.len() - most.min(texts.len());
+        // It ends where the last ones fit, and shows as many as fit from there.
+        let fit = |plans: &mut dyn Iterator<Item = &usize>| {
+            let mut room = tall;
+            let fits = plans.take_while(|&&plan| {
+                room -= card(&texts[plan]);
+                room >= 0
+            });
+            fits.count().max(1)
+        };
+        let order = &self.shelf.order;
+        let hidden = order.len() - fit(&mut order.iter().rev()).min(order.len());
         self.list = Some(([x + 9, top, w - 18, tall], hidden));
-        let shown = part(texts.len(), most, self.first);
+        let first = self.first.min(hidden);
+        let most = fit(&mut order[first..].iter());
+        let shown = first..(first + most).min(order.len());
         let wide = w - 18 - if hidden > 0 { 7 } else { 0 };
         if hidden > 0 {
             let at = [x + w - 13, top, tall - 3];
-            panel.scrollbar(at, shown.start, most, texts.len());
+            panel.scrollbar(at, first, order.len() - hidden, order.len());
         }
         let mut line = top;
-        for i in shown {
+        for &i in &self.shelf.order[shown] {
             let high = card(&texts[i]);
             let rect = [x + 9, line, wide, high - 3];
             line += high;
@@ -805,6 +882,8 @@ impl Windows {
         Self::button(panel, touch, rect, Half::Left, text, order);
         let (text, color) = if game.built(desk.plan) {
             ("You have it already".to_owned(), DIM)
+        } else if let Some(topic) = secret(game, desk.plan) {
+            (format!("Study {topic} first"), GOLD)
         } else if let Some(short) = lacks(game, goods, desk.plan).first() {
             (format!("Needs {short}"), RED)
         } else if order.is_none() {
@@ -837,7 +916,15 @@ impl Windows {
         let picked = sight.desk.plan == index;
         let plan = &game.plans[index];
         let built = game.built(index);
-        panel.well(x, y, w, h, 0x191520);
+        let locked = secret(game, index).is_some();
+        let ready = game.can_build(index);
+        // What can be built right now is lit, and the rest is in the dark.
+        let back = match (ready, locked) {
+            (true, _) => 0x2c2320,
+            (false, true) => 0x121017,
+            (false, false) => 0x191520,
+        };
+        panel.well(x, y, w, h, back);
         let near = touch.hand.over([x, y, w, h]);
         if !picked {
             touch.press([x, y, w, h], Order::Pick(index));
@@ -849,17 +936,45 @@ impl Windows {
         }
         panel.inset(x, y, w, h);
         let (icon, name) = goods.product(game, plan.makes);
-        panel.well(x + 6, y + 4, 25, 25, 0x15111c);
+        let hole = match (ready, locked) {
+            (true, _) => 0x4a3524,
+            (false, true) => 0x2a2533,
+            (false, false) => 0x15111c,
+        };
+        panel.well(x + 6, y + 4, 25, 25, hole);
         panel.inset(x + 6, y + 4, 25, 25);
-        panel.lit_sprite(icon, x + 10, y + 8, if built { 0.4 } else { 1.0 });
-        let (first, second) = if built { (DIM, 0x7d7486) } else { (CREAM, DIM) };
+        let light = match (built, locked) {
+            (_, true) => 0.0,
+            (true, _) => 0.4,
+            _ => 1.0,
+        };
+        panel.lit_sprite(icon, x + 10, y + 8, light);
+        let (first, second) = match (built || locked, ready) {
+            (true, _) => (DIM, 0x7d7486),
+            (false, true) => (CREAM, 0xc9bba8),
+            (false, false) => (0xd8cfd4, DIM),
+        };
         panel.text(x + 39, y + 6, &name, first);
         for (i, line) in (0..).zip(about) {
             panel.text(x + 39, y + 20 + i * LINE, line, second);
         }
+        let mut after = x + 39 + panel.canvas().width(&name) + 5;
+        if plan.count > 1 {
+            let text = format!("×{}", plan.count);
+            panel.text(after, y + 6, &text, if locked { 0x7d7486 } else { GOLD });
+            after += panel.canvas().width(&text) + 5;
+        }
+        if self.shelf.new[index] {
+            let beat = libm::sinf(self.age as f32 * 0.1) * 0.5 + 0.5;
+            panel.badge(after, y + 6, "New", 0.4 * beat);
+        }
         let mut at = x + w - 8;
         if built {
             panel.text_to(at, y + 6, "Built", DIM);
+            return;
+        }
+        if locked {
+            panel.lock(at - 10, y + 5, [0x8d8496, 0x5f5a6c, 0x3d3948]);
             return;
         }
         let color = |fine| if fine { GOLD } else { RED };
@@ -981,15 +1096,11 @@ impl Windows {
         let text = ("Fill it up", goods.key(Act::Use), None);
         let order = order.then_some(Order::PutAll);
         Self::button(panel, touch, rect, Half::Left, text, order);
-        let bricks = made.is_some_and(|item| label(game, item) == "Brick");
-        let text = if bricks {
-            "Take the bricks"
-        } else {
-            "Take the bars"
-        };
+        let text = made.map_or("bars".to_owned(), |item| many(&short(label(game, item))));
+        let text = format!("Take the {}", text.rsplit(' ').next().unwrap_or(&text));
         let room = |item| game.hold.room(&game.items, &Stack::new(item, 1)) > 0;
         let order = made.is_some_and(room).then_some(Order::TakeAll);
-        let text = (text, goods.key(Act::Other), None);
+        let text = (&*text, goods.key(Act::Other), None);
         Self::button(panel, touch, rect, Half::Right, text, order);
     }
 
@@ -1024,8 +1135,34 @@ impl Windows {
 /// What every plan is for, in lines that fit on cards `w` wide.
 fn cards(canvas: &Canvas<'_>, game: &Mine, w: i32) -> Vec<Vec<String>> {
     // A scrollbar may still come beside them.
-    let lines = |plan: &Plan| wrap(canvas, &plan.about, w - 39 - 6 - 7);
-    game.plans.iter().map(lines).collect()
+    let lines = |(i, plan): (usize, &Plan)| {
+        let study = secret(game, i);
+        let study = study.map(|topic| {
+            // Most are called what they give, which is what the card is called.
+            let name = plan_name(game, plan);
+            let what = if name == topic { "it" } else { topic };
+            format!("Study {what} at the research station")
+        });
+        wrap(
+            canvas,
+            study.as_ref().unwrap_or(&plan.about),
+            w - 39 - 6 - 7,
+        )
+    };
+    game.plans.iter().enumerate().map(lines).collect()
+}
+
+/// The name of what a plan makes.
+fn plan_name<'a>(game: &'a Mine, plan: &Plan) -> &'a str {
+    match plan.makes {
+        Product::Item(item) => label(game, item),
+        Product::Tool(tool) => KIT[tool].0,
+    }
+}
+
+/// What has to be studied before a plan can be built, by its name.
+fn secret(game: &Mine, plan: usize) -> Option<&str> {
+    game.secret(plan).map(|topic| &*game.topics[topic].label)
 }
 
 /// How tall a plan with this text is.
@@ -1060,9 +1197,16 @@ fn words(game: &Mine, station: &Station, state: State) -> [String; 2] {
         return [first, "It burns coal".to_owned()];
     };
     let made = short(label(game, recipe.makes.0)).to_lowercase();
-    let from = short(label(game, recipe.takes.0)).to_lowercase();
+    let from = label(game, recipe.takes.0);
+    let from = from.strip_suffix(" ore").unwrap_or(from);
     let seconds = span(u64::from(recipe.ticks));
-    let first = format!("{} {from} make a {made} in {seconds}", recipe.takes.1);
+    let takes = count_of(&recipe.takes.1.to_string(), from);
+    let makes = match (recipe.makes.1, plural(&made)) {
+        (1, Some(_)) => format!("a {made}"),
+        (1, None) => made.clone(),
+        (count, _) => count_of(&count.to_string(), &made),
+    };
+    let first = format!("{takes} make {makes} in {seconds}");
     let second = match state {
         State::Working => match ahead(station, recipe) {
             (_, ticks, true) => format!("All done in {}", span(ticks)),
@@ -1071,9 +1215,9 @@ fn words(game: &Mine, station: &Station, state: State) -> [String; 2] {
                 format!("Coal for {}", count_of(&batches.to_string(), &made))
             }
         },
-        State::NeedsOre => format!("Put in more {from}"),
+        State::NeedsOre => format!("Put in more {}", many(from)),
         State::NeedsCoal => "Put in coal to go on".to_owned(),
-        State::Full => format!("Take the {made}s to go on"),
+        State::Full => format!("Take the {} to go on", many(&made)),
     };
     [first, second]
 }
@@ -1112,13 +1256,19 @@ mod tests {
     fn windows_stay_clear_of_the_hold_and_the_hotbar() {
         for canvas in [[560, 320], [560, 400], [640, 360], [700, 320], [860, 360]] {
             for hold in [172, 192, 126, 136].map(|wide| canvas[0] - wide - 8) {
-                for (size, least) in [(POD, LEAST), (FURNACE, FURNACE[1]), (WINCH, LOW)] {
+                for (size, least) in [
+                    (POD, LEAST),
+                    (FURNACE, FURNACE[1]),
+                    (WINCH, LOW),
+                    (feeders::RIG, feeders::RIG[1]),
+                    (feeders::POST, feeders::POST[1]),
+                ] {
                     let spot = place(canvas, size, least, hold);
                     let at = format!("{canvas:?} {hold} {size:?} {spot:?}");
                     assert!(spot.x >= LEFT && spot.y >= 8, "{at}");
                     assert!(spot.x + spot.w <= hold - GAP, "{at}");
                     assert!(spot.y + spot.h <= canvas[1] - BOTTOM, "{at}");
-                    assert!(spot.w >= 300 && spot.h >= least, "{at}");
+                    assert!(spot.w >= size[0].min(300) && spot.h >= least, "{at}");
                     let over = spot.x < STATUS[0] && spot.y < STATUS[1];
                     assert_eq!(over, spot.covers, "{at}");
                 }
@@ -1158,6 +1308,9 @@ mod tests {
             ("2 more", "Brick", "2 more bricks"),
             ("5", "Crystal", "5 crystals"),
             ("2", "Winch", "2 winches"),
+            ("3", "Crystal lens", "3 crystal lenses"),
+            ("6", "Blasting charge", "6 blasting charges"),
+            ("4", "Steel", "4 steel"),
         ] {
             assert_eq!(count_of(count, label), text);
         }
@@ -1190,6 +1343,63 @@ mod tests {
         assert_eq!(ahead(&station, &recipe), (5, 5 * each - 30, true));
         give(&mut station, "copper_bar", 5);
         assert_eq!(State::of(&station, &game), State::Full);
+    }
+
+    #[test]
+    fn a_furnace_says_what_better_recipes_make() {
+        let mut game = game();
+        let item = |game: &Mine, name: &str| game.items.find(name).unwrap();
+        let at = game.base.stations[0].at;
+        for (from, to, count, text) in [
+            ("copper", "copper_bar", 3, "2 copper make 3 bars in 3 s"),
+            ("copper", "copper_bar", 1, "2 copper make a bar in 3 s"),
+            ("iron_bar", "steel", 1, "2 iron bars make steel in 3 s"),
+            (
+                "crystal",
+                "lens",
+                1,
+                "2 crystals make a crystal lens in 3 s",
+            ),
+        ] {
+            let (from, to) = (item(&game, from), item(&game, to));
+            game.recipes.truncate(1);
+            game.recipes[0].takes = (from, 2);
+            game.recipes[0].makes = (to, count);
+            game.recipes[0].ticks = 180;
+            let mut station = Station::new(Machine::Furnace, at, &game.items, &game.recipes);
+            station
+                .store
+                .make(&game.items, Stack::new(from, 1))
+                .unwrap();
+            assert_eq!(words(&game, &station, State::NeedsOre)[0], text);
+        }
+    }
+
+    #[test]
+    fn the_build_page_shows_new_plans_first_and_secrets_last() {
+        let mut game = game();
+        let find = |game: &Mine, name: &str| {
+            let item = game.items.find(name).map(Product::Item);
+            let mut plans = game.plans.iter();
+            plans.position(|plan| Some(plan.makes) == item).unwrap()
+        };
+        let mut shelf = Shelf::new(&game);
+        let (rig, charge) = (find(&game, "rig"), find(&game, "charge"));
+        assert_eq!(shelf.order[0], find(&game, "furnace"));
+        let secrets = game.plans.len() - 4;
+        assert!(shelf.order[secrets..].contains(&rig), "{:?}", shelf.order);
+        assert!(!shelf.new.contains(&true), "nothing is new at first");
+
+        let topic = game.secret(charge).unwrap();
+        game.studied[topic] = true;
+        shelf.follow(&game, None);
+        shelf.sort(&game);
+        assert_eq!(shelf.order[0], charge);
+        // It stays there while the page is open, and is old news after that.
+        shelf.follow(&game, Some(charge));
+        assert_eq!(shelf.order[0], charge);
+        shelf.sort(&game);
+        assert_ne!(shelf.order[0], charge);
     }
 
     #[test]

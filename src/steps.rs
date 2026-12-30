@@ -1,5 +1,5 @@
-//! The first steps: what to do next, until the robot has built its first tool
-//! and made its first winch longer.
+//! The first steps: what to do next, until the robot has built its first tool,
+//! made its first winch longer and studied something.
 
 use oxel_inventory::ItemId;
 use oxel_inventory::container::Stack;
@@ -36,6 +36,10 @@ pub enum Step {
     Ride(usize),
     /// Make it longer.
     Extend(usize),
+    /// Find something out at the research station.
+    Study,
+    /// Place the blasting charge that is in hand.
+    Blast,
 }
 
 /// What the player has shown to know already.
@@ -45,10 +49,14 @@ pub struct Known {
     pub dug: bool,
     /// How to drive a car.
     pub rode: bool,
+    /// What a blasting charge does.
+    pub blasted: bool,
 }
 
 /// How deep the robot has been, in tiles, when a winch is worth its price.
 const DEEP: i32 = 40;
+/// How deep it has been when it is time for research, with or without one.
+const DEEPER: i32 = 60;
 /// How far from a winch the robot is told to step into its car, in tiles.
 const CLOSE: f64 = 16.0;
 
@@ -112,10 +120,19 @@ fn paged(game: &Mine, step: Step) -> Option<Step> {
 
 /// The next step, or `None` once there is nothing left to show.
 pub fn next(game: &Mine, known: Known) -> Option<Step> {
+    if KIT[game.held].1 == Held::Charge && !known.blasted {
+        return Some(Step::Blast);
+    }
     let mut plans = game.plans.iter();
     let tool = plans.position(|plan| matches!(plan.makes, Product::Tool(_)))?;
     if game.built(tool) {
-        return winch(game, known);
+        let mut lifts = game.base.stations.iter().filter_map(|station| station.lift);
+        let deep = game.deepest >= DEEPER || lifts.any(|lift| lift.length > 0);
+        return if deep && !game.studied.contains(&true) {
+            research(game)
+        } else {
+            winch(game, known)
+        };
     }
     let furnaces = |station: &Station| station.machine == Machine::Furnace;
     if !game.base.stations.iter().any(furnaces) {
@@ -137,6 +154,16 @@ pub fn next(game: &Mine, known: Known) -> Option<Step> {
         return (open != Some(Machine::Furnace)).then_some(Step::Fill);
     }
     paged(game, pay(game, tool))
+}
+
+/// The steps to a research station and to the first thing it finds out.
+fn research(game: &Mine) -> Option<Step> {
+    let lab = |station: &Station| station.machine == Machine::Lab;
+    if !game.base.stations.iter().any(lab) {
+        return paged(game, raise(game, Machine::Lab)?);
+    }
+    // Its window says the rest.
+    (!game.base.opened().is_some_and(lab)).then_some(Step::Study)
 }
 
 /// The steps from the first tool to a winch that goes deeper.
@@ -228,7 +255,8 @@ impl Step {
                 if machine == Machine::Winch {
                     format!("Point at your shaft. {key} puts the winch over it.")
                 } else {
-                    format!("Point at the ground near you. {key} puts the furnace there.")
+                    let name = machine.label().to_lowercase();
+                    format!("Point at the ground near you. {key} puts the {name} there.")
                 }
             }
             Self::Fill => format!("Go to the furnace and press {} twice to fill it", use_key?),
@@ -250,6 +278,17 @@ impl Step {
                 }
                 (wants, false) => format!("To go deeper the winch takes {wants}"),
             },
+            Self::Study => {
+                let key = use_key?;
+                format!("Go to the research station, press {key} and pick something to study")
+            }
+            Self::Blast => {
+                let click = match goods.key(Act::Dig)?.as_str() {
+                    "Mouse 1" => "Click".to_owned(),
+                    key => format!("Press {key}"),
+                };
+                format!("{click} to place a charge, and get away")
+            }
         })
     }
 }
@@ -257,13 +296,31 @@ impl Step {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::options::Options;
     use overburden::base::Desk;
+    use oxel_2d::{Input, KeyCode};
     use oxel_core::SimRunner;
 
     const DUG: Known = Known {
         dug: true,
         rode: false,
+        blasted: false,
     };
+
+    /// Takes a machine in hand.
+    fn hold(game: &mut Mine, machine: Machine) {
+        let held = Held::Machine(machine);
+        game.held = KIT.iter().position(|kit| kit.1 == held).unwrap();
+    }
+
+    /// The plan that makes a machine.
+    fn plan_of(game: &Mine, machine: Machine) -> usize {
+        let kit = Product::Item(game.kit(machine).unwrap());
+        game.plans
+            .iter()
+            .position(|plan| plan.makes == kit)
+            .unwrap()
+    }
 
     /// Puts what a plan takes in the pod.
     fn supply(game: &mut Mine, plan: usize) {
@@ -311,7 +368,7 @@ mod tests {
         let kit = game.kit(Machine::Furnace).unwrap();
         game.hold.put(&game.items, Stack::new(kit, 1)).unwrap();
         assert_eq!(next(&game, DUG), Some(Step::Hold(Machine::Furnace)));
-        game.held = 4;
+        hold(&mut game, Machine::Furnace);
         assert_eq!(next(&game, DUG), Some(Step::Place(Machine::Furnace)));
         game.hold.take(kit, 1).unwrap();
         let at = game.base.stations[0].at;
@@ -373,9 +430,9 @@ mod tests {
         game.hold.take(coal, load.count).unwrap();
 
         game.hold.put(&game.items, Stack::new(kit, 1)).unwrap();
-        game.held = 4;
+        hold(&mut game, Machine::Furnace);
         assert_eq!(next(&game, DUG), Some(Step::Hold(Machine::Winch)));
-        game.held = 5;
+        hold(&mut game, Machine::Winch);
         assert_eq!(next(&game, DUG), Some(Step::Place(Machine::Winch)));
         game.hold.take(kit, 1).unwrap();
         let at = game.base.stations[0].at.offset(10, 0);
@@ -395,6 +452,69 @@ mod tests {
         game.hold.put(&game.items, Stack::new(brick, 3)).unwrap();
         assert!(wants(&game, &goods, 1).unwrap().1);
         game.base.stations[1].lift.as_mut().unwrap().length = 1;
+        let lab = plan_of(&game, Machine::Lab);
+        assert_eq!(next(&game, rode), Some(Step::Bring(lab)));
+        game.studied[0] = true;
         assert_eq!(next(&game, rode), None, "and it knows the rest");
+    }
+
+    #[test]
+    fn they_end_with_the_first_thing_that_is_studied() {
+        let mut game = SimRunner::<Mine>::new(7).unwrap().game;
+        let sheet = include_str!("../assets/sheet.ron");
+        let art = oxel_2d::Art::from_ron(sheet, &overburden::world::tiles().unwrap()).unwrap();
+        let mut goods = Goods::new(&art, &game).unwrap();
+        game.base.landing = 0;
+        game.hold = oxel_inventory::container::Container::loose(Some(500));
+        game.tools = [true; 3];
+        game.money = 0;
+        game.deepest = DEEPER;
+        let lab = plan_of(&game, Machine::Lab);
+        assert_eq!(next(&game, DUG), Some(Step::Bring(lab)));
+        supply(&mut game, lab);
+        assert_eq!(next(&game, DUG), Some(Step::Earn(lab)));
+        game.money = game.plans[lab].coins;
+        assert_eq!(next(&game, DUG), Some(Step::Build(lab)));
+        let kit = game.kit(Machine::Lab).unwrap();
+        game.hold.put(&game.items, Stack::new(kit, 1)).unwrap();
+        let step = next(&game, DUG).unwrap();
+        assert_eq!(step, Step::Hold(Machine::Lab));
+        // What there is to put down comes right after the torches.
+        let five = vec![Input::Key(KeyCode::Digit5)];
+        let keys = [(Act::Fifth, five)].into_iter().collect();
+        goods.set_options(&Options::default(), &keys);
+        let text = step.text(&game, &goods);
+        assert_eq!(
+            text.as_deref(),
+            Some("Press 5 to take the research station")
+        );
+        hold(&mut game, Machine::Lab);
+        assert_eq!(next(&game, DUG), Some(Step::Place(Machine::Lab)));
+        game.hold.take(kit, 1).unwrap();
+        let at = game.base.stations[0].at.offset(10, 0);
+        let station = Station::new(Machine::Lab, at, &game.items, &game.recipes);
+        game.base.stations.push(station);
+        assert_eq!(next(&game, DUG), Some(Step::Study));
+        game.base.desk = Some(Desk {
+            station: 1,
+            page: Page::Sell,
+            plan: 0,
+        });
+        assert_eq!(next(&game, DUG), None, "the window says the rest");
+        game.base.desk = None;
+        game.studied[0] = true;
+        assert!(next(&game, DUG).is_none_or(|step| step != Step::Study));
+    }
+
+    #[test]
+    fn a_first_charge_comes_with_a_warning() {
+        let mut game = SimRunner::<Mine>::new(7).unwrap().game;
+        game.held = KIT.iter().position(|kit| kit.1 == Held::Charge).unwrap();
+        assert_eq!(next(&game, DUG), Some(Step::Blast));
+        let known = Known {
+            blasted: true,
+            ..DUG
+        };
+        assert_ne!(next(&game, known), Some(Step::Blast));
     }
 }

@@ -6,7 +6,7 @@ use oxel_2d::{Art, ArtError, Canvas, Hud, Keys, SpriteId, View};
 use oxel_core::libm;
 
 use overburden::base::{Machine, Station};
-use overburden::game::{Act, KIT, Mine, Noise};
+use overburden::game::{Act, Held, KIT, Mine, Noise, TOOLS};
 use overburden::items::Item;
 use overburden::lift::{TALL, Trip};
 use overburden::world::HEIGHT;
@@ -17,7 +17,7 @@ use crate::scene::MineScene;
 use crate::steps::{self, Known, Step};
 pub use crate::stock::color;
 use crate::stock::{Goods, Line, Purse, label};
-use crate::widgets::{Hand, wrap};
+use crate::widgets::{Cells, Hand, wrap};
 use crate::windows::{Touch, Windows, give};
 
 /// The least room the interface needs. It is a little under a ninth of a
@@ -49,6 +49,13 @@ const TIP: [u32; 2] = [40 * 60, 100 * 60];
 const TURN: u32 = 9 * 60;
 /// Ticks of climbing or flying after which the player knows how.
 const LEARNT: u32 = 120;
+/// Ticks that the sun stays by the battery after it was last of use.
+const SUNSET: u32 = 20;
+/// How far apart the places at hand are, and the gap after the tools.
+const STEP: i32 = 30;
+const APART: i32 = 7;
+/// Where the depth strip ends, which the places at hand stay clear of.
+const STRIP_END: i32 = 38;
 /// The colour of a depth the robot hasn't reached.
 const FAINT: u32 = 0xcdc4d2;
 /// How tall each layer is on the depth strip.
@@ -119,6 +126,48 @@ fn sign(station: &Station, robot: DVec2) -> DVec2 {
     }
 }
 
+/// Something the robot has at hand, and how its place moves.
+#[derive(Clone, Copy, Debug)]
+struct Place {
+    /// How far it has opened, from 0 to 1.
+    open: f32,
+    /// How many there are.
+    stock: u64,
+    /// Ticks since there were more.
+    since: u32,
+}
+
+impl Place {
+    /// Ticks that it shines after there are more.
+    const GLOW: u32 = 34;
+
+    /// The places of a game as it is, at rest.
+    fn all(game: &Mine) -> Vec<Self> {
+        let bar = game.bar();
+        let place = |index: usize| Self {
+            open: if bar.contains(&index) { 1.0 } else { 0.0 },
+            stock: game.stock(index).unwrap_or(0),
+            since: Self::GLOW,
+        };
+        (0..KIT.len()).map(place).collect()
+    }
+
+    /// Follows the game for a tick. `shows` is whether it is at hand.
+    fn follow(&mut self, shows: bool, stock: u64) {
+        let by = if shows { 0.125 } else { -0.125 };
+        self.open = (self.open + by).clamp(0.0, 1.0);
+        self.since = self.since.saturating_add(1);
+        if stock > self.stock {
+            self.since = 0;
+        }
+        self.stock = stock;
+    }
+
+    fn glow(&self) -> f32 {
+        (1.0 - self.since as f32 / Self::GLOW as f32).max(0.0)
+    }
+}
+
 /// The interface.
 pub struct Board {
     stuff: Stuff,
@@ -135,6 +184,10 @@ pub struct Board {
     tick: u32,
     /// Ticks since the thing in hand changed.
     held: (usize, u32),
+    /// The places of what is at hand, in the order of [`KIT`].
+    places: Vec<Place>,
+    /// Ticks left that the sun shows by the battery.
+    sun: u32,
     /// Ticks that the full hold is still worth a warning.
     full: u32,
     /// Ticks that the robot is still pleased with a find.
@@ -188,6 +241,8 @@ impl Board {
             found: None,
             tick: 0,
             held: (game.held, NAMED),
+            places: Place::all(game),
+            sun: 0,
             full: 0,
             glad: 0,
             moved: 0,
@@ -232,6 +287,7 @@ impl Board {
         };
         self.known.dug |= !game.hold.is_empty() || game.deepest > 4;
         self.known.rode |= carried(game);
+        self.known.blasted |= !game.charges.is_empty();
         let step = steps::next(game, self.known);
         self.windows.lead = match step {
             Some(Step::Turn(page)) if self.goods.options.tips => Some(page),
@@ -244,6 +300,15 @@ impl Board {
         self.held = match self.held {
             (held, ticks) if held == game.held => (held, ticks.saturating_add(1)),
             _ => (game.held, 0),
+        };
+        let bar = game.bar();
+        for (index, place) in self.places.iter_mut().enumerate() {
+            place.follow(bar.contains(&index), game.stock(index).unwrap_or(0));
+        }
+        self.sun = if game.power < 1.0 && game.sunned() {
+            SUNSET
+        } else {
+            self.sun.saturating_sub(1)
         };
         self.reached = match (self.reached, reached(game)) {
             ((before, ticks), now) if now == before => (now, ticks.saturating_add(1)),
@@ -440,31 +505,15 @@ impl Board {
         self.face(panel, game, x + 11, y + 12);
         panel.inset(x + 8, y + 8, 34, 32);
 
-        let low = game.low || game.power <= 0.25;
-        let (bx, by) = (x + 61, y + 9);
-        panel.sprite(self.bolt, x + 49, y + 10);
-        let outline = panel.outline();
-        panel.rect(bx - 2, by - 1, 79, 13, outline);
-        panel.rect(bx - 1, by - 2, 77, 15, outline);
-        panel.rect(bx + 77, by + 2, 3, 7, outline);
-        panel.rect(bx + 77, by + 3, 2, 5, 0x8d8496);
-        let cells = (game.power * 10.0).ceil() as i32;
-        let (light, dark) = if low {
-            (0xff6a55, 0xc43c33)
+        // The sun takes the place of the bolt while it charges the battery.
+        if self.sun > 0 {
+            panel.sun(x + 52, y + 14, self.tick);
         } else {
-            (0x6cecff, 0x2fa9cf)
-        };
-        for cell in 0..10 {
-            let x = bx + (cell * 15 + 1) / 2;
-            if cell < cells {
-                panel.rect(x, by, 6, 6, light);
-                panel.rect(x, by + 6, 6, 5, dark);
-                panel.veil(x, by, 6, 1, 0xffffff, 0.6);
-            } else {
-                panel.rect(x, by, 6, 11, 0x2a2533);
-                panel.veil(x, by, 6, 2, 0, 0.35);
-            }
+            panel.sprite(self.bolt, x + 49, y + 10);
         }
+        let charges = self.sun > 0 || game.base.charging;
+        let cells = Cells::of(game, charges.then_some(self.tick));
+        panel.battery([x + 61, y + 9], [6, 11], cells);
         self.money(panel, x + 48, y + 28);
     }
 
@@ -632,8 +681,14 @@ impl Board {
             row.picked = dirt && (line.falls() && !self.windows.is_open() || self.full > 0);
             if priced {
                 let worth = game.worth(id).saturating_mul(line.shown);
-                row.inset = if names { 53 } else { 47 };
-                row.prices = vec![(format!("${}", self.goods.number(worth)), 6)];
+                let inset = if names { 53 } else { 47 };
+                // A long name takes the room of a price, unless there is one.
+                let name = panel.canvas().width(&item.kind.label);
+                let long = 25 + name + 4 + panel.canvas().width(&row.count);
+                if worth > 0 || !names || long <= wide - 14 - inset {
+                    row.inset = inset;
+                    row.prices = vec![(format!("${}", self.goods.number(worth)), 6)];
+                }
             }
             shown.push((i, id));
             rows.push(row);
@@ -679,40 +734,57 @@ impl Board {
     /// What the robot has at hand, along the bottom. `low` is how far down the
     /// hold reaches.
     fn hotbar(&self, panel: &mut Panel<'_>, game: &Mine, slide: i32, low: i32) {
-        const STEP: i32 = 30;
-        const TOOLS: usize = 3;
         let [width, height] = panel.canvas().size();
         let bar = game.bar();
-        let wide = bar.len() as i32 * STEP - 4 + 7 + 18;
+        let steps: f32 = self.places.iter().map(|place| ease(place.open)).sum();
+        let wide = (steps * STEP as f32).round() as i32 - 4 + APART + 18;
         // Clear of a hold that reaches all the way down.
-        let beside = width - self.hold_width(self.prices) - 12 - wide;
-        let (x, y) = (((width - wide) / 2).min(beside), height - 49 + slide);
+        let hold = width - self.hold_width(self.prices) - 12;
+        let x = ((width - wide) / 2).min(hold - wide).max(STRIP_END);
+        let y = height - 49 + slide;
         panel.frame(x, y, wide, 44);
-        let calm = self.full == 0 && !game.low;
-        let mut at = x + 9;
-        for (place, i) in bar.into_iter().enumerate() {
-            let icon = self.goods.kit[i];
-            if place == TOOLS {
+        let calm = self.full == 0 && !game.low && !self.windows.is_open();
+        let mut at = (x + 9) as f32;
+        for (i, place) in self.places.iter().enumerate() {
+            if i == TOOLS {
+                let line = at.round() as i32;
                 let outline = panel.outline();
-                panel.rect(at - 1, y + 9, 1, 26, outline);
-                panel.veil(at, y + 9, 1, 26, WHITE, 0.1);
-                at += 7;
+                panel.rect(line - 1, y + 9, 1, 26, outline);
+                panel.veil(line, y + 9, 1, 26, WHITE, 0.1);
+                at += APART as f32;
             }
+            if place.open <= 0.0 {
+                continue;
+            }
+            let left = at.round() as i32;
             let (held, ticks) = self.held;
-            let left = game.stock(i);
+            let hops = held == i && (1..6).contains(&ticks) || (1..5).contains(&place.since);
+            let stock = game.stock(i);
             let slot = Slot {
-                icon: game.owns(i).then_some(icon),
-                number: (place + 1) % 10,
+                icon: game.owns(i).then_some(self.goods.kit[i]),
+                number: bar
+                    .iter()
+                    .position(|&index| index == i)
+                    .map(|at| (at + 1) % 10),
                 picked: game.held == i,
-                hop: i32::from(held == i && (1..6).contains(&ticks)),
-                count: left.map(|left| self.goods.number(left)),
-                none: left == Some(0),
+                open: ease(place.open),
+                glow: place.glow(),
+                hop: i32::from(hops),
+                count: stock.map(|stock| self.goods.number(stock)),
+                none: stock == Some(0),
             };
-            panel.slot(at, y + 9, &slot);
-            if game.held == i && ticks < NAMED && calm && !self.windows.is_open() {
-                panel.tag(at + 13, y - 19, KIT[i].0);
+            panel.slot(left, y + 9, &slot);
+            if game.held == i && ticks < NAMED && calm {
+                let name = match KIT[i] {
+                    (name, Held::Charge) => format!("{name} ×{}", self.goods.number(place.stock)),
+                    (name, _) => name.to_owned(),
+                };
+                // Beside a long hold, too.
+                let half = panel.canvas().width(&name) / 2 + 9;
+                let most = if low > y - 21 { hold - half } else { width };
+                panel.tag((left + 13).min(most), y - 19, &name);
             }
-            at += STEP;
+            at += STEP as f32 * ease(place.open);
         }
         let open = self.windows.is_open();
         if self.full > 0 && !open {
@@ -729,7 +801,6 @@ impl Board {
             // A window or the name of what it just took is in the way of a tip.
         } else if let Some(tip) = self.tip(game) {
             // Beside a long hold it takes more lines.
-            let hold = width - self.hold_width(self.prices) - 12;
             let room = if low > y - 36 {
                 2 * (hold - width / 2)
             } else {
@@ -835,6 +906,28 @@ mod tests {
     use super::*;
     use oxel_core::SimRunner;
     use oxel_tiles::Kind;
+
+    #[test]
+    fn a_place_opens_shines_and_closes() {
+        let mut game = SimRunner::<Mine>::new(7).unwrap().game;
+        let index = KIT.iter().position(|kit| kit.1 == Held::Charge).unwrap();
+        let mut place = Place::all(&game)[index];
+        assert_eq!((place.open, place.glow()), (0.0, 0.0));
+        let charge = game.items.find("charge").unwrap();
+        let stack = oxel_inventory::container::Stack::new(charge, 3);
+        game.hold.put(&game.items, stack).unwrap();
+        let shows = game.bar().contains(&index);
+        place.follow(shows, game.stock(index).unwrap());
+        assert!(place.open > 0.0 && place.glow() > 0.9);
+        for _ in 0..Place::GLOW {
+            place.follow(true, 3);
+        }
+        assert_eq!((place.open, place.glow()), (1.0, 0.0));
+        for _ in 0..8 {
+            place.follow(false, 0);
+        }
+        assert_eq!(place.open, 0.0);
+    }
 
     #[test]
     fn a_winch_is_named_where_the_robot_is_at_it() {

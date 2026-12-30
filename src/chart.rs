@@ -25,6 +25,15 @@ const FURNACE: [&str; 6] = [
 const WINCH: [&str; 7] = [
     "..kkk..", ".kGgDk.", "kkgOgkk", "kOOoodk", "kTkGktk", "kTkGktk", "kkkGkkk",
 ];
+const LAB: [&str; 6] = [
+    "kkk.k..", "kCck.kk", "kccOkgk", "kkOkkGk", "kGGGGDk", "kDkkkDk",
+];
+const RIG: [&str; 6] = [
+    "kkkkkkk", "kOykyOk", "kookook", "kGkGkDk", "k.kDk.k", "...k...",
+];
+const POST: [&str; 6] = [
+    ".kkkkk.", ".kGGDk.", "..kOk..", ".kkykk.", ".kGrDk.", ".kkkkk.",
+];
 /// A winch's rails in its shaft.
 const RAILS: u32 = 0x7d889a;
 
@@ -43,6 +52,8 @@ fn ink(ink: char) -> Option<u32> {
         'r' => 0xd8432a,
         'y' => 0xffd75e,
         'Y' => 0xfff3b0,
+        'C' => 0xc8f8ff,
+        'c' => 0x6cecff,
         _ => return None,
     })
 }
@@ -131,7 +142,9 @@ impl Chart {
                 Machine::Pod => &POD,
                 Machine::Furnace => &FURNACE,
                 Machine::Winch => &WINCH,
-                Machine::Lab | Machine::Rig | Machine::Post => &FURNACE,
+                Machine::Lab => &LAB,
+                Machine::Rig => &RIG,
+                Machine::Post => &POST,
             };
             let foot = station.foot();
             let left = (foot.x / scale) as i32 - 3;
