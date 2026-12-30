@@ -14,6 +14,8 @@ use crate::items::Items;
 const BIN: u64 = 200;
 /// How much coal it and a charging post take.
 const COAL: u64 = 50;
+/// How much of the coal that it brings up an auto drill keeps for its fire.
+pub const KEEP: u64 = 10;
 /// How many ticks a piece of coal lasts an auto drill.
 pub const LASTS: u32 = 20 * 60;
 /// How much faster a charging post burns coal than a furnace.
@@ -48,6 +50,25 @@ pub(crate) fn bins(machine: Machine, items: &Items) -> Container {
 }
 
 impl Station {
+    /// Puts a piece that an auto drill brought up where it belongs, and returns
+    /// whether there was room. The first few pieces of coal go to the fire.
+    fn stash(&mut self, items: &Items, item: ItemId) -> bool {
+        let tank = &self.store.slots()[TANK];
+        let there = tank.stack.map_or(0, |stack| stack.count);
+        let spare = if tank.rule.takes(item) && there >= KEEP {
+            tank.most.unwrap_or(there).saturating_sub(there)
+        } else {
+            0
+        };
+        // What a machine makes goes to the first slot that takes it, so that
+        // one is full while the piece goes in.
+        let kept = self.store.make(items, Stack::new(item, spare + 1)).is_ok();
+        if kept && spare > 0 {
+            self.store.take_from(TANK, spare);
+        }
+        kept
+    }
+
     /// Whether there is coal in it, or some still burns.
     fn has_coal(&self) -> bool {
         self.heat > 0 || self.store.get(TANK).is_some()
@@ -77,7 +98,7 @@ impl Mine {
 
     /// Whether an auto drill has room for another piece of this.
     fn stows(&self, station: &Station, item: ItemId) -> bool {
-        (station.store).can_make(&self.items, &[Stack::new(item, 1)])
+        station.clone().stash(&self.items, item)
     }
 
     /// What an auto drill is up to.
@@ -90,8 +111,7 @@ impl Mine {
         }
     }
 
-    /// Runs the auto drill with this number for a tick. Coal feeds the fire
-    /// first.
+    /// Runs the auto drill with this number for a tick.
     pub(crate) fn run_rig(&mut self, index: usize) {
         let station = &self.base.stations[index];
         let ready = (self.yields(station)).filter(|&(item, _)| self.stows(station, item));
@@ -106,8 +126,8 @@ impl Mine {
         station.done += 1;
         if station.done > ticks {
             station.done = 1;
-            let kept = station.store.make(&self.items, Stack::new(item, 1));
-            debug_assert!(kept.is_ok(), "there was room for it");
+            let kept = station.stash(&self.items, item);
+            debug_assert!(kept, "there was room for it");
         }
     }
 

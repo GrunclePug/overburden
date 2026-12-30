@@ -497,8 +497,9 @@ fn an_auto_drill_on_coal_feeds_itself() {
     let store = &runner.game.base.stations[1].store;
     assert_eq!(bore(&runner), Bore::Digging);
     let (tank, stash) = (store.get(TANK).unwrap(), store.get(STASH).unwrap());
-    // It burnt about 20 of a hundred.
-    assert!(tank.count >= 49 && stash.count >= 28, "{tank:?} {stash:?}");
+    // It burnt 20 of a hundred, and keeps a few for later.
+    assert!((9..=10).contains(&tank.count), "{tank:?}");
+    assert!((69..=72).contains(&stash.count), "{stash:?}");
     // It rests once there is no room, and burns nothing.
     play(&mut runner, 240 * 250, "[]");
     assert_eq!(bore(&runner), Bore::Full);

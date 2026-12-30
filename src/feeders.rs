@@ -10,7 +10,7 @@ use overburden::base::{BURN, Machine, Order, Station};
 use overburden::game::{Act, Mine};
 use overburden::node::Node;
 use overburden::research::Gift;
-use overburden::rig::{Bore, HUNGRY, LASTS, STASH, TANK};
+use overburden::rig::{Bore, HUNGRY, KEEP, LASTS, STASH, TANK};
 
 use crate::panel::{CREAM, GOLD, Panel, RED, WHITE, over};
 use crate::stock::{Line, label, short};
@@ -104,10 +104,12 @@ impl Ahead {
         };
         let need = |pieces: u64| (pieces * ticks + 1).saturating_sub(done);
         if feeds(station, item) {
-            // The fire makes room for more, so it takes a little longer.
+            // The fire takes some of it, once there is little coal left.
             let lasts = u64::from(LASTS);
-            let all = need(room(STASH) + room(TANK));
-            return (lasts > ticks).then(|| Self::Full(all * lasts / (lasts - ticks)));
+            let there = slots[TANK].stack.map_or(0, |stack| stack.count);
+            let all = need((room(STASH) + KEEP).saturating_sub(there));
+            let fed = (lasts > ticks).then(|| all * lasts / (lasts - ticks));
+            return fed.map(|fed| Self::Full(fed.max(need(room(STASH)))));
         }
         let (need, coal) = (need(room(STASH)), lasts(station));
         Some(if need <= coal {
@@ -723,6 +725,8 @@ mod tests {
         let stack = Stack::new(item, most + tank - room);
         let store = &mut game.base.stations[1].store;
         store.make(&game.items, stack).unwrap();
+        // Coal went into the tank first.
+        store.take_from(TANK, tank);
     }
 
     #[test]
@@ -746,6 +750,7 @@ mod tests {
             ("copper", 1, 90),
             ("iron", 2, 90),
             ("coal", 50, 6),
+            ("coal", 2, 90),
         ] {
             let mut runner = game(Machine::Rig, ore, coal);
             let item = runner.game.items.find(ore).unwrap();
