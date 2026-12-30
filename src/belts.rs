@@ -1,0 +1,560 @@
+//! Conveyors, the splitters in them, and loaders. None of them takes power.
+//!
+//! A conveyor puts what it carries into the machine that it ends at. An auto
+//! drill drops what it digs on a conveyor that leads away from it. Everything
+//! else is up to loaders, which take from the tile behind them and put it on
+//! the one before them.
+
+use oxel_core::InputFrame;
+use oxel_inventory::ItemId;
+use oxel_inventory::container::Stack;
+use oxel_tiles::glam::DVec2;
+use oxel_tiles::{Belts, Body, Kind, Lane, Shape, TilePos, Way};
+
+use crate::base::{FUEL, IN, Machine, OUT, Station};
+use crate::game::{Act, Drop, Held, KIT, Mine, Noise};
+use crate::items::{Items, Recipe};
+use crate::rig::{STASH, TANK};
+
+/// How far things ride in a tick, of [`Belts::LONG`] for a tile.
+pub const SPEED: u16 = 4;
+/// Ticks that the arm of a loader takes from one side to the other.
+pub const SWING: u32 = 24;
+/// How far the robot reaches to work on belts and loaders, in tiles.
+pub(crate) const SPAN: f64 = 16.0;
+/// How much coal a loader leaves in a machine, and how much of anything else.
+/// The rest goes on to the next one.
+const FEW: [u64; 2] = [10, 20];
+/// The most tiles that a drag goes on in a tick.
+const FAST: usize = 40;
+
+/// What the button that is held down is up to.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) enum Stroke {
+    /// Nothing with belts.
+    #[default]
+    None,
+    /// It lays a conveyor along these tiles.
+    Lay(Vec<Laid>),
+    /// It takes up whatever the pointer passes. It was here last.
+    Clear(TilePos),
+    /// Nothing until it is let go.
+    Spent,
+}
+
+/// A tile that a drag went to.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Laid {
+    pos: TilePos,
+    /// The way that the drag came here. It began here if there is none.
+    from: Option<Way>,
+    /// Whether it laid a belt here.
+    new: bool,
+}
+
+impl Station {
+    /// The slot of a machine where an item goes when nobody is there to choose.
+    fn inlet(&self, items: &Items, item: ItemId) -> Option<usize> {
+        let slots = match self.machine {
+            Machine::Furnace => IN..FUEL + 1,
+            Machine::Rig | Machine::Post => TANK..TANK + 1,
+            _ => return None,
+        };
+        let mut slots = slots.into_iter();
+        slots.find(|&slot| self.store.slots()[slot].takes(items, item))
+    }
+
+    /// Puts one of an item in, if it goes there and there are fewer than `few`.
+    fn feed(&mut self, items: &Items, item: ItemId, few: u64) -> bool {
+        self.wants(items, item, few) && self.store.put(items, Stack::new(item, 1)).is_ok()
+    }
+
+    /// Whether it takes one more of an item, up to `few`.
+    fn wants(&self, items: &Items, item: ItemId, few: u64) -> bool {
+        let one = Stack::new(item, 1);
+        let room = || self.store.room(items, &one) > 0;
+        if self.machine == Machine::Pod {
+            return room();
+        }
+        let there = |slot: usize| self.store.get(slot).map_or(0, |stack| stack.count);
+        let slot = self.inlet(items, item);
+        slot.is_some_and(|slot| there(slot) < few) && room()
+    }
+
+    /// What a loader takes one of an item to a machine up to.
+    fn few(&self, items: &Items, item: ItemId) -> u64 {
+        let ore = self.machine == Machine::Furnace && self.inlet(items, item) == Some(IN);
+        FEW[usize::from(ore)]
+    }
+
+    /// The slot with what a machine made.
+    fn outlet(&self) -> Option<usize> {
+        match self.machine {
+            Machine::Furnace => Some(OUT),
+            Machine::Rig => Some(STASH),
+            _ => None,
+        }
+    }
+
+    /// What a loader is told to take, if it doesn't take anything it finds.
+    pub fn picks(&self, items: &Items) -> Option<ItemId> {
+        let loader = self.machine == Machine::Loader;
+        self.store.slots().first().filter(|_| loader)?.only(items)
+    }
+
+    /// What the arm of a loader holds.
+    pub fn grips(&self) -> Option<ItemId> {
+        let loader = self.machine == Machine::Loader;
+        Some(self.store.get(0).filter(|_| loader)?.item)
+    }
+
+    /// The tiles that a loader takes from and puts on.
+    pub fn ends(&self) -> [TilePos; 2] {
+        [self.way.back().after(self.at), self.way.after(self.at)]
+    }
+}
+
+/// The station on a tile.
+fn on(stations: &[Station], pos: TilePos) -> Option<usize> {
+    stations.iter().position(|station| station.covers(pos))
+}
+
+impl Mine {
+    /// The tile that a conveyor in hand would go on: the one under the pointer,
+    /// or on the way to it as far as the robot reaches.
+    fn aimed(&self) -> TilePos {
+        TilePos::at(self.body.pos + self.aim.offset().clamp_length_max(SPAN))
+    }
+
+    /// The same if the pointer is on it.
+    fn touched(&self) -> Option<TilePos> {
+        let to = self.aim.offset();
+        (to.length() <= SPAN).then(|| TilePos::at(self.body.pos + to))
+    }
+
+    /// The loader that the player points at.
+    pub(crate) fn loader(&self) -> Option<usize> {
+        let index = on(&self.base.stations, self.touched()?)?;
+        (self.base.stations[index].machine == Machine::Loader).then_some(index)
+    }
+
+    /// Whether there is room for a conveyor. It passes behind torches.
+    fn is_clear(&self, pos: TilePos) -> bool {
+        let inside = self.grid.get(pos).is_some();
+        inside
+            && self.grid.shape(&self.tiles, pos) == Shape::Open
+            && on(&self.base.stations, pos).is_none()
+    }
+
+    /// Where the conveyor or the splitter in hand would go, and whether it can.
+    pub fn belt_spot(&self) -> Option<(TilePos, bool)> {
+        let pos = self.touched()?;
+        let splits = KIT[self.held].1 == Held::Splitter;
+        let fits = if self.base.belts.has(pos) {
+            splits && self.alone(pos).is_some_and(|lane| !lane.splits)
+        } else {
+            self.is_clear(pos)
+        };
+        Some((pos, fits))
+    }
+
+    /// The only lane on a tile.
+    fn alone(&self, pos: TilePos) -> Option<&Lane<ItemId>> {
+        let mut lanes = self.base.belts.lanes(pos);
+        lanes.next().filter(|_| lanes.next().is_none())
+    }
+
+    /// Whether the end of this lane is loose.
+    fn is_loose(&self, pos: TilePos, way: Way) -> bool {
+        let to = way.after(pos);
+        !self.base.belts.has(to) && on(&self.base.stations, to).is_none()
+    }
+
+    /// Does what the mouse asks for with belts. Returns whether it is busy with
+    /// them, so that it can't dig as well.
+    pub(crate) fn work_belts(&mut self, input: &InputFrame<Act>) -> bool {
+        let held = KIT[self.held].1;
+        let parts = matches!(
+            held,
+            Held::Belt | Held::Splitter | Held::Machine(Machine::Loader)
+        );
+        if input.pressed(Act::Other) && self.base.desk.is_none() {
+            self.turn(parts);
+        }
+        let main = input.held(Act::Dig);
+        let clears = parts && input.held(Act::Torch);
+        if !main && !clears {
+            self.stroke = Stroke::None;
+        }
+        let begins = input.pressed(Act::Dig);
+        let there = self.touched().filter(|&pos| {
+            self.base.belts.has(pos) || self.loader().is_some_and(|i| self.covers(i, pos))
+        });
+        let careful = self.held == 0 && begins;
+        if (parts && input.pressed(Act::Torch) || careful)
+            && let Some(pos) = there
+        {
+            self.stroke = Stroke::Clear(pos);
+            self.strip(pos);
+        } else if begins && held == Held::Belt {
+            self.begin();
+        } else if begins && held == Held::Splitter {
+            self.split();
+        }
+        match std::mem::take(&mut self.stroke) {
+            Stroke::Clear(last) => {
+                let to = self.aimed();
+                for pos in walk(last, to).take(FAST) {
+                    self.strip(pos);
+                }
+                self.stroke = Stroke::Clear(to);
+            }
+            Stroke::Lay(path) => self.lay(path),
+            other => self.stroke = other,
+        }
+        parts || self.stroke != Stroke::None
+    }
+
+    fn covers(&self, station: usize, pos: TilePos) -> bool {
+        self.base.stations[station].covers(pos)
+    }
+
+    /// Turns what the player points at, or else what is in hand.
+    fn turn(&mut self, parts: bool) {
+        let pos = self.touched();
+        let lane = pos.and_then(|pos| Some((pos, self.alone(pos).filter(|l| !l.splits)?.way)));
+        let way = if let Some(loader) = self.loader() {
+            let station = &mut self.base.stations[loader];
+            station.way = station.way.turned();
+            station.way
+        } else if let Some((pos, way)) = lane {
+            self.base.belts.turn(pos, way.turned());
+            way.turned()
+        } else if parts {
+            self.base.way.turned()
+        } else {
+            return;
+        };
+        if parts {
+            self.base.way = way;
+        }
+        self.say(Noise::Move, self.body.pos, Kind::AIR);
+    }
+
+    /// Begins a drag where the pointer is. On a machine it lays nothing yet.
+    fn begin(&mut self) {
+        let spot = self.touched();
+        let has = spot
+            .is_some_and(|pos| self.base.belts.has(pos) || on(&self.base.stations, pos).is_some());
+        let new = !has
+            && spot.is_some_and(|pos| self.is_clear(pos))
+            && self.hold.take(self.belt, 1).is_ok();
+        let Some(pos) = spot.filter(|_| has || new) else {
+            self.stroke = Stroke::Spent;
+            self.say(Noise::Refuse, self.body.pos, Kind::AIR);
+            return;
+        };
+        if new {
+            self.base.belts.lay(pos, self.base.way);
+            self.say(Noise::Place, pos.center(), Kind::AIR);
+        }
+        let from = None;
+        self.stroke = Stroke::Lay(vec![Laid { pos, from, new }]);
+    }
+
+    /// Goes on with a drag, up to the pointer.
+    fn lay(&mut self, mut path: Vec<Laid>) {
+        let to = self.aimed();
+        if let Some(at) = path.iter().position(|laid| laid.pos == to) {
+            // Going back takes up what came after.
+            for laid in path.drain(at + 1..).rev().collect::<Vec<_>>() {
+                self.undo(laid);
+            }
+        }
+        for _ in 0..FAST {
+            let Some(&last) = path.last().filter(|last| last.pos != to) else {
+                break;
+            };
+            let here = on(&self.base.stations, last.pos);
+            let goal = on(&self.base.stations, to);
+            let ways = towards(last.pos, to);
+            let way = ways.into_iter().flatten().find(|way| {
+                let next = way.after(last.pos);
+                let machine = on(&self.base.stations, next);
+                // Out of a machine that it began at, and into the one it goes to.
+                self.base.belts.has(next)
+                    || self.is_clear(next)
+                    || machine.is_some() && (machine == here || machine == goal)
+            });
+            let Some(way) = way else {
+                break;
+            };
+            if !self.lead(path.last_mut(), way) {
+                self.stroke = Stroke::Spent;
+                self.say(Noise::Refuse, self.body.pos, Kind::AIR);
+                return;
+            }
+            let pos = way.after(last.pos);
+            let machine = on(&self.base.stations, pos).is_some();
+            if machine && here.is_none() {
+                // It ends here.
+                self.base.way = way;
+                break;
+            }
+            let new = !machine && !self.base.belts.has(pos);
+            if new {
+                if self.hold.take(self.belt, 1).is_err() {
+                    self.stroke = Stroke::Spent;
+                    self.say(Noise::Refuse, self.body.pos, Kind::AIR);
+                    return;
+                }
+                self.base.belts.lay(pos, way);
+                self.say(Noise::Place, pos.center(), Kind::AIR);
+            }
+            self.base.way = way;
+            let from = Some(way);
+            path.push(Laid { pos, from, new });
+        }
+        self.stroke = Stroke::Lay(path);
+    }
+
+    /// Makes the last tile of a drag lead on this way. One that was there before
+    /// stays as it is, unless its end is loose. Going straight across it lays a
+    /// belt of its own. Returns `false` if there is none left for that.
+    fn lead(&mut self, last: Option<&mut Laid>, way: Way) -> bool {
+        let Some(last) = last else {
+            return true;
+        };
+        let Some(lane) = self.alone(last.pos).filter(|lane| !lane.splits) else {
+            return true;
+        };
+        let across = lane.way.upright() != way.upright();
+        let mine = last.new || last.from.is_none() && across;
+        if last.new || mine && self.is_loose(last.pos, lane.way) {
+            self.base.belts.turn(last.pos, way);
+        } else if across && last.from == Some(way) {
+            if self.hold.take(self.belt, 1).is_err() {
+                return false;
+            }
+            self.base.belts.lay(last.pos, way);
+            last.new = true;
+        }
+        true
+    }
+
+    /// Takes up what a drag laid on a tile.
+    fn undo(&mut self, laid: Laid) {
+        if !laid.new {
+            return;
+        }
+        let lanes = self.base.belts.take_up(laid.pos);
+        let crosses = lanes.len() > 1;
+        for lane in lanes {
+            let mine = laid
+                .from
+                .is_some_and(|way| way.upright() == lane.way.upright());
+            if crosses && !mine {
+                self.base.belts.lay(laid.pos, lane.way);
+                if let Some(ride) = lane.ride
+                    && !self.base.belts.put(laid.pos, ride.item)
+                {
+                    self.give(laid.pos.center(), ride.item);
+                }
+            } else {
+                self.keep(laid.pos, &lane);
+            }
+        }
+    }
+
+    /// Gives the robot a belt that was taken up, with what was on it.
+    fn keep(&mut self, pos: TilePos, lane: &Lane<ItemId>) {
+        let part = if lane.splits {
+            self.splitter
+        } else {
+            self.belt
+        };
+        self.give(pos.center(), part);
+        if let Some(ride) = lane.ride {
+            self.give(pos.center(), ride.item);
+        }
+    }
+
+    /// Puts an item in the hold, or on the ground if it is full.
+    fn give(&mut self, at: DVec2, item: ItemId) {
+        if self.hold.put(&self.items, Stack::new(item, 1)).is_err() {
+            let body = Body::standing(at, DVec2::splat(0.5));
+            self.drops.push(Drop { item, body });
+        }
+    }
+
+    /// Takes up what is on a tile: belts, a splitter or a loader.
+    fn strip(&mut self, pos: TilePos) {
+        let index = on(&self.base.stations, pos);
+        let loader = index.filter(|&i| self.base.stations[i].machine == Machine::Loader);
+        let lanes = self.base.belts.take_up(pos);
+        let some = loader.is_some() || !lanes.is_empty();
+        for lane in lanes {
+            self.keep(pos, &lane);
+        }
+        if let Some(loader) = loader {
+            self.pack_up(loader);
+        }
+        if some {
+            self.say(Noise::Place, pos.center(), Kind::AIR);
+        }
+    }
+
+    /// Puts the splitter in hand down, on its own or in place of a belt.
+    fn split(&mut self) {
+        self.stroke = Stroke::Spent;
+        let spot = self.belt_spot().filter(|&(_, fits)| fits);
+        let Some((pos, _)) = spot.filter(|_| self.hold.take(self.splitter, 1).is_ok()) else {
+            self.say(Noise::Refuse, self.body.pos, Kind::AIR);
+            return;
+        };
+        if self.base.belts.has(pos) {
+            self.give(pos.center(), self.belt);
+        } else {
+            self.base.belts.lay(pos, self.base.way);
+        }
+        if let Some(item) = self.base.belts.split(pos) {
+            self.give(pos.center(), item);
+        }
+        self.say(Noise::Build, pos.center(), Kind::AIR);
+    }
+
+    /// Moves everything that rides on a belt or in the arm of a loader.
+    pub(crate) fn run_belts(&mut self) {
+        let mut belts = std::mem::take(&mut self.base.belts);
+        for station in &mut self.base.stations {
+            if station.machine == Machine::Rig {
+                unload(station, &mut belts);
+            }
+        }
+        for index in 0..self.base.stations.len() {
+            if self.base.stations[index].machine == Machine::Loader {
+                self.run_loader(index, &mut belts);
+            }
+        }
+        let (items, stations) = (&self.items, &mut self.base.stations);
+        belts.step(SPEED, |pos, _, &item| {
+            on(stations, pos).is_some_and(|i| stations[i].feed(items, item, u64::MAX))
+        });
+        self.base.belts = belts;
+    }
+
+    /// Runs a loader for a tick. [`Station::done`] is how far its arm has swung.
+    fn run_loader(&mut self, index: usize, belts: &mut Belts<ItemId>) {
+        let station = &self.base.stations[index];
+        let [from, to] = station.ends();
+        let (grips, done) = (station.grips(), station.done);
+        let (done, grips) = match grips {
+            None if done > 0 => (done - 1, None),
+            None => (done, self.grab(index, from, to, belts)),
+            Some(item) if done < SWING => (done + 1, Some(item)),
+            Some(item) => {
+                let stations = &mut self.base.stations;
+                let gone = match on(stations, to) {
+                    Some(i) => stations[i].feed(&self.items, item, u64::MAX),
+                    None => belts.put(to, item),
+                };
+                (done, (!gone).then_some(item))
+            }
+        };
+        let station = &mut self.base.stations[index];
+        station.done = done;
+        if grips.is_none() {
+            station.store.take_from(0, 1);
+        } else if let Some(item) = grips
+            && station.store.get(0).is_none()
+        {
+            let kept = station.store.put(&self.items, Stack::new(item, 1));
+            debug_assert!(kept.is_ok(), "an empty arm holds one of anything it takes");
+        }
+    }
+
+    /// Takes something for a loader that there is a use for at its other end.
+    fn grab(
+        &mut self,
+        loader: usize,
+        from: TilePos,
+        to: TilePos,
+        belts: &mut Belts<ItemId>,
+    ) -> Option<ItemId> {
+        let items = &self.items;
+        let stations = &mut self.base.stations;
+        let only = stations[loader].picks(items);
+        let goal = on(stations, to);
+        if goal.is_none() && !belts.has(to) {
+            return None;
+        }
+        // What is made of a bar is up to the player.
+        let made = |recipe: &Recipe, item| recipe.by_hand && recipe.takes.0 == item;
+        let by_hand = |item| self.recipes.iter().any(|recipe| made(recipe, item));
+        let source = on(stations, from);
+        let wanted = |stations: &[Station], item: ItemId| {
+            only.is_none_or(|only| only == item)
+                && goal.is_none_or(|goal| {
+                    let goal = &stations[goal];
+                    let locked = || goal.store.slots()[IN].only(items).is_some();
+                    let furnace = goal.machine == Machine::Furnace;
+                    goal.wants(items, item, goal.few(items, item))
+                        && (!furnace || only.is_some() || !by_hand(item) || locked())
+                })
+        };
+        let Some(source) = source else {
+            return belts.pick(from, |&item| wanted(stations, item));
+        };
+        let store = &stations[source].store;
+        if stations[source].machine == Machine::Pod {
+            let item = only.filter(|&item| store.count(item) > 0 && wanted(stations, item))?;
+            return stations[source].store.take(item, 1).is_ok().then_some(item);
+        }
+        let slot = stations[source].outlet()?;
+        let item = store.get(slot)?.item;
+        if !wanted(stations, item) {
+            return None;
+        }
+        stations[source]
+            .store
+            .take_from(slot, 1)
+            .map(|stack| stack.item)
+    }
+}
+
+/// Drops what an auto drill has on a belt that leads away from it.
+fn unload(station: &mut Station, belts: &mut Belts<ItemId>) {
+    let Some(item) = station.store.get(STASH).map(|stack| stack.item) else {
+        return;
+    };
+    let [w, h] = station.machine.size();
+    let sides = (0..h).flat_map(|y| [(-1, y, Way::Left), (w, y, Way::Right)]);
+    let ends = (0..w).flat_map(|x| [(x, -1, Way::Up), (x, h, Way::Down)]);
+    for (x, y, way) in sides.chain(ends) {
+        let pos = station.at.offset(x, y);
+        if belts.lanes(pos).any(|lane| lane.way == way) && belts.put(pos, item) {
+            station.store.take_from(STASH, 1);
+            return;
+        }
+    }
+}
+
+/// The ways from a tile to another, the longer one first.
+fn towards(from: TilePos, to: TilePos) -> [Option<Way>; 2] {
+    let (dx, dy) = (to.x - from.x, to.y - from.y);
+    let level = (dx != 0).then_some(if dx > 0 { Way::Right } else { Way::Left });
+    let upright = (dy != 0).then_some(if dy > 0 { Way::Down } else { Way::Up });
+    if dx.abs() >= dy.abs() {
+        [level, upright]
+    } else {
+        [upright, level]
+    }
+}
+
+/// The tiles after one on the way to another.
+fn walk(from: TilePos, to: TilePos) -> impl Iterator<Item = TilePos> {
+    std::iter::successors(Some(from), move |&pos| {
+        Some(towards(pos, to)[0]?.after(pos))
+    })
+    .skip(1)
+}

@@ -164,8 +164,8 @@ fn a_world_from_before_the_winches_loads() {
         ("version: 5", "version: 3"),
         ("(\"charges\", []),", ""),
         ("(\"studied\", []),", ""),
-        (", lift: None)", ")"),
-        (", riding: None, keeps: {})", ")"),
+        (", lift: None, way: Right)", ")"),
+        (", riding: None, keeps: {}, belts: [], way: Right)", ")"),
     ] {
         assert!(text.contains(new), "{new}");
         text = text.replace(new, old);
@@ -385,6 +385,7 @@ fn every_order_survives_the_input() {
         Order::Study(9),
         Order::Lock(Some(item)),
         Order::Lock(None),
+        Order::Twist,
     ] {
         assert_eq!(Order::read(order.into()), Some(order));
     }

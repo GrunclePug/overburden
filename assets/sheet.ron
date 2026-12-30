@@ -41,6 +41,243 @@ Sheet(
         'š': "7a3fd0", 'ś': "b678ff", 'ŝ': "ecd2ff",
     },
     sprites: {
+        "belt_0": "
+            88888888
+            CCCCCCCC
+            AAAAAAAA
+            AAAAAAAA
+            AAAAAAAA
+            AAAAAAAA
+            CCCCCCCC
+            88888888
+        ",
+        "belt_1": "
+            8CAAAAC8
+            8CAAAAC8
+            8CAAAAC8
+            8CAAAAC8
+            8CAAAAC8
+            8CAAAAC8
+            8CAAAAC8
+            8CAAAAC8
+        ",
+        "belt_left_down": "
+            8888888.
+            CCCCCCC8
+            AAAAAAC8
+            AAAAAAC8
+            AAAAAAC8
+            AAAAAAC8
+            CAAAAAC8
+            8CAAAAC8
+        ",
+        "belt_up_left": "
+            8CAAAAC8
+            CAAAAAC8
+            AAAAAAC8
+            AAAAAAC8
+            AAAAAAC8
+            AAAAAAC8
+            CCCCCCC8
+            8888888.
+        ",
+        "belt_right_up": "
+            8CAAAAC8
+            8CAAAAAC
+            8CAAAAAA
+            8CAAAAAA
+            8CAAAAAA
+            8CAAAAAA
+            8CCCCCCC
+            .8888888
+        ",
+        "belt_down_right": "
+            .8888888
+            8CCCCCCC
+            8CAAAAAA
+            8CAAAAAA
+            8CAAAAAA
+            8CAAAAAA
+            8CAAAAAC
+            8CAAAAC8
+        ",
+        "belt_arrow_1": "
+            uu.
+            .Zu
+            .Zu
+            uu.
+        ",
+        "belt_arrow_2": "
+            u..u
+            uZZu
+            .uu.
+        ",
+        "belt_arrow_3": "
+            .uu
+            uZ.
+            uZ.
+            .uu
+        ",
+        "belt_arrow_0": "
+            .uu.
+            uZZu
+            u..u
+        ",
+        "splitter": "
+            .11111111.
+            1vOOOOOOz1
+            1OddddddJ1
+            1Od1111dJ1
+            1Od1Yu1dJ1
+            1Od1uu1dJ1
+            1Od1111dJ1
+            1OddddddJ1
+            1zJJJJJJJ1
+            .11111111.
+        ",
+        "loader": "
+            .111111.
+            1FF88881
+            1F8118A1
+            181AA181
+            181AA181
+            188118A1
+            18AAAAA1
+            .111111.
+        ",
+        "loader_arm": "
+            ........11.
+            .111111GF1.
+            1OOOOOO1...
+            1Zuzzzz1...
+            .111111G81.
+            ........11.
+        ",
+        "ride": "
+            ...111..
+            ..1www1.
+            .1wwwgw1
+            1wwwggw1
+            1wwgggD1
+            .1ggDD1.
+            ..1111..
+        ",
+        "ride_bar": "
+            ..11111.
+            .1wwwww1
+            1wwwwwg1
+            1wwwwgg1
+            1ggggg1.
+            .11111..
+        ",
+        "item_belt": "
+            ................
+            ................
+            ................
+            .11111111111111.
+            1FFFFFFFFFFFFFF1
+            1888888888888881
+            1CCCCCCCCCCCCCC1
+            1uuAAAuuAAAuuAA1
+            1AZuAAAZuAAAZuA1
+            1AZuAAAZuAAAZuA1
+            1uuAAAuuAAAuuAA1
+            1CCCCCCCCCCCCCC1
+            1888888888888881
+            .11111111111111.
+            ................
+            ................
+        ",
+        "icon_belt": "
+            ................
+            ................
+            ................
+            .11111111111111.
+            1FFFFFFFFFFFFFF1
+            1888888888888881
+            1CCCCCCCCCCCCCC1
+            1uuAAAuuAAAuuAA1
+            1AZuAAAZuAAAZuA1
+            1AZuAAAZuAAAZuA1
+            1uuAAAuuAAAuuAA1
+            1CCCCCCCCCCCCCC1
+            1888888888888881
+            .11111111111111.
+            ................
+            ................
+        ",
+        "item_loader": "
+            ................
+            .........111....
+            ........1GF11...
+            .......1G11GF1..
+            ......1Z11.1G1..
+            .....1Oz1...1...
+            ....1Oz1........
+            ...1Oz1.........
+            ...1zz111.......
+            ..1111FF81......
+            .1FF818881......
+            .1F8888881......
+            .1F1888181......
+            .18888AAA1......
+            ..11111111......
+            ................
+        ",
+        "icon_loader": "
+            ................
+            .........111....
+            ........1GF11...
+            .......1G11GF1..
+            ......1Z11.1G1..
+            .....1Oz1...1...
+            ....1Oz1........
+            ...1Oz1.........
+            ...1zz111.......
+            ..1111FF81......
+            .1FF818881......
+            .1F8888881......
+            .1F1888181......
+            .18888AAA1......
+            ..11111111......
+            ................
+        ",
+        "item_splitter": "
+            ................
+            .11111111111111.
+            1vOOOOOOOOOOOOz1
+            1OddddddddddddJ1
+            1Od1111111111dJ1
+            1Od1CCCCCuCC1dJ1
+            1Od1CCCuuuuC1dJ1
+            1Od1CCuCCuCC1dJ1
+            1Od1uuuCCCCC1dJ1
+            1Od1uuuCCCCC1dJ1
+            1Od1CCuCCuCC1dJ1
+            1Od1CCCuuuuC1dJ1
+            1Od1CCCCCuCC1dJ1
+            1OddddddddddddJ1
+            1zJJJJJJJJJJJJJ1
+            .11111111111111.
+        ",
+        "icon_splitter": "
+            ................
+            .11111111111111.
+            1vOOOOOOOOOOOOz1
+            1OddddddddddddJ1
+            1Od1111111111dJ1
+            1Od1CCCCCuCC1dJ1
+            1Od1CCCuuuuC1dJ1
+            1Od1CCuCCuCC1dJ1
+            1Od1uuuCCCCC1dJ1
+            1Od1uuuCCCCC1dJ1
+            1Od1CCuCCuCC1dJ1
+            1Od1CCCuuuuC1dJ1
+            1Od1CCCCCuCC1dJ1
+            1OddddddddddddJ1
+            1zJJJJJJJJJJJJJ1
+            .11111111111111.
+        ",
         "item_steel": "
             ................
             .............1..

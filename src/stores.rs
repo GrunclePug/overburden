@@ -4,7 +4,7 @@
 use oxel_inventory::ItemId;
 use oxel_inventory::container::{Container, Rule, Stack};
 
-use crate::base::{IN, Machine};
+use crate::base::{IN, Machine, Station};
 use crate::game::Mine;
 
 /// So many of an item that go into a station.
@@ -52,7 +52,10 @@ impl Mine {
     /// As many of an item as go into a station now. The pod itself only takes
     /// what is in the hold.
     pub fn load(&self, station: usize, item: ItemId) -> Load {
-        let room = self.base.stations.get(station).map_or(0, |station| {
+        // What a loader has in its arm is not for the robot.
+        let takes = |station: &&Station| station.machine != Machine::Loader;
+        let to = self.base.stations.get(station).filter(takes);
+        let room = to.map_or(0, |station| {
             station.store.room(&self.items, &Stack::new(item, 1))
         });
         let hold = self.hold.count(item).min(room);
@@ -122,16 +125,25 @@ impl Mine {
             + pod.store.move_to(items, &mut to.store, item, load.storage)
     }
 
-    /// Lets a furnace take only one kind of ore, or any again. What it had of
-    /// others goes to storage. Returns whether anything changed.
+    /// Lets a furnace take only one kind of ore, or a loader only one item, or any
+    /// again. What a furnace had of others goes to storage. Returns whether
+    /// anything changed.
     pub(crate) fn lock(&mut self, station: usize, item: Option<ItemId>) -> bool {
         let Some((pod, others)) = self.base.stations.split_first_mut() else {
             return false;
         };
-        let furnace = station.checked_sub(1).and_then(|i| others.get_mut(i));
-        let Some(furnace) = furnace.filter(|station| station.machine == Machine::Furnace) else {
+        let station = station.checked_sub(1).and_then(|i| others.get_mut(i));
+        let picky =
+            |station: &&mut Station| matches!(station.machine, Machine::Furnace | Machine::Loader);
+        let Some(furnace) = station.filter(picky) else {
             return false;
         };
+        if furnace.machine == Machine::Loader {
+            // What its arm holds still goes where it was going.
+            let filter = item.map(|item| Rule::Only(vec![item]));
+            let changed = furnace.store.slots()[0].filter != filter;
+            return changed && furnace.store.set_filter(0, filter);
+        }
         let slot = &furnace.store.slots()[IN];
         let filter = item.map(|item| Rule::Only(vec![item]));
         if slot.filter == filter || item.is_some_and(|item| !slot.rule.takes(item)) {

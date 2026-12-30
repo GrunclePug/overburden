@@ -63,6 +63,8 @@ const APART: i32 = 7;
 const STRIP_END: i32 = 38;
 /// The colour of a depth the robot hasn't reached.
 const FAINT: u32 = 0xcdc4d2;
+/// How many conveyors the player has laid once they know how to.
+const LINE: usize = 12;
 /// How tall each layer is on the depth strip.
 const STRIP: [i32; 4] = [30, 54, 58, 60];
 
@@ -349,6 +351,11 @@ impl Board {
         self.known.dug |= !game.hold.is_empty() || game.deepest > 4;
         self.known.rode |= carried(game);
         self.known.blasted |= !game.charges.is_empty();
+        let belts = &game.base.belts;
+        self.known.laid |= belts.len() >= LINE;
+        self.known.split |= belts.iter().any(|(_, lane)| lane.splits);
+        let loader = |station: &Station| station.machine == Machine::Loader;
+        self.known.loaded |= game.base.stations.iter().any(loader);
         self.node = pointed(game).map(|node| match self.node {
             Some((before, ticks)) if before == node => (node, ticks.saturating_add(1)),
             _ => (node, 0),
@@ -885,7 +892,9 @@ impl Board {
             panel.slot(left, y + 9, &slot);
             if game.held == i && ticks < NAMED && calm {
                 let name = match KIT[i] {
-                    (name, Held::Charge) => format!("{name} ×{}", self.goods.number(place.stock)),
+                    (name, Held::Charge | Held::Belt) => {
+                        format!("{name} ×{}", self.goods.number(place.stock))
+                    }
                     (name, _) => name.to_owned(),
                 };
                 // Beside a long hold, too.
@@ -938,7 +947,10 @@ impl Board {
         // Down in a hole it takes turns with the way up.
         let rides = game.base.riding.is_some();
         // What only shows once goes first.
-        let once = matches!(self.step.0, Some(Step::Node(_) | Step::Blast));
+        let once = matches!(
+            self.step.0,
+            Some(Step::Node(_) | Step::Blast | Step::Lay | Step::Load | Step::Split)
+        );
         let deep = self.moved < LEARNT && game.depth() > 5 && !rides && !once;
         if deep && (step.is_none() || (self.tick / TURN).is_multiple_of(2)) {
             self.way_up()

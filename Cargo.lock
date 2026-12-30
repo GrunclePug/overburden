@@ -1524,7 +1524,7 @@ dependencies = [
 
 [[package]]
 name = "overburden"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "anyhow",
  "oxel-2d",
@@ -1540,8 +1540,8 @@ dependencies = [
 
 [[package]]
 name = "oxel-2d"
-version = "0.166.0"
-source = "git+https://github.com/GrunclePug/oxel?rev=f5b409e7f91bdaeb6f021378aa53f6111c7c735b#f5b409e7f91bdaeb6f021378aa53f6111c7c735b"
+version = "0.167.0"
+source = "git+https://github.com/GrunclePug/oxel?rev=7138fef35f3307c3d193a84a8c988bd87ca55780#7138fef35f3307c3d193a84a8c988bd87ca55780"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -1567,8 +1567,8 @@ dependencies = [
 
 [[package]]
 name = "oxel-anim"
-version = "0.166.0"
-source = "git+https://github.com/GrunclePug/oxel?rev=f5b409e7f91bdaeb6f021378aa53f6111c7c735b#f5b409e7f91bdaeb6f021378aa53f6111c7c735b"
+version = "0.167.0"
+source = "git+https://github.com/GrunclePug/oxel?rev=7138fef35f3307c3d193a84a8c988bd87ca55780#7138fef35f3307c3d193a84a8c988bd87ca55780"
 dependencies = [
  "glam",
  "oxel-asset",
@@ -1578,8 +1578,8 @@ dependencies = [
 
 [[package]]
 name = "oxel-app"
-version = "0.166.0"
-source = "git+https://github.com/GrunclePug/oxel?rev=f5b409e7f91bdaeb6f021378aa53f6111c7c735b#f5b409e7f91bdaeb6f021378aa53f6111c7c735b"
+version = "0.167.0"
+source = "git+https://github.com/GrunclePug/oxel?rev=7138fef35f3307c3d193a84a8c988bd87ca55780#7138fef35f3307c3d193a84a8c988bd87ca55780"
 dependencies = [
  "anyhow",
  "clap",
@@ -1601,8 +1601,8 @@ dependencies = [
 
 [[package]]
 name = "oxel-asset"
-version = "0.166.0"
-source = "git+https://github.com/GrunclePug/oxel?rev=f5b409e7f91bdaeb6f021378aa53f6111c7c735b#f5b409e7f91bdaeb6f021378aa53f6111c7c735b"
+version = "0.167.0"
+source = "git+https://github.com/GrunclePug/oxel?rev=7138fef35f3307c3d193a84a8c988bd87ca55780#7138fef35f3307c3d193a84a8c988bd87ca55780"
 dependencies = [
  "glam",
  "libm",
@@ -1612,8 +1612,8 @@ dependencies = [
 
 [[package]]
 name = "oxel-audio"
-version = "0.166.0"
-source = "git+https://github.com/GrunclePug/oxel?rev=f5b409e7f91bdaeb6f021378aa53f6111c7c735b#f5b409e7f91bdaeb6f021378aa53f6111c7c735b"
+version = "0.167.0"
+source = "git+https://github.com/GrunclePug/oxel?rev=7138fef35f3307c3d193a84a8c988bd87ca55780#7138fef35f3307c3d193a84a8c988bd87ca55780"
 dependencies = [
  "anyhow",
  "cpal",
@@ -1628,8 +1628,8 @@ dependencies = [
 
 [[package]]
 name = "oxel-chunks"
-version = "0.166.0"
-source = "git+https://github.com/GrunclePug/oxel?rev=f5b409e7f91bdaeb6f021378aa53f6111c7c735b#f5b409e7f91bdaeb6f021378aa53f6111c7c735b"
+version = "0.167.0"
+source = "git+https://github.com/GrunclePug/oxel?rev=7138fef35f3307c3d193a84a8c988bd87ca55780#7138fef35f3307c3d193a84a8c988bd87ca55780"
 dependencies = [
  "blake3",
  "crc32fast",
@@ -1641,8 +1641,8 @@ dependencies = [
 
 [[package]]
 name = "oxel-core"
-version = "0.166.0"
-source = "git+https://github.com/GrunclePug/oxel?rev=f5b409e7f91bdaeb6f021378aa53f6111c7c735b#f5b409e7f91bdaeb6f021378aa53f6111c7c735b"
+version = "0.167.0"
+source = "git+https://github.com/GrunclePug/oxel?rev=7138fef35f3307c3d193a84a8c988bd87ca55780#7138fef35f3307c3d193a84a8c988bd87ca55780"
 dependencies = [
  "anyhow",
  "glam",
@@ -1661,16 +1661,16 @@ dependencies = [
 
 [[package]]
 name = "oxel-experimental"
-version = "0.166.0"
-source = "git+https://github.com/GrunclePug/oxel?rev=f5b409e7f91bdaeb6f021378aa53f6111c7c735b#f5b409e7f91bdaeb6f021378aa53f6111c7c735b"
+version = "0.167.0"
+source = "git+https://github.com/GrunclePug/oxel?rev=7138fef35f3307c3d193a84a8c988bd87ca55780#7138fef35f3307c3d193a84a8c988bd87ca55780"
 dependencies = [
  "wgpu",
 ]
 
 [[package]]
 name = "oxel-input"
-version = "0.166.0"
-source = "git+https://github.com/GrunclePug/oxel?rev=f5b409e7f91bdaeb6f021378aa53f6111c7c735b#f5b409e7f91bdaeb6f021378aa53f6111c7c735b"
+version = "0.167.0"
+source = "git+https://github.com/GrunclePug/oxel?rev=7138fef35f3307c3d193a84a8c988bd87ca55780#7138fef35f3307c3d193a84a8c988bd87ca55780"
 dependencies = [
  "anyhow",
  "libm",
@@ -1682,8 +1682,8 @@ dependencies = [
 
 [[package]]
 name = "oxel-inventory"
-version = "0.166.0"
-source = "git+https://github.com/GrunclePug/oxel?rev=f5b409e7f91bdaeb6f021378aa53f6111c7c735b#f5b409e7f91bdaeb6f021378aa53f6111c7c735b"
+version = "0.167.0"
+source = "git+https://github.com/GrunclePug/oxel?rev=7138fef35f3307c3d193a84a8c988bd87ca55780#7138fef35f3307c3d193a84a8c988bd87ca55780"
 dependencies = [
  "serde",
  "thiserror 2.0.27",
@@ -1691,8 +1691,8 @@ dependencies = [
 
 [[package]]
 name = "oxel-render"
-version = "0.166.0"
-source = "git+https://github.com/GrunclePug/oxel?rev=f5b409e7f91bdaeb6f021378aa53f6111c7c735b#f5b409e7f91bdaeb6f021378aa53f6111c7c735b"
+version = "0.167.0"
+source = "git+https://github.com/GrunclePug/oxel?rev=7138fef35f3307c3d193a84a8c988bd87ca55780#7138fef35f3307c3d193a84a8c988bd87ca55780"
 dependencies = [
  "bytemuck",
  "log",
@@ -1711,8 +1711,8 @@ dependencies = [
 
 [[package]]
 name = "oxel-systems"
-version = "0.166.0"
-source = "git+https://github.com/GrunclePug/oxel?rev=f5b409e7f91bdaeb6f021378aa53f6111c7c735b#f5b409e7f91bdaeb6f021378aa53f6111c7c735b"
+version = "0.167.0"
+source = "git+https://github.com/GrunclePug/oxel?rev=7138fef35f3307c3d193a84a8c988bd87ca55780#7138fef35f3307c3d193a84a8c988bd87ca55780"
 dependencies = [
  "rayon",
  "rustix 1.1.7",
@@ -1722,8 +1722,8 @@ dependencies = [
 
 [[package]]
 name = "oxel-tiles"
-version = "0.166.0"
-source = "git+https://github.com/GrunclePug/oxel?rev=f5b409e7f91bdaeb6f021378aa53f6111c7c735b#f5b409e7f91bdaeb6f021378aa53f6111c7c735b"
+version = "0.167.0"
+source = "git+https://github.com/GrunclePug/oxel?rev=7138fef35f3307c3d193a84a8c988bd87ca55780#7138fef35f3307c3d193a84a8c988bd87ca55780"
 dependencies = [
  "glam",
  "serde",
@@ -1732,8 +1732,8 @@ dependencies = [
 
 [[package]]
 name = "oxel-ui"
-version = "0.166.0"
-source = "git+https://github.com/GrunclePug/oxel?rev=f5b409e7f91bdaeb6f021378aa53f6111c7c735b#f5b409e7f91bdaeb6f021378aa53f6111c7c735b"
+version = "0.167.0"
+source = "git+https://github.com/GrunclePug/oxel?rev=7138fef35f3307c3d193a84a8c988bd87ca55780#7138fef35f3307c3d193a84a8c988bd87ca55780"
 dependencies = [
  "bytemuck",
  "oxel-asset",
@@ -1743,8 +1743,8 @@ dependencies = [
 
 [[package]]
 name = "oxel-water"
-version = "0.166.0"
-source = "git+https://github.com/GrunclePug/oxel?rev=f5b409e7f91bdaeb6f021378aa53f6111c7c735b#f5b409e7f91bdaeb6f021378aa53f6111c7c735b"
+version = "0.167.0"
+source = "git+https://github.com/GrunclePug/oxel?rev=7138fef35f3307c3d193a84a8c988bd87ca55780#7138fef35f3307c3d193a84a8c988bd87ca55780"
 dependencies = [
  "glam",
  "libm",
@@ -1753,8 +1753,8 @@ dependencies = [
 
 [[package]]
 name = "oxel-weather"
-version = "0.166.0"
-source = "git+https://github.com/GrunclePug/oxel?rev=f5b409e7f91bdaeb6f021378aa53f6111c7c735b#f5b409e7f91bdaeb6f021378aa53f6111c7c735b"
+version = "0.167.0"
+source = "git+https://github.com/GrunclePug/oxel?rev=7138fef35f3307c3d193a84a8c988bd87ca55780#7138fef35f3307c3d193a84a8c988bd87ca55780"
 dependencies = [
  "glam",
  "oxel-asset",
@@ -1763,8 +1763,8 @@ dependencies = [
 
 [[package]]
 name = "oxel-window"
-version = "0.166.0"
-source = "git+https://github.com/GrunclePug/oxel?rev=f5b409e7f91bdaeb6f021378aa53f6111c7c735b#f5b409e7f91bdaeb6f021378aa53f6111c7c735b"
+version = "0.167.0"
+source = "git+https://github.com/GrunclePug/oxel?rev=7138fef35f3307c3d193a84a8c988bd87ca55780#7138fef35f3307c3d193a84a8c988bd87ca55780"
 dependencies = [
  "anyhow",
  "oxel-input",

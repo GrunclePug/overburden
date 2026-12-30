@@ -18,6 +18,7 @@ use ron::value::RawValue;
 use serde::{Deserialize, Serialize};
 
 use crate::base::{Base, IMPACT, LANDING, Machine};
+use crate::belts::Stroke;
 use crate::blast::Charge;
 use crate::grass::Grass;
 use crate::items::{self, Items, Length, Plan, Recipe};
@@ -93,7 +94,8 @@ pub enum Act {
     Jump,
     /// Dig with the tool in hand, or place what is in hand instead.
     Dig,
-    /// Place a torch under the pointer.
+    /// Place a torch under the pointer. With a conveyor, a splitter or a loader in
+    /// hand, take those up instead.
     Torch,
     /// Take the pickaxe.
     Pick,
@@ -114,7 +116,8 @@ pub enum Act {
     Dump,
     /// Open the window of the station nearby, or do the main thing in it.
     Use,
-    /// Do the other thing in a station's window.
+    /// Do the other thing in a station's window. Without one, turn the conveyor or
+    /// the loader under the pointer or in hand.
     Other,
     /// Turn to the next page of a station's window.
     Page,
@@ -189,6 +192,10 @@ pub enum Held {
     Charge,
     /// It is built from an item in the hold.
     Machine(Machine),
+    /// It is laid where the pointer goes.
+    Belt,
+    /// It goes on a tile of its own or in place of a belt.
+    Splitter,
 }
 
 const fn tool(power: f64, tier: u32) -> Held {
@@ -200,12 +207,15 @@ const fn tool(power: f64, tier: u32) -> Held {
 }
 
 /// What the robot has at hand: the tools, weakest first, and what it can place.
-pub const KIT: [(&str, Held); 10] = [
+pub const KIT: [(&str, Held); 13] = [
     ("Pickaxe", tool(3.0, 0)),
     ("Drill", tool(16.0, 1)),
     ("Laser", tool(160.0, 2)),
     ("Torch", Held::Torch),
     ("Blasting charge", Held::Charge),
+    ("Conveyor", Held::Belt),
+    ("Loader", Held::Machine(Machine::Loader)),
+    ("Splitter", Held::Splitter),
     ("Furnace", Held::Machine(Machine::Furnace)),
     ("Winch", Held::Machine(Machine::Winch)),
     ("Research station", Held::Machine(Machine::Lab)),
@@ -353,6 +363,10 @@ pub struct Mine {
     torch: Kind,
     dirt: ItemId,
     pub(crate) charge: ItemId,
+    pub(crate) belt: ItemId,
+    pub(crate) splitter: ItemId,
+    /// What the mouse is doing with belts. Saves don't have it.
+    pub(crate) stroke: Stroke,
     pub(crate) grass: Grass,
     pub(crate) noise: oxel_tiles::Noise,
 }
@@ -639,6 +653,9 @@ impl Game for Mine {
             grass: Grass::new(&tiles)?,
             dirt: items::item(&items, "dirt")?,
             charge: items::item(&items, "charge")?,
+            belt: items::item(&items, "belt")?,
+            splitter: items::item(&items, "splitter")?,
+            stroke: Stroke::None,
             plans,
             lengths: items::lengths(&items)?,
             base: Base::default(),
@@ -719,7 +736,9 @@ impl Game for Mine {
         self.seen.look(TilePos::at(self.body.pos));
         self.target = None;
         self.digging = false;
+        let busy = self.work_belts(input);
         match KIT[self.held].1 {
+            Held::Tool(_) if busy => {}
             Held::Tool(tool) => {
                 self.target = self.reach();
                 self.digging = input.held(Act::Dig) && self.target.is_some();
@@ -729,12 +748,12 @@ impl Game for Mine {
             }
             Held::Torch if input.pressed(Act::Dig) => self.place(self.torch),
             Held::Charge if input.pressed(Act::Dig) => self.light(),
-            Held::Torch | Held::Charge => {}
+            Held::Torch | Held::Charge | Held::Belt | Held::Splitter => {}
             Held::Machine(machine) if input.pressed(Act::Dig) => self.erect(machine),
             Held::Machine(_) => {}
         }
         self.digs.heal(sim.tick.0, HEAL);
-        if input.pressed(Act::Torch) {
+        if input.pressed(Act::Torch) && !busy {
             self.place(self.torch);
         }
         if input.pressed(Act::Dump) {
@@ -872,6 +891,11 @@ impl Game for Mine {
         for station in &mut game.base.stations {
             station.store.renumber(item);
         }
+        game.base.belts.retain(|id| {
+            let now = item(*id);
+            *id = now.unwrap_or(*id);
+            now.is_some()
+        });
         let keeps = std::mem::take(&mut game.base.keeps);
         let keeps = keeps.into_iter();
         game.base.keeps = keeps.filter_map(|(id, n)| Some((item(id)?, n))).collect();

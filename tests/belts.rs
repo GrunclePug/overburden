@@ -1,0 +1,536 @@
+//! Conveyors, splitters and loaders, without a window.
+
+use overburden::base::{BURN, Base, Desk, FUEL, IN, LANDING, Machine, OUT, Order, Page, Station};
+use overburden::game::{Act, Held, KIT, Mine, Noise};
+use overburden::rig::{STASH, TANK};
+use oxel_core::{InputFrame, InputScript, SimRunner};
+use oxel_inventory::ItemId;
+use oxel_inventory::container::Stack;
+use oxel_tiles::{Aim, Kind, TilePos, Way};
+
+type Runner = SimRunner<Mine>;
+
+/// A new game with the robot on the ground beside its pod, high enough under
+/// open sky for conveyors anywhere around it.
+fn start() -> Runner {
+    let mut runner = Runner::new(7).unwrap();
+    play(&mut runner, u64::from(LANDING), "[]");
+    let game = &mut runner.game;
+    let pod = game.base.stations[0].at;
+    for (x, y) in (-24..30).flat_map(|x| (-12..7).map(move |y| (x, y))) {
+        game.grid.set_front(pod.offset(x, y), Kind::AIR);
+    }
+    game.body.pos.x = f64::from(pod.x) + 12.5;
+    play(&mut runner, 60, "[]");
+    runner
+}
+
+fn play(runner: &mut Runner, ticks: u64, segments: &str) -> Vec<Noise> {
+    let script = format!("(seed: 0, ticks: {ticks}, segments: {segments})");
+    let script = InputScript::<Act>::parse(&script).unwrap();
+    let mut noises = Vec::new();
+    for frame in script.compile().unwrap() {
+        runner.step(&frame).unwrap();
+        noises.extend(runner.game.events.iter().map(|event| event.noise));
+    }
+    noises
+}
+
+fn item(runner: &Runner, name: &str) -> ItemId {
+    runner.game.items.find(name).unwrap()
+}
+
+fn give(runner: &mut Runner, name: &str, count: u64) {
+    let stack = Stack::new(item(runner, name), count);
+    let game = &mut runner.game;
+    game.hold.put(&game.items, stack).unwrap();
+}
+
+fn store(runner: &mut Runner, name: &str, count: u64) {
+    let stack = Stack::new(item(runner, name), count);
+    let game = &mut runner.game;
+    let pod = &mut game.base.stations[0].store;
+    pod.put(&game.items, stack).unwrap();
+}
+
+fn count(runner: &Runner, name: &str) -> u64 {
+    runner.game.hold.count(item(runner, name))
+}
+
+fn stored(runner: &Runner, name: &str) -> u64 {
+    runner.game.stored(item(runner, name))
+}
+
+/// Takes something in hand.
+fn hold(runner: &mut Runner, held: Held) {
+    runner.game.held = KIT.iter().position(|kit| kit.1 == held).unwrap();
+}
+
+/// Points at a tile.
+fn point(runner: &mut Runner, at: TilePos) {
+    let way = (at.center() - runner.game.body.pos) * 16.0;
+    runner.game.aim = Aim {
+        x: way.x.round() as i32,
+        y: way.y.round() as i32,
+    };
+}
+
+/// Holds a button down while the pointer goes over these tiles.
+fn drag(runner: &mut Runner, act: Act, over: &[TilePos]) -> Vec<Noise> {
+    let mut noises = Vec::new();
+    for (tick, &at) in over.iter().enumerate() {
+        point(runner, at);
+        let bit = 1 << act as u64;
+        let pressed = if tick == 0 { bit } else { 0 };
+        noises.extend(tell(runner, &InputFrame::new(bit, pressed, [0, 0])));
+    }
+    noises.extend(step(runner, None));
+    noises
+}
+
+/// Plays a tick in which this is pressed.
+fn step(runner: &mut Runner, act: Option<Act>) -> Vec<Noise> {
+    let bits = act.map_or(0, |act| 1 << act as u64);
+    tell(runner, &InputFrame::new(bits, bits, [0, 0]))
+}
+
+fn tell(runner: &mut Runner, frame: &InputFrame<Act>) -> Vec<Noise> {
+    runner.step(frame).unwrap();
+    runner.game.events.iter().map(|event| event.noise).collect()
+}
+
+/// The ways of the belts on a tile.
+fn ways(runner: &Runner, at: TilePos) -> Vec<Way> {
+    runner.game.base.belts.lanes(at).map(|l| l.way).collect()
+}
+
+/// A free tile up in the air, a little way from the robot.
+fn sky(runner: &Runner) -> TilePos {
+    TilePos::at(runner.game.body.pos).offset(0, -5)
+}
+
+/// Sets a station up on a tile, whatever is below it.
+fn put(runner: &mut Runner, machine: Machine, at: TilePos) -> usize {
+    let game = &mut runner.game;
+    let station = Station::new(machine, at, &game.items, &game.recipes);
+    game.base.stations.push(station);
+    game.base.stations.len() - 1
+}
+
+/// Sets a loader up that takes only this, if anything.
+fn load(runner: &mut Runner, at: TilePos, way: Way, only: Option<&str>) -> usize {
+    let index = put(runner, Machine::Loader, at);
+    let only = only.map(|name| item(runner, name));
+    runner.game.base.stations[index].way = way;
+    ask(runner, index, Order::Lock(only));
+    index
+}
+
+/// Sends an order to a station's window.
+fn ask(runner: &mut Runner, station: usize, order: Order) {
+    let game = &mut runner.game;
+    let far = game.body.pos;
+    game.body.pos = game.base.stations[station].middle();
+    game.base.desk = Some(Desk {
+        station,
+        page: Page::default(),
+        plan: 0,
+    });
+    let frame = InputFrame::default().with_command(Some(order.into()));
+    runner.step(&frame).unwrap();
+    runner.game.base.desk = None;
+    runner.game.body.pos = far;
+}
+
+fn inside(runner: &Runner, station: usize, slot: usize) -> u64 {
+    let store = &runner.game.base.stations[station].store;
+    store.get(slot).map_or(0, |stack| stack.count)
+}
+
+/// Lays a level belt with one of an item on every other tile.
+fn line(runner: &mut Runner, from: TilePos, long: i32, on: &[&str]) {
+    let on: Vec<ItemId> = on.iter().map(|name| item(runner, name)).collect();
+    let belts = &mut runner.game.base.belts;
+    for x in 0..long {
+        belts.lay(from.offset(x, 0), Way::Right);
+        if x % 2 == 0 && !on.is_empty() {
+            belts.put(from.offset(x, 0), on[(x / 2) as usize % on.len()]);
+        }
+    }
+}
+
+#[test]
+fn a_drag_lays_belts_that_lead_to_each_other() {
+    let mut runner = start();
+    give(&mut runner, "belt", 20);
+    hold(&mut runner, Held::Belt);
+    let from = sky(&runner);
+    let noises = drag(
+        &mut runner,
+        Act::Dig,
+        &[from, from.offset(4, 0), from.offset(4, 3)],
+    );
+    assert!(noises.contains(&Noise::Place) && !noises.contains(&Noise::Refuse));
+    for x in 0..4 {
+        assert_eq!(ways(&runner, from.offset(x, 0)), [Way::Right], "{x}");
+    }
+    for y in 0..=3 {
+        assert_eq!(ways(&runner, from.offset(4, y)), [Way::Down], "{y}");
+    }
+    assert_eq!(count(&runner, "belt"), 12);
+    assert_eq!(runner.game.base.way, Way::Down, "the next one goes on");
+
+    // Going back takes up what was too much.
+    let start = from.offset(-6, -1);
+    let back = [start, start.offset(3, 0), start.offset(1, 0)];
+    drag(&mut runner, Act::Dig, &back);
+    assert_eq!(count(&runner, "belt"), 10);
+    assert_eq!(ways(&runner, start.offset(1, 0)), [Way::Right]);
+    assert!(!runner.game.base.belts.has(start.offset(2, 0)));
+}
+
+#[test]
+fn a_drag_from_a_machine_to_another_joins_them() {
+    let mut runner = start();
+    give(&mut runner, "belt", 20);
+    hold(&mut runner, Held::Belt);
+    runner.game.base.way = Way::Down;
+    let from = sky(&runner).offset(-4, 0);
+    put(&mut runner, Machine::Furnace, from);
+    put(&mut runner, Machine::Furnace, from.offset(8, 0));
+    let over = [from.offset(1, 1), from.offset(5, 1), from.offset(9, 1)];
+    let noises = drag(&mut runner, Act::Dig, &over);
+    assert!(!noises.contains(&Noise::Refuse));
+    for x in 3..8 {
+        assert_eq!(ways(&runner, from.offset(x, 1)), [Way::Right], "{x}");
+    }
+    assert_eq!(runner.game.base.belts.len(), 5);
+
+    // From above it turns into the machine at the end.
+    let over = [from.offset(3, -2), from.offset(9, -2), from.offset(9, 1)];
+    drag(&mut runner, Act::Dig, &over);
+    assert_eq!(ways(&runner, from.offset(8, -2)), [Way::Right]);
+    assert_eq!(ways(&runner, from.offset(9, -2)), [Way::Down]);
+    assert_eq!(ways(&runner, from.offset(9, -1)), [Way::Down]);
+}
+
+#[test]
+fn a_drag_joins_a_belt_from_the_side_or_crosses_it() {
+    let mut runner = start();
+    give(&mut runner, "belt", 20);
+    hold(&mut runner, Held::Belt);
+    let from = sky(&runner);
+    line(&mut runner, from, 7, &[]);
+
+    let side = from.offset(1, -3);
+    drag(&mut runner, Act::Dig, &[side, from.offset(1, 0)]);
+    assert_eq!(ways(&runner, from.offset(1, -1)), [Way::Down]);
+    assert_eq!(ways(&runner, from.offset(1, 0)), [Way::Right], "it joins");
+    assert_eq!(count(&runner, "belt"), 17);
+
+    // On from there it goes along with the line, and doesn't change it.
+    let along = [from.offset(3, -1), from.offset(3, 0), from.offset(5, 0)];
+    drag(&mut runner, Act::Dig, &along);
+    for x in 0..7 {
+        assert_eq!(ways(&runner, from.offset(x, 0)), [Way::Right], "{x}");
+    }
+    assert_eq!(count(&runner, "belt"), 16);
+
+    drag(
+        &mut runner,
+        Act::Dig,
+        &[from.offset(6, -1), from.offset(6, 2)],
+    );
+    assert_eq!(ways(&runner, from.offset(6, 0)), [Way::Right, Way::Down]);
+    assert_eq!(count(&runner, "belt"), 12, "a crossing takes one, too");
+
+    // The end of a line goes on wherever a drag leads it.
+    let end = from.offset(6, 2);
+    drag(&mut runner, Act::Dig, &[end, end.offset(-2, 0)]);
+    assert_eq!(ways(&runner, end), [Way::Left]);
+}
+
+#[test]
+fn the_last_belt_ends_a_drag_and_nothing_is_dug() {
+    let mut runner = start();
+    give(&mut runner, "belt", 2);
+    hold(&mut runner, Held::Belt);
+    let from = sky(&runner);
+    let ground = TilePos::at(runner.game.body.feet()).offset(1, 0);
+    let dirt = runner.game.tiles.find("dirt").unwrap();
+    runner.game.grid.set_front(ground, dirt);
+    let noises = drag(&mut runner, Act::Dig, &[from, from.offset(4, 0)]);
+    assert!(noises.contains(&Noise::Refuse));
+    assert_eq!(runner.game.base.belts.len(), 2);
+
+    // The button is still down over the ground, with a tool in hand now.
+    give(&mut runner, "belt", 1);
+    hold(&mut runner, Held::Belt);
+    let mut over = vec![from.offset(0, -2)];
+    over.extend([ground; 90]);
+    drag(&mut runner, Act::Dig, &over);
+    assert!(matches!(KIT[runner.game.held].1, Held::Tool(_)));
+    assert_eq!(runner.game.grid.get(ground).unwrap().front, dirt);
+}
+
+#[test]
+fn belts_are_taken_up_with_what_is_on_them() {
+    let mut runner = start();
+    let from = sky(&runner);
+    line(&mut runner, from, 6, &["coal"]);
+    runner.game.base.belts.split(from.offset(1, 0));
+    // The pickaxe is in hand. A mining tool leaves them alone.
+    runner.game.tools[1] = true;
+    runner.game.held = 1;
+    drag(&mut runner, Act::Dig, &[from]);
+    assert_eq!(runner.game.base.belts.len(), 6);
+    runner.game.held = 0;
+    let ground = TilePos::at(runner.game.body.feet()).offset(1, 1);
+    let before = runner.game.grid.get(ground).unwrap().front;
+    let mut over = vec![from, from.offset(2, 0)];
+    over.extend([ground; 90]);
+    drag(&mut runner, Act::Dig, &over);
+    assert_eq!(count(&runner, "splitter"), 1);
+    assert!(count(&runner, "belt") >= 2 && count(&runner, "coal") >= 1);
+    assert_eq!(runner.game.grid.get(ground).unwrap().front, before);
+
+    // The other button does it with a belt in hand.
+    let left = runner.game.base.belts.len();
+    hold(&mut runner, Held::Belt);
+    let had = count(&runner, "belt");
+    drag(
+        &mut runner,
+        Act::Torch,
+        &[from.offset(5, 0), from.offset(2, 0)],
+    );
+    assert!(runner.game.base.belts.is_empty());
+    assert_eq!(count(&runner, "belt"), had + left as u64);
+}
+
+#[test]
+fn a_key_turns_what_is_pointed_at_or_in_hand() {
+    let mut runner = start();
+    give(&mut runner, "belt", 5);
+    hold(&mut runner, Held::Belt);
+    let from = sky(&runner);
+    point(&mut runner, from);
+    assert_eq!(runner.game.base.way, Way::Right);
+    step(&mut runner, Some(Act::Other));
+    step(&mut runner, None);
+    assert_eq!(runner.game.base.way, Way::Down);
+    drag(&mut runner, Act::Dig, &[from]);
+    assert_eq!(ways(&runner, from), [Way::Down]);
+    step(&mut runner, Some(Act::Other));
+    step(&mut runner, None);
+    assert_eq!(ways(&runner, from), [Way::Left]);
+}
+
+#[test]
+fn belts_and_machines_dont_share_a_tile() {
+    let mut runner = start();
+    for name in ["belt", "loader", "furnace", "splitter"] {
+        give(&mut runner, name, 1);
+    }
+    let from = sky(&runner);
+    line(&mut runner, from, 1, &[]);
+    let loader = Held::Machine(Machine::Loader);
+    hold(&mut runner, loader);
+    let noises = drag(&mut runner, Act::Dig, &[from]);
+    assert!(noises.contains(&Noise::Refuse));
+    let noises = drag(&mut runner, Act::Dig, &[from.offset(2, 0)]);
+    assert!(noises.contains(&Noise::Build), "a loader hangs anywhere");
+    for held in [Held::Belt, Held::Splitter] {
+        hold(&mut runner, held);
+        drag(&mut runner, Act::Dig, &[from.offset(2, 0)]);
+    }
+    assert_eq!(runner.game.base.belts.len(), 1);
+}
+
+#[test]
+fn a_belt_puts_things_into_what_it_ends_at() {
+    let mut runner = start();
+    let pod = runner.game.base.stations[0].at;
+    line(&mut runner, pod.offset(-8, 2), 8, &["copper", "brick"]);
+    play(&mut runner, 400, "[]");
+    assert_eq!(
+        (stored(&runner, "copper"), stored(&runner, "brick")),
+        (2, 2)
+    );
+
+    // A furnace takes what it can use. Anything else holds up the line.
+    let at = sky(&runner).offset(4, -2);
+    let furnace = put(&mut runner, Machine::Furnace, at);
+    line(
+        &mut runner,
+        at.offset(-8, 1),
+        8,
+        &["copper", "coal", "copper", "coal"],
+    );
+    play(&mut runner, 300, "[]");
+    let used = u64::from(runner.game.base.stations[furnace].heat > 0);
+    assert_eq!(inside(&runner, furnace, FUEL) + used, 2);
+    assert!(inside(&runner, furnace, IN) + 2 * inside(&runner, furnace, OUT) >= 1);
+    let stone = item(&runner, "stone");
+    assert!(runner.game.base.belts.put(at.offset(-1, 1), stone));
+    play(&mut runner, 200, "[]");
+    let ride = |runner: &Runner| {
+        let mut lanes = runner.game.base.belts.lanes(at.offset(-1, 1));
+        lanes.next().unwrap().ride.map(|ride| ride.item)
+    };
+    assert_eq!(ride(&runner), Some(stone));
+}
+
+#[test]
+fn a_coal_line_feeds_every_furnace_along_it() {
+    let mut runner = start();
+    let from = sky(&runner).offset(-6, -4);
+    let mut furnaces = Vec::new();
+    for x in [2, 7, 12] {
+        let at = from.offset(x, 2);
+        furnaces.push(put(&mut runner, Machine::Furnace, at));
+        load(&mut runner, at.offset(1, -1), Way::Down, None);
+    }
+    line(&mut runner, from, 18, &[]);
+    let coal = item(&runner, "coal");
+    let dirt = item(&runner, "dirt");
+    for tick in 0..3000 {
+        let kind = if tick % 5 == 0 { dirt } else { coal };
+        runner.game.base.belts.put(from, kind);
+        step(&mut runner, None);
+        // Whatever gets to the end is out of the way.
+        runner.game.base.belts.pick(from.offset(17, 0), |_| true);
+    }
+    for furnace in furnaces {
+        assert_eq!(inside(&runner, furnace, FUEL), 10, "and no more than that");
+    }
+}
+
+#[test]
+fn a_loader_takes_out_of_storage_only_what_is_picked() {
+    let mut runner = start();
+    store(&mut runner, "coal", 30);
+    store(&mut runner, "copper", 30);
+    let pod = runner.game.base.stations[0].at;
+    // The pod is six tiles wide, with a loader beside it and a furnace after it.
+    let furnace = put(&mut runner, Machine::Furnace, pod.offset(7, 3));
+    let loader = load(&mut runner, pod.offset(6, 4), Way::Right, None);
+    play(&mut runner, 300, "[]");
+    assert_eq!(stored(&runner, "coal"), 30, "nothing is picked");
+    let coal = item(&runner, "coal");
+    ask(&mut runner, loader, Order::Lock(Some(coal)));
+    play(&mut runner, 600, "[]");
+    assert_eq!(inside(&runner, furnace, FUEL), 10);
+    assert_eq!(
+        (stored(&runner, "coal"), stored(&runner, "copper")),
+        (20, 30)
+    );
+}
+
+#[test]
+fn loaders_make_a_furnace_work_by_itself() {
+    let mut runner = start();
+    store(&mut runner, "coal", 30);
+    store(&mut runner, "copper", 40);
+    let pod = runner.game.base.stations[0].at;
+    let furnace = put(&mut runner, Machine::Furnace, pod.offset(7, 0));
+    load(&mut runner, pod.offset(6, 0), Way::Right, Some("coal"));
+    load(&mut runner, pod.offset(6, 1), Way::Right, Some("copper"));
+    // The bars go back into storage.
+    load(&mut runner, pod.offset(6, 2), Way::Left, None);
+    play(&mut runner, u64::from(BURN) * 14, "[]");
+    assert_eq!(inside(&runner, furnace, OUT), 0);
+    assert_eq!(stored(&runner, "copper"), 0);
+    assert_eq!(stored(&runner, "copper_bar"), 20);
+}
+
+#[test]
+fn an_auto_drill_drops_what_it_digs_on_a_belt_that_leads_away() {
+    let mut runner = start();
+    let game = &mut runner.game;
+    let copper = game.tiles.find("copper").unwrap();
+    let node = game.nodes.iter().find(|node| node.ore == copper).unwrap();
+    let at = node.seat();
+    for (x, y) in (-8..4).flat_map(|x| (0..4).map(move |y| (x, y))) {
+        game.grid.set_front(at.offset(x, y), Kind::AIR);
+    }
+    let rig = put(&mut runner, Machine::Rig, at);
+    let coal = Stack::new(item(&runner, "coal"), 3);
+    let game = &mut runner.game;
+    let store = &mut game.base.stations[rig].store;
+    assert_eq!(store.put_in(&game.items, TANK, coal), 3);
+    // One leads in, with coal, and the other one leads away.
+    line(&mut runner, at.offset(-6, 1), 6, &["coal"]);
+    for x in 1..6 {
+        runner.game.base.belts.lay(at.offset(-x, 3), Way::Left);
+    }
+    play(&mut runner, 3000, "[]");
+    let copper = item(&runner, "copper");
+    let belts = &runner.game.base.belts;
+    let on = belts.iter();
+    let on: Vec<_> = on
+        .filter_map(|(pos, lane)| Some((pos.y, lane.ride?.item)))
+        .collect();
+    assert_eq!(on, [(at.y + 3, copper); 5], "it is full of ore");
+    assert!(
+        inside(&runner, rig, STASH) > 0,
+        "the rest stays in the drill"
+    );
+    // Three pieces of the six have burned.
+    assert_eq!(inside(&runner, rig, TANK), 3, "the coal went in");
+}
+
+#[test]
+fn a_splitter_takes_the_place_of_a_belt_and_shares_things_out() {
+    let mut runner = start();
+    give(&mut runner, "splitter", 1);
+    hold(&mut runner, Held::Splitter);
+    let from = sky(&runner);
+    line(&mut runner, from, 6, &[]);
+    for y in 1..4 {
+        runner.game.base.belts.lay(from.offset(3, y), Way::Down);
+    }
+    let noises = drag(&mut runner, Act::Dig, &[from.offset(3, 0)]);
+    assert!(noises.contains(&Noise::Build));
+    assert_eq!((count(&runner, "splitter"), count(&runner, "belt")), (0, 1));
+    let coal = item(&runner, "coal");
+    let mut ends = [0, 0];
+    for _ in 0..1200 {
+        runner.game.base.belts.put(from, coal);
+        step(&mut runner, None);
+        for (end, at) in ends.iter_mut().zip([from.offset(5, 0), from.offset(3, 3)]) {
+            *end += u32::from(runner.game.base.belts.pick(at, |_| true).is_some());
+        }
+    }
+    assert!(ends[0] > 20 && ends[0].abs_diff(ends[1]) <= 1, "{ends:?}");
+}
+
+#[test]
+fn everything_on_the_belts_survives_a_save() {
+    let mut runner = start();
+    let from = sky(&runner);
+    line(&mut runner, from, 6, &["coal", "copper"]);
+    runner.game.base.belts.split(from.offset(2, 0));
+    load(&mut runner, from.offset(3, 1), Way::Down, Some("copper"));
+    play(&mut runner, 20, "[]");
+    let text = ron::to_string(&runner.game.base).unwrap();
+    let base: Base = ron::from_str(&text).unwrap();
+    assert_eq!(base, runner.game.base);
+}
+
+#[test]
+fn a_loader_opens_only_when_it_is_pointed_at() {
+    let mut runner = start();
+    let here = TilePos::at(runner.game.body.pos);
+    let loader = load(&mut runner, here.offset(3, 0), Way::Up, None);
+    point(&mut runner, here.offset(0, -4));
+    assert_ne!(runner.game.nearby(), Some(loader));
+    point(&mut runner, here.offset(3, 0));
+    assert_eq!(runner.game.nearby(), Some(loader));
+    step(&mut runner, Some(Act::Use));
+    assert_eq!(runner.game.base.desk.unwrap().station, loader);
+    // A key turns it, and the same one that opened it is done with it.
+    step(&mut runner, Some(Act::Other));
+    assert_eq!(runner.game.base.stations[loader].way, Way::Right);
+    step(&mut runner, Some(Act::Use));
+    assert_eq!(runner.game.base.desk, None);
+}

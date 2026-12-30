@@ -4,6 +4,7 @@
 //! [`game::Mine`] and plays its events.
 
 pub mod base;
+pub mod belts;
 pub mod blast;
 mod camp;
 pub mod game;

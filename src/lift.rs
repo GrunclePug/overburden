@@ -4,7 +4,7 @@
 use oxel_core::TICK_DT;
 use oxel_inventory::container::{Container, Rule, Slot, Stack};
 use oxel_tiles::glam::DVec2;
-use oxel_tiles::{Floor, Kind, Shape, TilePos};
+use oxel_tiles::{Floor, Kind, Shape, TilePos, Way};
 use serde::{Deserialize, Serialize};
 
 use crate::base::{Machine, Station};
@@ -140,6 +140,7 @@ impl Station {
             heat: 0,
             done: 0,
             lift: Some(Lift::default()),
+            way: Way::default(),
         }
     }
 
@@ -171,7 +172,11 @@ impl Station {
 
     /// Whether it stands on the ground in this column, counted from its left.
     pub(crate) fn has_leg(&self, x: i32) -> bool {
-        self.machine != Machine::Winch || LEGS.contains(&x)
+        match self.machine {
+            Machine::Winch => LEGS.contains(&x),
+            Machine::Loader => false,
+            _ => true,
+        }
     }
 }
 

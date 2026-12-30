@@ -42,6 +42,12 @@ pub enum Step {
     Study,
     /// Place the blasting charge that is in hand.
     Blast,
+    /// Lay the conveyor that is in hand.
+    Lay,
+    /// Place the loader that is in hand.
+    Load,
+    /// Place the splitter that is in hand.
+    Split,
     /// Look at the node with this number. There is nothing to do.
     Node(usize),
     /// Take the auto drill to a node.
@@ -61,6 +67,12 @@ pub struct Known {
     pub blasted: bool,
     /// What a node is.
     pub nodes: bool,
+    /// How to lay conveyors, and turn them and take them up.
+    pub laid: bool,
+    /// What a loader does.
+    pub loaded: bool,
+    /// What a splitter does.
+    pub split: bool,
 }
 
 /// How deep the robot has been, in tiles, when a winch is worth its price.
@@ -144,6 +156,12 @@ fn node_near(game: &Mine) -> Option<usize> {
 pub fn next(game: &Mine, known: Known) -> Option<Step> {
     if KIT[game.held].1 == Held::Charge && !known.blasted {
         return Some(Step::Blast);
+    }
+    match KIT[game.held].1 {
+        Held::Belt if !known.laid => return Some(Step::Lay),
+        Held::Machine(Machine::Loader) if !known.loaded => return Some(Step::Load),
+        Held::Splitter if !known.split => return Some(Step::Split),
+        _ => {}
     }
     if let Some(node) = node_near(game).filter(|_| !known.nodes) {
         return Some(Step::Node(node));
@@ -341,6 +359,16 @@ impl Step {
                 };
                 format!("{click} to place a charge, and get away")
             }
+            Self::Lay => {
+                let (lay, turn) = (goods.key(Act::Dig)?, goods.key(Act::Other)?);
+                let lift = goods.key(Act::Torch)?;
+                format!("Hold {lay} and draw a line. {turn} turns a conveyor, {lift} takes it up.")
+            }
+            Self::Load => {
+                let turn = goods.key(Act::Other)?;
+                format!("It takes from behind and puts in front. {turn} turns it.")
+            }
+            Self::Split => "Put it on a conveyor. It shares things out over all that lead away, and joins all that lead in.".to_owned(),
             Self::Node(node) => {
                 let name = metal(game, game.nodes.get(node)?).to_lowercase();
                 format!("This is a {name} node. It never runs out, but only an auto drill digs it.")
@@ -374,6 +402,9 @@ mod tests {
         rode: false,
         blasted: false,
         nodes: false,
+        laid: false,
+        loaded: false,
+        split: false,
     };
 
     /// Takes a machine in hand.

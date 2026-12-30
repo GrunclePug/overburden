@@ -13,6 +13,7 @@ use overburden::world::{HEIGHT, SURFACE, WIDTH};
 use crate::elevator::Elevators;
 use crate::furnace::Furnaces;
 use crate::hud::Board;
+use crate::lines::Lines;
 use crate::menu::Menu;
 use crate::options::Options;
 use crate::pod::{self, Pod};
@@ -51,6 +52,7 @@ pub struct MineScene {
     furnaces: Furnaces,
     elevators: Elevators,
     works: Works,
+    lines: Lines,
     rng: Rng,
     tick: u64,
     camera: [DVec2; 2],
@@ -85,8 +87,8 @@ fn color(name: &str) -> [f32; 4] {
         "steel" => [0x8a, 0xa2, 0xcf],
         "lens" => [0xd2, 0xa6, 0xff],
         "charge" => [0xff, 0x5a, 0x4a],
-        "furnace" | "lab" | "post" => [0x7d, 0x88, 0x9a],
-        "winch" | "rig" => [0xd9, 0x72, 0x2b],
+        "furnace" | "lab" | "post" | "belt" => [0x7d, 0x88, 0x9a],
+        "winch" | "rig" | "loader" | "splitter" => [0xd9, 0x72, 0x2b],
         _ => [0xb9, 0x82, 0x46],
     };
     srgb_rgb(r, g, b)
@@ -343,6 +345,9 @@ impl MineScene {
             Held::Tool(_) => None,
             Held::Torch => Some((self.torch, 0.75)),
             Held::Charge => Some((self.works.charge(), 1.0)),
+            held @ (Held::Belt | Held::Splitter | Held::Machine(Machine::Loader)) => {
+                Some((self.lines.small(held), 1.0))
+            }
             Held::Machine(machine) => {
                 if !carries(game, machine) {
                     return;
@@ -446,6 +451,7 @@ impl Scene for MineScene {
             pod: Pod::new(art)?,
             furnaces: Furnaces::new(art)?,
             elevators: Elevators::new(art)?,
+            lines: Lines::new(art, game, &pieces)?,
             works: Works::new(art, game, pieces)?,
             rng: Rng::new(sim.seed()),
             tick: 0,
@@ -518,6 +524,7 @@ impl Scene for MineScene {
             _ => None,
         };
         self.works.tick(game, hand, &mut self.smoke);
+        self.lines.tick();
         for (at, kind, count) in self.works.chips() {
             self.throw(at, kind, count, 7.0);
         }
@@ -572,10 +579,12 @@ impl Scene for MineScene {
         frame.tiles(grid, tiles);
         self.works.draw_nodes(game, frame);
         Self::edges(frame);
+        self.lines.draw(game, alpha, frame);
         self.elevators.draw(game, alpha, frame);
         self.furnaces.draw(game, frame);
         self.works.draw(game, alpha, frame);
         self.pod.draw(game, alpha, frame);
+        self.lines.draw_loaders(game, frame);
         frame.cracks(&game.digs, grid, tiles, &self.cracks);
         if let Some(target) = game.target.filter(|_| !game.landing()) {
             self.target(game, target, frame);
@@ -585,6 +594,9 @@ impl Scene for MineScene {
             _ if game.landing() => {}
             Held::Tool(_) => {}
             Held::Machine(machine) if !carries(game, machine) => {}
+            Held::Belt | Held::Splitter | Held::Machine(Machine::Loader) => {
+                self.lines.ghost(game, frame);
+            }
             Held::Machine(Machine::Winch) => self.elevators.ghost(game, frame),
             Held::Machine(machine @ (Machine::Furnace | Machine::Pod)) => {
                 self.furnaces.ghost(game, machine, frame);
@@ -608,6 +620,9 @@ impl Scene for MineScene {
                     frame.sprite(picture, spot.center(), how);
                 }
             }
+        }
+        if !game.landing() {
+            self.lines.point(game, frame);
         }
         for drop in &game.drops {
             let how = Sprite {

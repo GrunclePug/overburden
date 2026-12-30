@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 use oxel_core::Command;
 use oxel_inventory::ItemId;
 use oxel_inventory::container::{Container, Rule, Slot};
-use oxel_tiles::TilePos;
 use oxel_tiles::glam::DVec2;
+use oxel_tiles::{Belts, TilePos, Way};
 use serde::{Deserialize, Serialize};
 
 use crate::items::{Items, Recipe};
@@ -48,6 +48,9 @@ pub enum Machine {
     Rig,
     /// It burns coal to charge the robot.
     Post,
+    /// It moves things from the tile behind it to the one before it. See
+    /// [`crate::belts`].
+    Loader,
 }
 
 impl Machine {
@@ -60,6 +63,7 @@ impl Machine {
             Self::Lab => "Research station",
             Self::Rig => "Auto drill",
             Self::Post => "Charging post",
+            Self::Loader => "Loader",
         }
     }
 
@@ -72,6 +76,7 @@ impl Machine {
             Self::Lab => [5, 4],
             Self::Rig => [3, 4],
             Self::Post => [2, 3],
+            Self::Loader => [1, 1],
         }
     }
 }
@@ -86,16 +91,20 @@ pub struct Station {
     /// What is in it. A furnace has the slots [`IN`], [`FUEL`] and [`OUT`], and
     /// a winch one for everything that its next length takes. An auto drill and
     /// a charging post keep coal in [`crate::rig::TANK`], and the drill what it
-    /// brings up in [`crate::rig::STASH`].
+    /// brings up in [`crate::rig::STASH`]. A loader has one thing in its arm.
     pub store: Container,
     /// Ticks of heat left from the coal that burns now.
     pub heat: u32,
     /// Ticks of work done on the batch in the furnace or the piece that an auto
-    /// drill is at. In a charging post it isn't 0 while it works.
+    /// drill is at. In a charging post it isn't 0 while it works, and in a loader
+    /// it is how far the arm has swung.
     pub done: u32,
     /// The car of a winch.
     #[serde(default)]
     pub lift: Option<Lift>,
+    /// The way that a loader moves things.
+    #[serde(default)]
+    pub way: Way,
 }
 
 impl Station {
@@ -116,6 +125,7 @@ impl Station {
             }
             Machine::Rig | Machine::Post => bins(machine, items),
             Machine::Lab => Container::fixed(Vec::new()),
+            Machine::Loader => Container::fixed(vec![Slot::new(Rule::Any, Some(1))]),
         };
         Self {
             machine,
@@ -124,6 +134,7 @@ impl Station {
             heat: 0,
             done: 0,
             lift: None,
+            way: Way::default(),
         }
     }
 
@@ -176,7 +187,7 @@ impl Station {
             Machine::Furnace => self.heat > 0 && self.done > 0,
             Machine::Rig => self.heat > 0 && self.done > 0,
             Machine::Post => self.done > 0,
-            Machine::Pod | Machine::Winch | Machine::Lab => false,
+            Machine::Pod | Machine::Winch | Machine::Lab | Machine::Loader => false,
         }
     }
 }
@@ -240,6 +251,10 @@ pub struct Base {
     /// How many of an item stay when the rest is sold. Of the others, storage
     /// sells nothing.
     pub keeps: BTreeMap<ItemId, u64>,
+    /// The conveyors, and what rides on them.
+    pub belts: Belts<ItemId>,
+    /// The way that the next one goes, and the next loader.
+    pub way: Way,
 }
 
 impl Base {
@@ -264,7 +279,8 @@ pub enum Order {
     ///
     /// [`Mine::filling`]: crate::game::Mine::filling
     PutAll,
-    /// Let a furnace take only one kind of ore, or any again.
+    /// Let a furnace take only one kind of ore, or a loader only one item, or any
+    /// again.
     Lock(Option<ItemId>),
     /// Take all of an item out, or as much as fits in the hold.
     Take(ItemId),
@@ -288,6 +304,8 @@ pub enum Order {
     Go(u32),
     /// Study the topic with this number at a research station.
     Study(usize),
+    /// Turn a loader.
+    Twist,
 }
 
 impl From<Order> for Command {
@@ -308,6 +326,7 @@ impl From<Order> for Command {
             Order::PackUp => (10, 0),
             Order::Go(to) => (11, to),
             Order::Study(topic) => (12, small(topic)),
+            Order::Twist => (15, 0),
             Order::Keep(item, keep) => {
                 b = keep.map_or(0, |keep| keep.saturating_add(1));
                 (14, item.0)
@@ -341,6 +360,7 @@ impl Order {
             12 => Self::Study(a as usize),
             13 => Self::Lock((command.b == 1).then_some(ItemId(a))),
             14 => Self::Keep(ItemId(a), command.b.checked_sub(1)),
+            15 => Self::Twist,
             _ => return None,
         })
     }

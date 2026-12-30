@@ -263,7 +263,7 @@ fn a_world_from_before_the_research_loads() {
         ("(\"charges\", []),", ""),
         ("(\"studied\", []),", ""),
         (
-            ", \"steel\", \"lens\", \"charge\", \"furnace\", \"winch\", \"lab\", \"rig\", \"post\"",
+            ", \"steel\", \"lens\", \"charge\", \"belt\", \"loader\", \"splitter\", \"furnace\", \"winch\", \"lab\", \"rig\", \"post\"",
             ", \"furnace\", \"winch\"",
         ),
     ] {

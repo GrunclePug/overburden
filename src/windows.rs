@@ -14,6 +14,7 @@ use crate::feeders::{self, Feeders};
 use crate::hud::ease;
 use crate::options::{short, tight};
 use crate::panel::{CREAM, GOLD, Panel, RED, ROW, Row, WHITE, ink, over, places};
+use crate::picker;
 use crate::stock::{self, Goods, Line, Purse, label};
 use crate::tree::{self, Tree};
 use crate::widgets::{DIM, Extra, Hand, Press, wrap};
@@ -123,8 +124,9 @@ pub fn count_of(count: &str, label: &str) -> String {
 
 /// What to add to a name for more than one, unless it can't be counted.
 fn plural(name: &str) -> Option<&'static str> {
-    const THINGS: [&str; 8] = [
-        "bar", "brick", "crystal", "furnace", "charge", "station", "drill", "post",
+    const THINGS: [&str; 11] = [
+        "bar", "brick", "crystal", "furnace", "charge", "station", "drill", "post", "conveyor",
+        "loader", "splitter",
     ];
     if THINGS.iter().any(|end| name.ends_with(end)) {
         Some("s")
@@ -134,7 +136,7 @@ fn plural(name: &str) -> Option<&'static str> {
 }
 
 /// Any number of an item, in a sentence.
-fn many(label: &str) -> String {
+pub fn many(label: &str) -> String {
     let name = label.to_lowercase();
     let end = plural(&name).unwrap_or("");
     name + end
@@ -151,6 +153,9 @@ pub fn give(game: &Mine, goods: &Goods, item: ItemId) -> Option<Offer> {
     }
     if station.machine == Machine::Lab {
         return Some(tree::wants(game, goods, desk.plan, item));
+    }
+    if station.machine == Machine::Loader {
+        return Some(picker::pick(game, station.picks(&game.items), item));
     }
     Some(if pod && desk.page == Page::Sell {
         sale(game, goods, item)
@@ -404,6 +409,7 @@ pub struct Windows {
     winch: (SpriteId, Winch),
     lab: (SpriteId, Tree),
     feeders: Feeders,
+    loader: SpriteId,
     shelf: Shelf,
     /// The station whose window is open.
     open: Option<(usize, Machine)>,
@@ -434,6 +440,7 @@ impl Windows {
             winch: (art.sprite("icon_winch")?, Winch::default()),
             lab: (art.sprite("icon_lab")?, Tree::new(art, game)?),
             feeders: Feeders::new(art, game)?,
+            loader: art.sprite("icon_loader")?,
             shelf: Shelf::new(game),
             open: None,
             age: 0,
@@ -543,6 +550,7 @@ impl Windows {
             Machine::Lab => place(canvas, tree::SIZE, tree::LOW, hold),
             Machine::Rig => place(canvas, feeders::RIG, feeders::RIG[1], hold),
             Machine::Post => place(canvas, feeders::POST, feeders::POST[1], hold),
+            Machine::Loader => place(canvas, picker::SIZE, picker::SIZE[1], hold),
         })
     }
 
@@ -607,6 +615,7 @@ impl Windows {
             Machine::Winch => self.winch.0,
             Machine::Lab => self.lab.0,
             Machine::Rig | Machine::Post => self.feeders.icon(station.machine),
+            Machine::Loader => self.loader,
         };
         panel.sprite(icon, x + 10, y + 7);
         panel.text(x + 31, y + 12, station.machine.label(), CREAM);
@@ -635,6 +644,7 @@ impl Windows {
                     self.feeders.rig(panel, sight, touch, rect, moves);
                 }
                 Machine::Post => self.feeders.post(panel, sight, touch, rect, self.age),
+                Machine::Loader => picker::draw(panel, sight, touch, rect),
                 _ => {
                     self.furnace(panel, sight, touch, rect);
                     return;

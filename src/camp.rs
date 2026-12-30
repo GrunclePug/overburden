@@ -10,6 +10,7 @@ use oxel_tiles::{Body, Grid, Kind, Shape, TilePos, TileSet};
 use crate::base::{
     BURN, Desk, FLIGHT, FUEL, IMPACT, IN, Machine, OUT, Order, Page, Rocket, Station,
 };
+use crate::belts::SPAN;
 use crate::game::{Act, Drop, Held, KIT, Mine, Noise, TOOLS};
 use crate::items::Product;
 use crate::lift::TALL;
@@ -116,9 +117,17 @@ impl Mine {
         if self.landing() {
             return None;
         }
+        // A loader is so small that the player has to point at it.
+        if let Some(loader) = self.loader() {
+            return Some(loader);
+        }
         let from = self.body.pos;
+        let large = |&(i, _): &(usize, f64)| self.base.stations[i].machine != Machine::Loader;
         let gaps = self.base.stations.iter().map(|station| gap(station, from));
-        let near = gaps.enumerate().filter(|&(_, gap)| gap <= NEAR);
+        let near = gaps
+            .enumerate()
+            .filter(|&(_, gap)| gap <= NEAR)
+            .filter(large);
         // The one whose middle is nearest, since small ones stand by large ones.
         near.min_by(|&(a, _), &(b, _)| {
             let far = |i: usize| self.base.stations[i].middle().distance(from);
@@ -141,6 +150,10 @@ impl Mine {
         if machine == Machine::Rig {
             return self.rig_site();
         }
+        if machine == Machine::Loader {
+            let at = TilePos::at(self.body.pos + self.aim.offset());
+            return (at, self.has_room(machine, at) && self.in_reach(machine, at));
+        }
         let [w, h] = machine.size();
         let aim = TilePos::at(self.body.pos + self.aim.offset());
         let mut at = aim.offset(-(w / 2), 1 - h);
@@ -162,7 +175,7 @@ impl Mine {
         let [w, h] = machine.size();
         let free = |pos: TilePos| {
             let empty = (self.grid.get(pos)).is_some_and(|cell| cell.front == Kind::AIR);
-            empty && !self.base.stations.iter().any(|s| s.covers(pos))
+            empty && !self.base.stations.iter().any(|s| s.covers(pos)) && !self.base.belts.has(pos)
         };
         (0..w).all(|x| (0..h).all(|y| free(at.offset(x, y))))
     }
@@ -174,7 +187,8 @@ impl Mine {
             f64::from(at.x) + f64::from(w) / 2.0,
             f64::from(at.y) + f64::from(h) / 2.0,
         );
-        middle.distance(self.body.pos) <= ARM
+        let loader = machine == Machine::Loader;
+        middle.distance(self.body.pos) <= if loader { SPAN } else { ARM }
     }
 
     /// The item that placing a machine takes.
@@ -190,10 +204,13 @@ impl Mine {
             && self
                 .kit(machine)
                 .is_some_and(|kit| self.hold.take(kit, 1).is_ok());
-        let station = match machine {
+        let mut station = match machine {
             Machine::Winch => Station::winch(at, &self.lengths),
             _ => Station::new(machine, at, &self.items, &self.recipes),
         };
+        if machine == Machine::Loader {
+            station.way = self.base.way;
+        }
         let middle = station.middle();
         if paid {
             if machine == Machine::Winch {
@@ -208,7 +225,10 @@ impl Mine {
     /// Does what the keys and the mouse ask of the windows.
     pub(crate) fn desk(&mut self, input: &InputFrame<Act>) {
         if let Some(desk) = self.base.desk {
-            let near = |station: &Station| gap(station, self.body.pos) <= LEAVE;
+            let near = |station: &Station| {
+                let loader = station.machine == Machine::Loader;
+                gap(station, self.body.pos) <= if loader { SPAN + 2.0 } else { LEAVE }
+            };
             if !self.base.stations.get(desk.station).is_some_and(near) {
                 self.order(Order::Close);
             }
@@ -224,16 +244,20 @@ impl Mine {
                 let machine = self.base.opened().map(|s| s.machine);
                 let pod = machine == Some(Machine::Pod);
                 let lab = machine == Some(Machine::Lab);
+                let loader = machine == Some(Machine::Loader);
                 let turn = Page::ALL[(desk.page as usize + 1) % Page::ALL.len()];
                 if input.pressed(Act::Use) {
                     Some(match desk.page {
                         Page::Sell if pod => Order::SellAll,
                         Page::Build if pod => Order::Build(desk.plan),
                         _ if lab => self.look_on(desk.plan),
+                        _ if loader => Order::Close,
                         _ => Order::PutAll,
                     })
                 } else if input.pressed(Act::Other) && machine == Some(Machine::Winch) {
                     self.trip(desk.station).map(|trip| Order::Go(trip.to()))
+                } else if input.pressed(Act::Other) && loader {
+                    Some(Order::Twist)
                 } else if input.pressed(Act::Other) {
                     let some = !pod || desk.page == Page::Store;
                     some.then_some(Order::TakeAll)
@@ -326,6 +350,13 @@ impl Mine {
                     moved += self.haul(desk.station, load);
                 }
                 (moved > 0).then_some(Noise::Move)
+            }
+            Order::Twist => {
+                let loader = machine == Machine::Loader;
+                if loader {
+                    station.way = station.way.turned();
+                }
+                loader.then_some(Noise::Move)
             }
             Order::Lock(item) => self.lock(desk.station, item).then_some(Noise::Move),
             Order::Take(item) => {
@@ -449,12 +480,22 @@ impl Mine {
 
     /// How many the hold has of this thing in [`KIT`], if it runs out.
     pub fn stock(&self, index: usize) -> Option<u64> {
-        let item = match KIT.get(index)?.1 {
-            Held::Tool(_) | Held::Torch => return None,
+        if let Held::Tool(_) | Held::Torch = KIT.get(index)?.1 {
+            return None;
+        }
+        let item = self.item_of(index);
+        Some(item.map_or(0, |item| self.hold.count(item)))
+    }
+
+    /// The item that putting down this thing in [`KIT`] takes, if any.
+    pub fn item_of(&self, index: usize) -> Option<ItemId> {
+        match KIT.get(index)?.1 {
+            Held::Tool(_) | Held::Torch => None,
             Held::Charge => Some(self.charge),
             Held::Machine(machine) => self.kit(machine),
-        };
-        Some(item.map_or(0, |item| self.hold.count(item)))
+            Held::Belt => Some(self.belt),
+            Held::Splitter => Some(self.splitter),
+        }
     }
 
     /// The best mining tool, as an index into [`KIT`]. It takes the place of the
@@ -515,7 +556,7 @@ impl Mine {
     }
 
     /// Takes a machine down. What doesn't fit in the hold falls to the ground.
-    fn pack_up(&mut self, index: usize) -> bool {
+    pub(crate) fn pack_up(&mut self, index: usize) -> bool {
         if self.base.riding == Some(index) {
             return false;
         }
@@ -591,6 +632,7 @@ impl Mine {
         for (at, item) in made {
             self.say_item(Noise::Made, at, item);
         }
+        self.run_belts();
         self.charge();
         self.fly_rocket();
     }

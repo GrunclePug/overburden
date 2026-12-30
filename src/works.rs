@@ -291,7 +291,7 @@ impl Works {
                     look.drill(game, station, near.then_some(beat), smoke, &mut self.chips);
                 }
                 Machine::Post => look.charge(game, station, near.then_some(beat), smoke),
-                Machine::Pod | Machine::Furnace | Machine::Winch => {}
+                Machine::Pod | Machine::Furnace | Machine::Winch | Machine::Loader => {}
             }
             let mine = [Machine::Lab, Machine::Rig, Machine::Post];
             if placed && mine.contains(&station.machine) {
@@ -389,7 +389,7 @@ impl Works {
                 Machine::Lab => self.lab(station, look, frame),
                 Machine::Rig => self.rig(station, look, frame),
                 Machine::Post => self.post(game, station, look, alpha, frame),
-                Machine::Pod | Machine::Furnace | Machine::Winch => {}
+                Machine::Pod | Machine::Furnace | Machine::Winch | Machine::Loader => {}
             }
         }
         for charge in &game.charges {
@@ -956,7 +956,7 @@ impl Works {
                 frame.sprite(self.wheel[0], part(&station, 7.0, 15.0) - up, how);
             }
             Machine::Post => frame.sprite(self.post, mid, how),
-            Machine::Pod | Machine::Furnace | Machine::Winch => {}
+            Machine::Pod | Machine::Furnace | Machine::Winch | Machine::Loader => {}
         }
     }
 
