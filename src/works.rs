@@ -252,7 +252,7 @@ impl Works {
         let site = site.map(|machine| game.site(machine));
         let found = site.and_then(|(at, fits)| {
             let node = game.nodes.iter().find(|node| node.seat() == at)?;
-            game.is_bare(node).then_some((node.at, fits))
+            Some((node.at, fits))
         });
         self.snap = found.map(|(at, fits)| {
             let last = self.snap.as_ref().filter(|snap| snap.at == at);

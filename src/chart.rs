@@ -35,7 +35,7 @@ const RIG: [&str; 6] = [
 const POST: [&str; 6] = [
     ".kkkkk.", ".kGGDk.", "..kOk..", ".kkykk.", ".kGrDk.", ".kkkkk.",
 ];
-/// A node that was dug free, in the colour of its ore and a lighter one.
+/// A node that the robot has been near, in the colour of its ore and a lighter one.
 const NODE: [&str; 7] = [
     "...k...", "..klk..", ".klmlk.", "klmmmmk", ".kmmmk.", "..kmk..", "...k...",
 ];

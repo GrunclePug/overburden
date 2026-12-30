@@ -131,17 +131,16 @@ fn paged(game: &Mine, step: Step) -> Option<Step> {
     (page != Some(want)).then_some(Step::Turn(want))
 }
 
-/// Whether the player can know of a node: it is dug free, and the robot has been
-/// there.
+/// Whether the robot has been near a node.
 pub fn shows(game: &Mine, node: &Node) -> bool {
-    game.is_bare(node) && game.seen.around(node.at.offset(1, 0)) > 0.35
+    game.seen.around(node.at.offset(1, 0)) > 0.35
 }
 
 /// A node by the robot, by its number.
 fn node_near(game: &Mine) -> Option<usize> {
     let near = |node: &Node| node.middle().distance(game.body.pos) <= SIGHT;
     let mut nodes = game.nodes.iter();
-    nodes.position(|node| near(node) && shows(game, node))
+    nodes.position(near)
 }
 
 /// The next step, or `None` once there is nothing left to show.
@@ -599,26 +598,26 @@ mod tests {
         game.hold.put(&game.items, Stack::new(kit, 1)).unwrap();
         assert_eq!(next(game, DUG), Some(Step::Seek));
 
-        // By a node that is still in the ground there is nothing to say.
+        // Far from every node there is nothing to say about them.
         let copper = game.tiles.find("copper");
         let mut nodes = game.nodes.iter();
         let index = nodes.position(|node| Some(node.ore) == copper).unwrap();
         let node = game.nodes[index];
         let known = Known { nodes: true, ..DUG };
-        for (depth, first, then) in [
-            (-2, Step::Seek, Step::Seek),
-            (-1, Step::Node(index), Step::Hold(Machine::Rig)),
+        for (away, first, then) in [
+            (20.0, Step::Seek, Step::Seek),
+            (4.0, Step::Node(index), Step::Hold(Machine::Rig)),
         ] {
             let game = &mut runner.game;
             for x in -5..3 {
-                for y in -6..=depth {
+                for y in -6..0 {
                     game.grid.set_front(node.at.offset(x, y), Kind::AIR);
                 }
             }
-            game.body.pos = node.middle() - DVec2::new(4.0, 4.5);
+            game.body.pos = node.middle() - DVec2::new(away, 4.5);
             runner.step(&InputFrame::default()).unwrap();
-            assert_eq!(next(&runner.game, DUG), Some(first), "{depth}");
-            assert_eq!(next(&runner.game, known), Some(then), "{depth}");
+            assert_eq!(next(&runner.game, DUG), Some(first), "{away}");
+            assert_eq!(next(&runner.game, known), Some(then), "{away}");
         }
         let game = &mut runner.game;
         hold(game, Machine::Rig);

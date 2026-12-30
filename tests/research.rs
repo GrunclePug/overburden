@@ -413,15 +413,13 @@ fn an_auto_drill_goes_on_a_node_and_nowhere_else() {
         [Noise::Refuse],
         "one to a node"
     );
-    // A node in the middle of the rock doesn't give itself away.
+    // A node in the middle of the rock has to be dug free first.
     let hidden = runner.game.nodes.iter().find(|other| **other != node);
     let hidden = *hidden.unwrap();
-    assert!(!runner.game.is_bare(&hidden));
     let feet = hidden.middle() + DVec2::new(0.0, -6.0);
     runner.game.body = Body::standing(feet, DVec2::new(1.25, 2.4));
     runner.game.aim = Aim::from_offset(hidden.middle() - runner.game.body.pos);
-    let (at, fits) = runner.game.site(Machine::Rig);
-    assert!(at != hidden.seat() && !fits);
+    assert_eq!(runner.game.site(Machine::Rig), (hidden.seat(), false));
 }
 
 #[test]

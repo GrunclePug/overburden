@@ -17,9 +17,10 @@ const GLINT: u64 = 20;
 const RISE: u64 = 90;
 /// Ticks that one shines for when it is found.
 const FOUND: u32 = 70;
-/// How near the robot has to be to see one that is still in the ground, in
-/// tiles: all of it, and any of it.
-const NEAR: [f64; 2] = [4.5, 9.0];
+/// How much of its light one gives that is still in the ground, and how much the
+/// dark there matters to its picture. It is seen from anywhere.
+const BURIED: f32 = 0.85;
+const DARK: f32 = 0.3;
 
 /// How the node of one ore looks, and what goes on in it.
 struct Ore {
@@ -141,9 +142,8 @@ impl Shown {
 
 /// The pictures of all nodes.
 pub struct Hearts {
-    /// For each ore its tile, the whole picture, what shines in it, and the
-    /// same tiles as if there was no node.
-    looks: Vec<(Kind, [SpriteId; 3], &'static Ore)>,
+    /// For each ore its tile, the whole picture and what shines in it.
+    looks: Vec<(Kind, [SpriteId; 2], &'static Ore)>,
     /// One for every node of the game, in the same order.
     shown: Vec<Shown>,
     dice: Dice,
@@ -155,9 +155,8 @@ impl Hearts {
         for ore in &ORES {
             let whole = art.sprite(&format!("node_{}", ore.name))?;
             let glow = art.sprite(&format!("node_{}_glow", ore.name))?;
-            let hidden = art.sprite(&format!("node_{}_hidden", ore.name))?;
             if let Some(tile) = game.tiles.find(ore.name) {
-                looks.push((tile, [whole, glow, hidden], ore));
+                looks.push((tile, [whole, glow], ore));
             }
         }
         let dice = Dice::new(47);
@@ -165,7 +164,7 @@ impl Hearts {
         Ok(Self { looks, shown, dice })
     }
 
-    fn look(&self, node: &Node) -> Option<(&[SpriteId; 3], &'static Ore)> {
+    fn look(&self, node: &Node) -> Option<(&[SpriteId; 2], &'static Ore)> {
         let look = self.looks.iter().find(|(tile, ..)| *tile == node.ore)?;
         Some((&look.1, look.2))
     }
@@ -200,7 +199,7 @@ impl Hearts {
         }
     }
 
-    /// The light of those that aren't all in the ground.
+    /// The light of all nodes. One in the ground shines through the rock.
     pub fn lamps(&self, game: &Mine, tick: u64, lamps: &mut Vec<Lamp>) {
         for (node, shown) in game.nodes.iter().zip(&self.shown) {
             let Some((_, ore)) = self.look(node).filter(|_| is_near(game, node)) else {
@@ -209,6 +208,12 @@ impl Hearts {
             let bright = ore.bright * (0.8 + 0.2 * wave(ore, node, tick));
             let bright = bright + 1.4 * shown.burst() as f32;
             let color = ore.light.map(|part| part * bright);
+            if shown.open.is_empty() {
+                lamps.push(Lamp {
+                    pos: node.middle(),
+                    color: color.map(|part| part * BURIED),
+                });
+            }
             lamps.extend(shown.open.iter().map(|tile| Lamp {
                 pos: tile.center(),
                 color,
@@ -227,27 +232,16 @@ impl Hearts {
                 && at.x <= last.x + 1
                 && at.y + h >= first.y
                 && at.y <= last.y + 1;
-            let Some((&[whole, glow, hidden], ore)) = self.look(node).filter(|_| inside) else {
+            let Some((&[whole, glow], ore)) = self.look(node).filter(|_| inside) else {
                 continue;
             };
             let mid = node.middle();
-            if shown.open.is_empty() {
-                // It looks like the vein around it until the robot is close, and
-                // it is as dark.
-                let [near, far] = NEAR;
-                let away = mid.distance(game.body.pos);
-                let seen = ((far - away) / (far - near)).clamp(0.0, 1.0);
-                let how = Sprite {
-                    tint: [1.0, 1.0, 1.0, seen as f32],
-                    ..Sprite::default()
-                };
-                frame.sprite(hidden, mid, Sprite::default());
-                if seen > 0.0 {
-                    frame.sprite(whole, mid, how);
-                }
-                continue;
-            }
-            frame.sprite(whole, mid, Sprite::default());
+            let buried = shown.open.is_empty();
+            let how = Sprite {
+                lit: if buried { DARK } else { 1.0 },
+                ..Sprite::default()
+            };
+            frame.sprite(whole, mid, how);
             let burst = shown.burst() as f32;
             let more = lit.map_or(0.0, |(at, more)| if at == node.at { more } else { 0.0 });
             let more = more.max(burst);
@@ -263,7 +257,9 @@ impl Hearts {
                 found(node, ore, shown, frame);
             }
             self.glints(node, ore, tick, frame);
-            self.motes(node, ore, tick, frame);
+            if !buried {
+                self.motes(node, ore, tick, frame);
+            }
         }
     }
 
@@ -424,7 +420,9 @@ mod tests {
         assert_eq!(hearts.shown[0].age, FOUND);
         let mut lamps = Vec::new();
         hearts.lamps(&game, 0, &mut lamps);
-        assert!(lamps.is_empty(), "it doesn't shine in the ground");
+        let there = lamps.iter().filter(|lamp| lamp.pos == node.middle());
+        assert_eq!(there.count(), 1, "it shines in the ground");
+        lamps.clear();
         for (x, open) in [(1, 1), (0, 2)] {
             game.grid.set_front(node.at.offset(x, -1), Kind::AIR);
             let age = hearts.shown[0].age;
@@ -433,7 +431,12 @@ mod tests {
             assert_eq!(hearts.shown[0].age, if open == 1 { 0 } else { age + 1 });
         }
         hearts.lamps(&game, 0, &mut lamps);
-        assert_eq!(lamps.len(), 2);
+        let by = |lamp: &&Lamp| lamp.pos.distance(node.middle()) < 4.0;
+        assert_eq!(
+            lamps.iter().filter(by).count(),
+            2,
+            "it shines out of the holes"
+        );
         // Back in this world from far away, it was found before.
         let mut hearts = Hearts::new(&art, &game).unwrap();
         for away in [500.0, 6.0] {

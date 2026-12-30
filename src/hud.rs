@@ -17,7 +17,7 @@ use crate::feeders::{metal, soft};
 use crate::options::Options;
 use crate::panel::{CREAM, GOLD, LOOKS, Panel, RED, ROW, Slot, Stuff, WHITE, places, rows_height};
 use crate::scene::MineScene;
-use crate::steps::{self, Known, Step, shows};
+use crate::steps::{self, Known, Step};
 pub use crate::stock::color;
 use crate::stock::{Goods, Line, Purse, label};
 use crate::widgets::{Cells, DIM, Hand, wrap};
@@ -113,7 +113,7 @@ fn carried(game: &Mine) -> bool {
 }
 
 /// The node that the player points at or that the robot's tool is at, by its
-/// number. One that is still in the ground keeps to itself.
+/// number.
 fn pointed(game: &Mine) -> Option<usize> {
     if game.base.desk.is_some() || game.landing() || carried(game) {
         return None;
@@ -121,7 +121,7 @@ fn pointed(game: &Mine) -> Option<usize> {
     let pos = TilePos::at(game.body.pos + game.aim.offset());
     let at = |node: &Node| node.covers(pos) || game.target.is_some_and(|pos| node.covers(pos));
     let mut nodes = game.nodes.iter();
-    nodes.position(|node| at(node) && shows(game, node))
+    nodes.position(at)
 }
 
 /// Whether an auto drill stands on a node.
@@ -140,7 +140,7 @@ fn trouble(game: &Mine) -> Option<&'static str> {
         return None;
     }
     let mut nodes = game.nodes.iter();
-    let node = nodes.find(|node| node.seat() == at && game.is_bare(node));
+    let node = nodes.find(|node| node.seat() == at);
     let Some(node) = node else {
         return Some("An auto drill goes on a node");
     };
@@ -1095,9 +1095,6 @@ mod tests {
         let foot = DVec2::new(node.middle().x - 4.0, f64::from(node.at.y));
         game.body.pos = foot - DVec2::new(0.0, game.body.half.y);
         game.aim = oxel_tiles::Aim::from_offset(node.middle() - game.body.pos);
-        assert_eq!(trouble(game), goes, "it is still in the ground");
-        assert_eq!(pointed(game), None);
-        game.grid.set_front(node.at.offset(0, -1), Kind::AIR);
         assert_eq!(trouble(game), Some("Dig it free first"));
         for x in -6..3 {
             for y in -5..0 {

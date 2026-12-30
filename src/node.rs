@@ -2,7 +2,7 @@
 //! them, and only an auto drill that stands on one gets anything out of it.
 
 use oxel_tiles::glam::DVec2;
-use oxel_tiles::{Kind, Shape, TilePos};
+use oxel_tiles::{Kind, TilePos};
 
 use crate::base::{Machine, Station};
 use crate::game::Mine;
@@ -63,20 +63,13 @@ impl Mine {
             .find(|node| rig && node.seat() == station.at)
     }
 
-    /// Whether some of the ground on top of a node is gone.
-    pub fn is_bare(&self, node: &Node) -> bool {
-        let open = |x| self.grid.shape(&self.tiles, node.at.offset(x, -1)) == Shape::Open;
-        (0..SIZE[0]).any(open)
-    }
-
     /// Where the auto drill in hand would go, and whether it can: on the node
-    /// by the pointer and nowhere else. A node that is still in the ground keeps
-    /// to itself.
+    /// by the pointer and nowhere else.
     pub(crate) fn rig_site(&self) -> (TilePos, bool) {
         let machine = Machine::Rig;
         let to = self.body.pos + self.aim.offset();
         let away = |node: &&Node| node.middle().distance(to);
-        let near = (self.nodes.iter()).filter(|node| away(node) <= SNAP && self.is_bare(node));
+        let near = self.nodes.iter().filter(|node| away(node) <= SNAP);
         if let Some(node) = near.min_by(|a, b| away(a).total_cmp(&away(b))) {
             let at = node.seat();
             return (at, self.has_room(machine, at) && self.in_reach(machine, at));
