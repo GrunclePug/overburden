@@ -97,13 +97,7 @@ impl Page {
                 Set::Strip,
                 Set::Pickups,
             ],
-            Self::Video => &[
-                Set::Window,
-                Set::Zoom,
-                Set::Vsync,
-                Set::Jolts,
-                Set::Bright,
-            ],
+            Self::Video => &[Set::Window, Set::Zoom, Set::Vsync, Set::Jolts, Set::Bright],
             Self::Sound => &[Set::Volume, Set::Effects, Set::MuteAway],
         }
     }
