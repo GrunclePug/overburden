@@ -94,7 +94,11 @@ impl Furnaces {
                     smoke.puff(Stuff::Smoke, top, DVec2::new(0.6, -4.5), 0);
                 }
                 // One was put down just there.
-                Noise::Build if stations.iter().any(|s| s.middle() == event.at) => {
+                Noise::Build
+                    if stations
+                        .iter()
+                        .any(|s| s.machine == Machine::Furnace && s.middle() == event.at) =>
+                {
                     for side in [-1.0, 1.0] {
                         let foot = event.at + DVec2::new(side * 1.3, 1.2);
                         for fast in [2.0, 5.0, 8.0] {

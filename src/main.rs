@@ -1,6 +1,7 @@
 //! The game's window, controls and sounds.
 
 mod chart;
+mod elevator;
 mod furnace;
 mod hud;
 mod menu;

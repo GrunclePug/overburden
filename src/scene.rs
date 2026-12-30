@@ -9,6 +9,7 @@ use overburden::base::{Machine, Order};
 use overburden::game::{Act, Held, KIT, Mine, Noise};
 use overburden::world::{HEIGHT, SURFACE, WIDTH};
 
+use crate::elevator::Elevators;
 use crate::furnace::Furnaces;
 use crate::hud::Board;
 use crate::menu::Menu;
@@ -46,11 +47,14 @@ pub struct MineScene {
     smoke: Smoke,
     pod: Pod,
     furnaces: Furnaces,
+    elevators: Elevators,
     rng: Rng,
     tick: u64,
     camera: [DVec2; 2],
     board: Board,
     menu: Menu,
+    /// How much the robot is in a winch's car, from 0 to 1.
+    inside: f32,
     /// The light where none falls.
     ambient: f32,
     /// Whether a click keeps digging.
@@ -74,6 +78,7 @@ fn color(name: &str) -> [f32; 4] {
         "iron_bar" => [0xc9, 0xd2, 0xdc],
         "gold_bar" => [0xff, 0xd0, 0x40],
         "furnace" => [0x7d, 0x88, 0x9a],
+        "winch" => [0xd9, 0x72, 0x2b],
         _ => [0xb9, 0x82, 0x46],
     };
     srgb_rgb(r, g, b)
@@ -270,9 +275,6 @@ impl MineScene {
                 ..how
             },
         );
-        if !game.landing() {
-            self.tool(game, alpha, frame);
-        }
     }
 
     /// What is in hand, held towards the pointer.
@@ -290,7 +292,11 @@ impl MineScene {
                 if !carries(game, machine) {
                     return;
                 }
-                Some((self.furnaces.small(), 1.0))
+                let small = match machine {
+                    Machine::Winch => self.elevators.small(),
+                    _ => self.furnaces.small(),
+                };
+                Some((small, 1.0))
             }
         };
         if let Some((id, scale)) = placing {
@@ -385,11 +391,13 @@ impl Scene for MineScene {
             smoke: Smoke::new(art, sim.seed())?,
             pod: Pod::new(art)?,
             furnaces: Furnaces::new(art)?,
+            elevators: Elevators::new(art)?,
             rng: Rng::new(sim.seed()),
             tick: 0,
             camera: [camera; 2],
             board: Board::new(art, game)?,
             menu: Menu::new(art)?,
+            inside: 0.0,
             ambient: Options::default().ambient(),
             click: false,
         })
@@ -411,6 +419,8 @@ impl Scene for MineScene {
             Some(at) => at,
             None => self.camera[1] + (to - self.camera[1]) * 0.14,
         };
+        let riding = game.base.riding.is_some();
+        self.inside = (self.inside + if riding { 0.05 } else { -0.05 }).clamp(0.0, 1.0);
         for event in &game.events {
             match event.noise {
                 Noise::Hit => self.throw(event.at, event.kind, 3, 5.0),
@@ -443,6 +453,7 @@ impl Scene for MineScene {
         self.smoke.tick();
         self.pod.tick(game, &mut self.smoke);
         self.furnaces.tick(game, &mut self.smoke);
+        self.elevators.tick(game, &mut self.smoke);
         self.board.tick(game);
     }
 
@@ -463,12 +474,14 @@ impl Scene for MineScene {
         if pod::step_out(game, alpha).is_some() {
             lamps.push(Lamp {
                 pos: game.body.drawn(alpha) - DVec2::new(0.0, 0.5),
-                // Past daylight, so that it stays bright for a few tiles.
-                color: [2.1, 1.9, 1.55],
+                // Past daylight, so that it stays bright for a few tiles. In a
+                // car it is turned down, for the car has a lamp of its own.
+                color: [2.1, 1.9, 1.55].map(|part| part * (1.0 - 0.6 * self.inside)),
             });
         }
         self.pod.lamps(game, alpha, &mut lamps);
         self.furnaces.lamps(game, &mut lamps);
+        self.elevators.lamps(game, alpha, &mut lamps);
         if game.stride.flying {
             lamps.push(Lamp {
                 pos: game.body.feet() + DVec2::new(0.0, 0.8),
@@ -488,6 +501,7 @@ impl Scene for MineScene {
         self.pod.draw_brakes(game, alpha, frame);
         frame.tiles(grid, tiles);
         Self::edges(frame);
+        self.elevators.draw(game, alpha, frame);
         self.furnaces.draw(game, frame);
         self.pod.draw(game, alpha, frame);
         frame.cracks(&game.digs, grid, tiles, &self.cracks);
@@ -508,11 +522,9 @@ impl Scene for MineScene {
         match KIT[game.held].1 {
             _ if game.landing() => {}
             Held::Tool(_) => {}
-            Held::Machine(machine) => {
-                if carries(game, machine) {
-                    self.furnaces.ghost(game, machine, frame);
-                }
-            }
+            Held::Machine(machine) if !carries(game, machine) => {}
+            Held::Machine(Machine::Winch) => self.elevators.ghost(game, frame),
+            Held::Machine(machine) => self.furnaces.ghost(game, machine, frame),
             Held::Torch => {
                 if let Some(spot) = game.spot() {
                     let how = Sprite {
@@ -532,6 +544,10 @@ impl Scene for MineScene {
             frame.sprite(self.chunk, drop.body.drawn(alpha), how);
         }
         self.robot(game, alpha, frame);
+        self.elevators.draw_front(game, alpha, frame);
+        if !game.landing() {
+            self.tool(game, alpha, frame);
+        }
         for chip in &self.chips {
             let at = chip.pos + chip.vel / 60.0 * alpha;
             frame.rect(at, DVec2::splat(0.125), chip.color, 1.0);

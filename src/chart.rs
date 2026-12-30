@@ -22,6 +22,11 @@ const POD: [&str; 8] = [
 const FURNACE: [&str; 6] = [
     "...kkk.", "kkkkGk.", "kGGGGDk", "kGryrDk", "kGyYyDk", "kkkkkkk",
 ];
+const WINCH: [&str; 7] = [
+    "..kkk..", ".kGgDk.", "kkgOgkk", "kOOoodk", "kTkGktk", "kTkGktk", "kkkGkkk",
+];
+/// A winch's rails in its shaft.
+const RAILS: u32 = 0x7d889a;
 
 /// The colour of a character in those.
 fn ink(ink: char) -> Option<u32> {
@@ -32,6 +37,9 @@ fn ink(ink: char) -> Option<u32> {
         'G' => 0xb9c4d0,
         'g' => 0x7d889a,
         'D' => 0x4a5162,
+        'T' => 0xb98246,
+        't' => 0x8a5a2e,
+        'd' => 0xa14a1c,
         'r' => 0xd8432a,
         'y' => 0xffd75e,
         'Y' => 0xfff3b0,
@@ -121,10 +129,17 @@ impl Chart {
         for station in game.base.stations.iter().rev() {
             let mark: &[&str] = match station.machine {
                 Machine::Pod => &POD,
-                Machine::Furnace | Machine::Winch => &FURNACE,
+                Machine::Furnace => &FURNACE,
+                Machine::Winch => &WINCH,
             };
             let foot = station.foot();
             let left = (foot.x / scale) as i32 - 3;
+            if station.machine == Machine::Winch {
+                let row = |down: i32| pixel(foot.y as i32 + down);
+                let end = row(game.bottom(station) as i32).min(h);
+                let rails = (row(0).max(0)..end).filter(|_| (0..w).contains(&(left + 3)));
+                runs.extend(rails.map(|y| ([left + 3, y, 1], RAILS)));
+            }
             let top = pixel(foot.y as i32) + 1 - mark.len() as i32;
             for (y, row) in (top..).zip(mark) {
                 for (x, letter) in (left..).zip(row.chars()) {

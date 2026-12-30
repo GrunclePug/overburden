@@ -29,6 +29,8 @@ Sheet(
         'μ': "33272b", 'ν': "5b4a4a", 'ρ': "ff8f3a", 'σ': "d8432a",
         'τ': "8f2a22", 'φ': "c4632c", 'χ': "e08a68", 'ψ': "b9573d",
         'ω': "8a3b2c", 'ϊ': "d2d2d6", 'ϋ': "a9a9b2", 'ό': "d8e6f4",
+        // The light in a car, from its lamp down.
+        'Б': "ffc46858", 'Г': "ffa84a38", 'Д': "ff90381c",
     },
     sprites: {
         "robot_a": "
@@ -494,22 +496,22 @@ Sheet(
             ................
         ",
         "item_winch": "
-            ................
-            ................
-            ................
-            ................
-            ...1111111111...
-            ..1GGGGGGGGGg1..
-            ..1GggggggggD1..
-            ..1Gg111111gD1..
-            ..1G1bbbbbb1D1..
-            ..1G1bryybr1D1..
-            ..1G1ryYYyr1D1..
-            ..1G11111111D1..
-            ..1GggggggggD1..
-            ..111111111111..
-            ................
-            ................
+            ......1111......
+            ....11sGGg11....
+            ..111G1111g111..
+            .14T1G1OO1g1tn1.
+            .1T11G1oo1D11n1.
+            .1111g1111D1111.
+            .1HOO1gggD1ooJ1.
+            .1oooo1111ooJJ1.
+            .11111111111111.
+            .1T1...1G...1t1.
+            .1T1.111111.1t1.
+            .1T11GGGggD11t1.
+            .1T11gyWWyD11t1.
+            .1T11g1111D11t1.
+            .1T11Z1ZZ1u11t1.
+            .11111111111111.
         ",
         "icon_pod": "
             ................
@@ -548,22 +550,22 @@ Sheet(
             ................
         ",
         "icon_winch": "
-            ................
-            ................
-            ................
-            ................
-            ...1111111111...
-            ..1GGGGGGGGGg1..
-            ..1GggggggggD1..
-            ..1Gg111111gD1..
-            ..1G1bbbbbb1D1..
-            ..1G1bryybr1D1..
-            ..1G1ryYYyr1D1..
-            ..1G11111111D1..
-            ..1GggggggggD1..
-            ..111111111111..
-            ................
-            ................
+            ......1111......
+            ....11sGGg11....
+            ..111G1111g111..
+            .14T1G1OO1g1tn1.
+            .1T11G1oo1D11n1.
+            .1111g1111D1111.
+            .1HOO1gggD1ooJ1.
+            .1oooo1111ooJJ1.
+            .11111111111111.
+            .1T1...1G...1t1.
+            .1T1.111111.1t1.
+            .1T11GGGggD11t1.
+            .1T11gyWWyD11t1.
+            .1T11g1111D11t1.
+            .1T11Z1ZZ1u11t1.
+            .11111111111111.
         ",
         "pod_shut": "
             ................................................
@@ -1314,6 +1316,280 @@ Sheet(
             kGkryYrkDk
             kGkkkkkkDk
             kggggggDDk
+            kkkkkkkkkk
+        ",
+        "winch": "
+            ................................
+            ................................
+            .......kkk............kkk.......
+            ......k4Tk............kTtk......
+            .....k4TTk............kTttk.....
+            ....k4TTtk............ktttnk....
+            ....k4Ttnk............ktttnnk...
+            ....kTTtnk............kkttnnnk..
+            ....kTtnk..............k.ktnnnk.
+            ....ktnk.................kktnnk.
+            kkkkkkkkkkk..........kkkkkkkkkkk
+            kHHHOOOOOOkkkkkkkkkkkkOOOOOooodk
+            kOkoooookoookkkkkkkkooookooodkλk
+            kddddddddddddddddddddddddλλλλλλk
+            kkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkk
+            .kGgθDk..................kGgθDk.
+            .kkkkkk..................kkkkkk.
+            .k4Tnnk..................k4Tnnk.
+            .k4ntnk..................k4ntnk.
+            .k4ttnk..................kkkkkk.
+            .k4Ttnk.................kHOOoodk
+            .k4Ttnk.................kOooodλk
+            .kkkkkk.................kOooodλk
+            .kGGgDk.................kOooodλk
+            .kGbbDk.................kOooodλk
+            .kgccDk.................kOooodλk
+            .kgbbDk.................kOooodλk
+            .kgθDDk.................kOooodλk
+            .kkkkkk.................kOooodλk
+            .k4Tnnk.................kOoooddk
+            .k4Tnnk.................kdddλλλk
+            .k4Ttnk..................kkkkkk.
+            .k4ntnk..................k4ntnk.
+            .k4ttnk..................k4ttnk.
+            .kkkkkk..................kkkkkk.
+            ksGGggDk................ksGGggDk
+            kGkηgkθk................kGkηgkθk
+            kGηggθDk................kGηggθDk
+            kggθθDDk................kggθθDDk
+            kkkkkkkk................kkkkkkkk
+        ",
+        "winch_wheel_0": "
+            ....kkkkkk....
+            ...kksGGGkk...
+            ..ksssDDGGgk..
+            .kss..DD..ggk.
+            kks...DD...gkk
+            kss..kkkk..ggk
+            kGDDDkOokκκκθk
+            kGDDDkookκκκθk
+            kGG..kkkk..θθk
+            kkG...κκ...θkk
+            .kgg..κκ..θθk.
+            ..kgggκκθθθk..
+            ...kkgθθθkk...
+            ....kkkkkk....
+        ",
+        "winch_wheel_1": "
+            ....kkkkkk....
+            ...kksGGGkk...
+            ..ksss..GGgk..
+            .kss....D.ggk.
+            kks....DD..gkk
+            kssDDkkkk..ggk
+            kG..DkOok...θk
+            kG...kookκ..θk
+            kGG..kkkkκκθθk
+            kkG..Dκ....θkk
+            .kgg.κ....θθk.
+            ..kggg..θθθk..
+            ...kkgθθθkk...
+            ....kkkkkk....
+        ",
+        "winch_wheel_2": "
+            ....kkkkkk....
+            ...kksGGGkk...
+            ..ksss..GGgk..
+            .kssD....Dggk.
+            kksDDD..DDDgkk
+            kss.DkkkkD.ggk
+            kG...kOok...θk
+            kG...kook...θk
+            kGG.Dkkkkκ.θθk
+            kkGDDD..κκκθkk
+            .kggD....κθθk.
+            ..kggg..θθθk..
+            ...kkgθθθkk...
+            ....kkkkkk....
+        ",
+        "winch_wheel_3": "
+            ....kkkkkk....
+            ...kksGGGkk...
+            ..ksss..GGgk..
+            .kss.D....ggk.
+            kks..DD....gkk
+            kss..kkkkDκggk
+            kG...kOokκ..θk
+            kG..Dkook...θk
+            kGGDDkkkk..θθk
+            kkG....κκ..θkk
+            .kgg....κ.θθk.
+            ..kggg..θθθk..
+            ...kkgθθθkk...
+            ....kkkkkk....
+        ",
+        "winch_drum_0": "
+            ..kkkk..
+            .kssGGk.
+            kssDDggk
+            kDDOoDDk
+            kDDooDDk
+            kGgDDθθk
+            .kggθθk.
+            ..kkkk..
+        ",
+        "winch_drum_1": "
+            ..kkkk..
+            .kDsGGk.
+            kDDDDggk
+            ksDOoDgk
+            kGDooDθk
+            kGgDDDDk
+            .kggθDk.
+            ..kkkk..
+        ",
+        "winch_drum_2": "
+            ..kkkk..
+            .ksDDGk.
+            kssDDggk
+            ksDOoDgk
+            kGDooDθk
+            kGgDDθθk
+            .kgDDθk.
+            ..kkkk..
+        ",
+        "winch_drum_3": "
+            ..kkkk..
+            .kssGDk.
+            kssDDDDk
+            ksDOoDgk
+            kGDooDθk
+            kDDDDθθk
+            .kDgθθk.
+            ..kkkk..
+        ",
+        "winch_lamp": "
+            .kkk.
+            kvyuk
+            kyuak
+            kuaak
+            kkkkk
+        ",
+        "winch_lamp_lit": "
+            .kkk.
+            kwYyk
+            kYyyk
+            kyyZk
+            kkkkk
+        ",
+        "car": "
+            ......kGgk......
+            ......kGgk......
+            ...kkkGGggkkk...
+            .kksGGGGgggθDkk.
+            ksGGGgggggggθDDk
+            kkkkkkkkkkkkkkkk
+            kGgkkvYwwYvkkgDk
+            kGgXxXxXxXxXxgDk
+            kGgxXXXxXXXxXgDk
+            kGgXxXxXxXxXxgDk
+            kGgXXxXXXxXXXgDk
+            kGgXxXxXxXxXxgDk
+            kGgxXXXxXXXxXgDk
+            kGgXxXxXxXxXxgDk
+            kGgXXxXXXxXXXgDk
+            kGgXxXxXxXxXxgDk
+            kGgxXXXxXXXxXgDk
+            kGgXxXxXxXxXxgDk
+            kGgXXxXXXxXXXgDk
+            kGgXxXxXxXxXxgDk
+            kGgxXXXxXXXxXgDk
+            kGgXxXxXxXxXxgDk
+            kGgXXxXXXxXXXgDk
+            kGgXxXxXxXxXxgDk
+            kkkkkkkkkkkkkkkk
+            ................
+            ................
+            ................
+        ",
+        "car_front": "
+            ................
+            ................
+            ................
+            ................
+            ................
+            ................
+            ................
+            ................
+            ................
+            ................
+            ................
+            ................
+            ................
+            ................
+            ................
+            ................
+            ................
+            ................
+            ................
+            ................
+            ................
+            ................
+            ................
+            ................
+            kkkkkkkkkkkkkkkk
+            kWZkkZZkkZZkkZuk
+            kZkkZZkkZZkkZuuk
+            kkkkkkkkkkkkkkkk
+        ",
+        "car_glow": "
+            .ДББББББД.
+            .ДББББББД.
+            ДГББББББГД
+            ДГББББББГД
+            ДГГГГГГГГД
+            ГГГГГГГГГГ
+            ГГГГГГГГГГ
+            ГГГГГГГГГГ
+            ДГГГГГГГГД
+            ДДДГГГГДДД
+            ДДДДДДДДДД
+            ДДДДДДДДДД
+            ДДДДДДДДДД
+            ДДДДДДДДДД
+            ДДДДДДДДДД
+            ДДДДДДДДДД
+            ДДДДДДДДДД
+        ",
+        "rail_tie": "
+            kkk
+            kGg
+            kgD
+            kkk
+        ",
+        "rail_stop": "
+            .kkk
+            kkgk
+            kHOk
+            kOok
+            kodk
+            kkkk
+        ",
+        "rail_end": "
+            .gκ..........gκ.
+            .gκ..........gκ.
+            kkGDk......kGDkk
+            kkkkkkkkkkkkkkkk
+            kGGGggggggggθθDk
+            kDDDDDDDDDDDDDDk
+            kkkkkkkkkkkkkkkk
+        ",
+        "winch_small": "
+            ...kkkk...
+            ..kGssgk..
+            .kkGOOgkk.
+            kTkGoogktk
+            kkkkggkkkk
+            kHOOooooλk
+            kkkkGkkkkk
+            kTkGGgDktk
+            kTkGYYDktk
             kkkkkkkkkk
         ",
         "icon_pick": "
