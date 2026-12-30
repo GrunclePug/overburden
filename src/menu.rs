@@ -1092,3 +1092,13 @@ fn play(shell: &mut Shell<'_>, sound: u32) {
         pitch: 1.0,
     });
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn its_sounds_are_the_last_in_the_bank() {
+        assert_eq!(Noise::Back as usize + 1, crate::SOUNDS.len());
+    }
+}
