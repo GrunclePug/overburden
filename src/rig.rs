@@ -16,9 +16,9 @@ const BIN: u64 = 60;
 /// How much coal it and a charging post take.
 const COAL: u64 = 50;
 /// How many ticks a piece of coal lasts an auto drill.
-const LASTS: u32 = 20 * 60;
+pub const LASTS: u32 = 20 * 60;
 /// How much faster a charging post burns coal than a furnace.
-const HUNGRY: u32 = 3;
+pub const HUNGRY: u32 = 3;
 /// How many ticks an auto drill waits before it looks for ore again.
 const PAUSE: u32 = 60;
 

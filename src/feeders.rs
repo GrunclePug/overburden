@@ -8,7 +8,7 @@ use oxel_tiles::{Kind, Shape, TilePos};
 
 use overburden::base::{BURN, Machine, Order, Station};
 use overburden::game::{Act, Mine};
-use overburden::rig::{Bore, TANK};
+use overburden::rig::{Bore, HUNGRY, LASTS, TANK};
 
 use crate::hud;
 use crate::panel::{CREAM, GOLD, Panel, RED, WHITE, over};
@@ -21,10 +21,6 @@ pub const RIG: [i32; 2] = [330, 202];
 /// And that of a charging post.
 pub const POST: [i32; 2] = [290, 156];
 
-/// How many ticks a piece of coal lasts an auto drill.
-const LASTS: u32 = 20 * 60;
-/// How many ticks' worth of coal a charging post burns in one.
-const HUNGRY: u32 = 3;
 /// How far down the windows' parts begin, and how far they are from the sides.
 const TOP: i32 = 34;
 const EDGE: i32 = 10;
