@@ -158,7 +158,7 @@ pub fn give(game: &Mine, goods: &Goods, item: ItemId) -> Option<Offer> {
         return Some(picker::pick(game, station.picks(&game.items), item));
     }
     Some(if pod && desk.page == Page::Sell {
-        sale(game, goods, item)
+        hold_sale(game, goods, item)
     } else {
         put(game, goods, desk.station, item)
     })
@@ -176,7 +176,17 @@ pub fn wield(game: &Mine, item: ItemId) -> Option<Offer> {
     Some(Ok((Order::Wield(item), text)))
 }
 
-/// What a click does that sells an item.
+/// What a click does that sells what the hold has of an item.
+fn hold_sale(game: &Mine, goods: &Goods, item: ItemId) -> Offer {
+    if game.worth(item) == 0 {
+        return Err("Nobody buys this".to_owned());
+    }
+    let count = goods.number(game.hold.count(item));
+    let text = format!("Sell {}", count_of(&count, label(game, item)));
+    Ok((Order::SellHold(Some(item)), text))
+}
+
+/// What a click does that sells what there is too much of.
 fn sale(game: &Mine, goods: &Goods, item: ItemId) -> Offer {
     let count = game.surplus(item);
     if count > 0 {
@@ -667,7 +677,10 @@ impl Windows {
         }
         self.tabs(panel, goods, touch, [x, y, w]);
         // It has to be somewhere.
-        if spot.covers && self.page != Page::Store {
+        let idle = game.base.rocket.is_none() && game.base.waiting == 0;
+        if !idle && self.page == Page::Sell {
+            Self::rocket(panel, goods, game, [x + w - 27 - esc, y + 7]);
+        } else if spot.covers && self.page != Page::Store {
             Self::money(panel, goods, [x + w - 27 - esc, y + 12], purse, x);
         }
         match self.page {
@@ -884,20 +897,29 @@ impl Windows {
         for (id, line) in keeps {
             Self::stepper(panel, sight, touch, id, [from, line]);
         }
-        let price = game.price();
-        let money = (price > 0).then(|| Extra {
-            icon: goods.coin,
-            side: 9,
-            text: goods.number(price),
-        });
-        let order = (price > 0).then_some(Order::SellAll);
-        // A rocket that is leaving takes the other half.
-        let idle = game.base.rocket.is_none() && game.base.waiting == 0;
-        let half = if idle { Half::Both } else { Half::Left };
-        let text = ("Sell", goods.key(Act::Use), money.into_iter().collect());
-        Self::button(panel, touch, rect, half, text, order);
-        if !idle {
-            Self::rocket(panel, goods, game, rect);
+        for (half, text, act, price, order) in [
+            (
+                Half::Left,
+                "Sell hold",
+                Act::Use,
+                game.hold_price(),
+                Order::SellHold(None),
+            ),
+            (
+                Half::Right,
+                "Sell both",
+                Act::Other,
+                game.price(),
+                Order::SellAll,
+            ),
+        ] {
+            let money = (price > 0).then(|| Extra {
+                icon: goods.coin,
+                side: 9,
+                text: goods.number(price),
+            });
+            let text = (text, goods.key(act), money.into_iter().collect());
+            Self::button(panel, touch, rect, half, text, (price > 0).then_some(order));
         }
     }
 
@@ -932,19 +954,19 @@ impl Windows {
         }
     }
 
-    /// The goods that are on their way to the ship.
-    fn rocket(panel: &mut Panel<'_>, goods: &Goods, game: &Mine, [x, y, w, h]: [i32; 4]) {
-        let wide = (w - 28) / 2;
-        let (from, to, line) = (x + w - 9 - wide, x + w - 13, y + h - 32);
+    /// The goods that are on their way to the ship, before `x` in the title.
+    fn rocket(panel: &mut Panel<'_>, goods: &Goods, game: &Mine, [x, y]: [i32; 2]) {
         let rocket = game.base.rocket;
         let (money, age) = rocket.map_or((0, 0), |rocket| (rocket.money, rocket.age));
         let sum = goods.number(money.saturating_add(game.base.waiting));
-        panel.text(from + 6, line + 1, "On its way", CREAM);
-        let number = panel.canvas().width(&sum);
-        panel.text_to(to, line + 1, &sum, GOLD);
-        panel.sprite(goods.coin, to - number - 12, line + 1);
+        let from = x - panel.canvas().width(&sum) - 12;
+        panel.text(from + 12, y, &sum, GOLD);
+        panel.sprite(goods.coin, from, y);
+        let text = "On its way";
+        let start = from - 6 - panel.canvas().width(text);
+        panel.text(start, y, text, CREAM);
         let gone = age as f32 / FLIGHT as f32;
-        panel.countdown(from + 6, line + 16, to - from - 6, gone.min(1.0));
+        panel.countdown(start, y + 13, x - start, gone.min(1.0));
     }
 
     /// What the pod keeps.
@@ -1676,7 +1698,8 @@ mod tests {
         };
         open(&mut game, 0, Page::Sell);
         assert_eq!(order(&game, dirt), Some(None), "it is worth nothing");
-        assert_eq!(order(&game, coal), Some(Some(Order::Sell(coal))));
+        let sells = Order::SellHold(Some(coal));
+        assert_eq!(order(&game, coal), Some(Some(sells)));
         open(&mut game, 0, Page::Store);
         assert_eq!(order(&game, dirt), Some(Some(Order::Put(dirt))));
         open(&mut game, 0, Page::Build);

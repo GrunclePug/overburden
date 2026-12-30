@@ -297,6 +297,9 @@ pub enum Order {
     Sell(ItemId),
     /// Sell that of everything.
     SellAll,
+    /// Sell all that the hold has of an item, or of everything. Storage keeps what
+    /// it has.
+    SellHold(Option<ItemId>),
     /// Keep this many of an item when the rest is sold, or all that storage has.
     Keep(ItemId, Option<u32>),
     /// Pick a plan, or a topic at a research station.
@@ -344,6 +347,10 @@ impl From<Order> for Command {
                 b = keep.map_or(0, |keep| keep.saturating_add(1));
                 (14, item.0)
             }
+            Order::SellHold(item) => {
+                b = u32::from(item.is_some());
+                (18, item.map_or(0, |item| item.0))
+            }
             Order::Lock(item) => {
                 b = u32::from(item.is_some());
                 (13, item.map_or(0, |item| item.0))
@@ -376,6 +383,7 @@ impl Order {
             15 => Self::Twist,
             16 => Self::Wield(ItemId(a)),
             17 => Self::Hand(a as usize),
+            18 => Self::SellHold((command.b == 1).then_some(ItemId(a))),
             _ => return None,
         })
     }

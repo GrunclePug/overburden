@@ -249,7 +249,7 @@ impl Mine {
                 let turn = Page::ALL[(desk.page as usize + 1) % Page::ALL.len()];
                 if input.pressed(Act::Use) {
                     Some(match desk.page {
-                        Page::Sell if pod => Order::SellAll,
+                        Page::Sell if pod => Order::SellHold(None),
                         Page::Build if pod => Order::Build(desk.plan),
                         _ if lab => self.look_on(desk.plan),
                         _ if loader => Order::Close,
@@ -259,6 +259,8 @@ impl Mine {
                     self.trip(desk.station).map(|trip| Order::Go(trip.to()))
                 } else if input.pressed(Act::Other) && loader {
                     Some(Order::Twist)
+                } else if input.pressed(Act::Other) && pod && desk.page == Page::Sell {
+                    Some(Order::SellAll)
                 } else if input.pressed(Act::Other) {
                     let some = !pod || desk.page == Page::Store;
                     some.then_some(Order::TakeAll)
@@ -391,11 +393,15 @@ impl Mine {
                 (moved > 0).then_some(Noise::Move)
             }
             Order::Sell(item) => {
-                let sold = pod && self.sell(Some(item));
+                let sold = pod && self.sell(Some(item), false);
                 sold.then_some(Noise::Launch)
             }
-            Order::SellAll => {
-                let sold = pod && self.sell(None);
+            Order::SellHold(Some(item)) => {
+                let sold = pod && self.sell(Some(item), true);
+                sold.then_some(Noise::Launch)
+            }
+            Order::SellHold(None) | Order::SellAll => {
+                let sold = pod && self.sell(None, order != Order::SellAll);
                 if sold {
                     // Out of the way of the rocket.
                     self.base.desk = None;
@@ -454,7 +460,17 @@ impl Mine {
 
     /// What all of that sells for.
     pub fn price(&self) -> u64 {
-        let price = |(item, _)| self.worth(item).saturating_mul(self.surplus(item));
+        self.total(|item| self.surplus(item))
+    }
+
+    /// What everything in the hold sells for.
+    pub fn hold_price(&self) -> u64 {
+        self.total(|item| self.hold.count(item))
+    }
+
+    /// What so many of every item sell for.
+    fn total(&self, count: impl Fn(ItemId) -> u64) -> u64 {
+        let price = |(item, _)| self.worth(item).saturating_mul(count(item));
         self.items.iter().map(price).fold(0, u64::saturating_add)
     }
 
@@ -463,11 +479,17 @@ impl Mine {
         self.items.get(item).map_or(0, |item| item.kind.worth)
     }
 
-    /// Sells an item, or everything there is too much of.
-    fn sell(&mut self, item: Option<ItemId>) -> bool {
+    /// Sells an item, or everything: all that the `hold` has of it, or else what
+    /// there is too much of.
+    fn sell(&mut self, item: Option<ItemId>, hold: bool) -> bool {
         let all = self.items.iter().map(|(id, _)| id);
         let sold = all.filter(|&id| item.is_none_or(|item| item == id));
-        let sold: Vec<_> = sold.map(|id| (id, self.surplus(id))).collect();
+        let count = |id| match hold {
+            true if self.worth(id) == 0 => 0,
+            true => self.hold.count(id),
+            false => self.surplus(id),
+        };
+        let sold: Vec<_> = sold.map(|id| (id, count(id))).collect();
         let Some((hold, store)) = self.without(&sold) else {
             return false;
         };

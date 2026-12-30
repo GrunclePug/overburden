@@ -378,6 +378,8 @@ fn every_order_survives_the_input() {
         Order::TakeAll,
         Order::Sell(item),
         Order::SellAll,
+        Order::SellHold(None),
+        Order::SellHold(Some(item)),
         Order::Keep(item, Some(0)),
         Order::Keep(item, Some(100)),
         Order::Keep(item, None),
@@ -440,6 +442,44 @@ fn storage_sells_what_is_above_the_number_to_keep() {
     assert_eq!(count(&runner, "dirt"), 5);
     play(&mut runner, 2 * u64::from(FLIGHT), "[]");
     assert_eq!(runner.game.money, 250);
+}
+
+#[test]
+fn one_key_sells_the_hold_and_the_other_what_storage_has_too_much_of_as_well() {
+    let mut runner = at_the_pod();
+    let [copper, coal] = ["copper", "coal"].map(|name| item(&runner, name));
+    let has = |runner: &Runner, item| (runner.game.stored(item), runner.game.hold.count(item));
+    give(&mut runner, "copper", 90);
+    give(&mut runner, "coal", 30);
+    ask(&mut runner, Order::PutAll);
+    ask(&mut runner, Order::Keep(copper, Some(40)));
+    ask(&mut runner, Order::Keep(coal, Some(100)));
+    give(&mut runner, "copper", 10);
+    give(&mut runner, "coal", 5);
+    let game = &runner.game;
+    assert_eq!((game.hold_price(), game.price()), (10 * 4 + 5 * 2, 60 * 4));
+
+    // One item of the hold, and then the rest of it, whatever is to be kept.
+    let order = Order::SellHold(Some(coal));
+    assert_eq!(ask(&mut runner, order), [Noise::Launch]);
+    assert_eq!(
+        (has(&runner, coal), has(&runner, copper)),
+        ((30, 0), (90, 10))
+    );
+    assert_eq!(press(&mut runner, "Use"), [Noise::Launch]);
+    assert_eq!(has(&runner, copper), (90, 0), "storage keeps what it has");
+    assert_eq!(runner.game.hold_price(), 0);
+
+    press(&mut runner, "Use");
+    assert_eq!(press(&mut runner, "Use"), [Noise::Refuse], "it is empty");
+    give(&mut runner, "copper", 10);
+    assert_eq!(press(&mut runner, "Other"), [Noise::Launch]);
+    assert_eq!(
+        (has(&runner, coal), has(&runner, copper)),
+        ((30, 0), (40, 0))
+    );
+    play(&mut runner, 3 * u64::from(FLIGHT), "[]");
+    assert_eq!(runner.game.money, 5 * 2 + 10 * 4 + 60 * 4);
 }
 
 #[test]
