@@ -144,6 +144,9 @@ pub fn give(game: &Mine, goods: &Goods, item: ItemId) -> Option<Offer> {
     if pod && desk.page == Page::Build || have == 0 {
         return None;
     }
+    if station.machine == Machine::Lab {
+        return Some(tree::wants(game, goods, desk.plan, item));
+    }
     Some(if pod && desk.page == Page::Sell {
         if game.worth(item) > 0 {
             Ok((Order::Sell(item), format!("Sell {}", many(have))))
@@ -411,7 +414,6 @@ impl Windows {
             self.list = None;
             return;
         };
-        self.lab.1.tick(game);
         self.sure = self.sure.saturating_sub(1);
         self.age = self.age.saturating_add(1);
         self.before.1 = self.before.1.saturating_add(1);
@@ -427,8 +429,10 @@ impl Windows {
             self.before = (desk.page, u32::MAX);
             self.store = counts.map(Line::new).collect();
             self.winch.1.open(game, station);
+            self.lab.1.open(game);
         } else {
             self.winch.1.tick(game, station);
+            self.lab.1.tick(game);
             for (line, count) in self.store.iter_mut().zip(counts) {
                 line.follow(count, 0);
             }
@@ -490,7 +494,7 @@ impl Windows {
             Machine::Pod => place(canvas, POD, LEAST, hold),
             Machine::Furnace => place(canvas, FURNACE, FURNACE[1], hold),
             Machine::Winch => place(canvas, WINCH, LOW, hold),
-            Machine::Lab => place(canvas, tree::SIZE, LEAST, hold),
+            Machine::Lab => place(canvas, tree::SIZE, tree::LOW, hold),
             Machine::Rig => place(canvas, feeders::RIG, feeders::RIG[1], hold),
             Machine::Post => place(canvas, feeders::POST, feeders::POST[1], hold),
         })
@@ -570,7 +574,16 @@ impl Windows {
         if !pod {
             let pack = [x + w - 30 - esc, y + 6];
             match station.machine {
-                Machine::Lab => self.lab.1.draw(panel, sight, touch, rect),
+                Machine::Lab => {
+                    self.list = self.lab.1.draw(panel, sight, touch, rect, self.first);
+                    if spot.covers {
+                        // Between the title and the chip to pack up.
+                        let chip = panel.canvas().width(self.pack_text()) + 20;
+                        let title = panel.canvas().width(station.machine.label());
+                        let at = [pack[0] - chip, y + 12];
+                        Self::money(panel, goods, at, purse, x + 39 + title);
+                    }
+                }
                 Machine::Rig => {
                     let moves = (&*self.store, self.age);
                     self.feeders.rig(panel, sight, touch, rect, moves);
@@ -587,10 +600,7 @@ impl Windows {
         self.tabs(panel, goods, touch, [x, y, w]);
         // It has to be somewhere.
         if spot.covers && self.page != Page::Store {
-            let sum = goods.number(purse.shown());
-            let wide = panel.canvas().width(&sum);
-            Self::status(panel, rect, &sum, GOLD);
-            panel.sprite(goods.coin, x + w - 39 - esc - wide, y + 12);
+            Self::money(panel, goods, [x + w - 27 - esc, y + 12], purse, x);
         }
         match self.page {
             Page::Sell => self.sell(panel, sight, carried, touch, rect),
@@ -603,6 +613,16 @@ impl Windows {
     fn status(panel: &mut Panel<'_>, [x, y, w, _]: [i32; 4], text: &str, color: u32) {
         let esc = panel.canvas().width("Esc");
         panel.text_to(x + w - 27 - esc, y + 12, text, color);
+    }
+
+    /// The money, ending at `x`, unless it would begin before `least`.
+    fn money(panel: &mut Panel<'_>, goods: &Goods, [x, y]: [i32; 2], purse: &Purse, least: i32) {
+        let sum = goods.number(purse.shown());
+        let from = x - panel.canvas().width(&sum);
+        if from - 12 >= least {
+            panel.text(from, y, &sum, GOLD);
+            panel.sprite(goods.coin, from - 12, y);
+        }
     }
 
     /// The pod's pages, and the key that turns them.
@@ -1104,10 +1124,19 @@ impl Windows {
         Self::button(panel, touch, rect, Half::Right, text, order);
     }
 
+    /// What the chip that packs up a machine says.
+    fn pack_text(&self) -> &'static str {
+        if self.sure > 0 {
+            "Click again"
+        } else {
+            "Pack up"
+        }
+    }
+
     /// Packs up a machine on the second click, unless the robot is `aboard`.
     fn pack(&mut self, panel: &mut Panel<'_>, touch: &mut Touch, [x, y]: [i32; 2], aboard: bool) {
         let sure = self.sure > 0;
-        let text = if sure { "Click again" } else { "Pack up" };
+        let text = self.pack_text();
         let wide = panel.canvas().width(text) + 14;
         let near = touch.hand.over([x - wide, y, wide, 19]);
         panel.chip(x, y, text, sure, near);

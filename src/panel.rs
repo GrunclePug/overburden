@@ -441,39 +441,48 @@ impl<'a> Panel<'a> {
         self.canvas.tiled(turf, [x, y, w, 6], [x, 0], [1.0; 4]);
     }
 
-    /// Items on the ground they come from, let into the panel, with their
-    /// icons at [`places`].
-    pub fn rows(&mut self, x: i32, y: i32, w: i32, rows: &[Row], tall: i32) {
-        let groups = groups(rows, tall);
-        let full: i32 = groups.iter().map(|group| group.height).sum();
-        self.well(x, y, w, full, 0x100d16);
+    /// Layers of ground from the top down, each with its height and at `bright`
+    /// of its colour.
+    pub fn layers(&mut self, [x, y, w]: [i32; 3], layers: &[(Ground, i32, f32)]) {
+        let full: i32 = layers.iter().map(|&(_, height, _)| height).sum();
         let mut top = y;
-        for (i, group) in (0..).zip(&groups) {
-            let bright = if group.ground.turf { 0.72 } else { 0.58 };
-            let grain = 20 + i * 44;
-            self.ground([x, top, w, group.height], group.ground, grain, bright);
-            top += group.height;
+        for (i, &(ground, height, bright)) in (0..).zip(layers) {
+            self.ground([x, top, w, height], ground, 20 + i * 44, bright);
+            top += height;
         }
         // Each ground overhangs the next along a ragged line.
         let mut edge = y;
-        for (i, group) in (0..).zip(&groups).take(groups.len().max(1) - 1) {
-            edge += group.height;
-            let bright = if group.ground.turf { 0.72 } else { 0.58 };
+        let above = layers.len().max(1) - 1;
+        for (i, &(ground, height, bright)) in (0..).zip(layers).take(above) {
+            edge += height;
             for at in (0..w).step_by(4) {
                 let wide = 4.min(w - at);
                 let drop = (Noise::new(9).unit(at / 4, i) * 4.0) as i32;
                 let room = y + full - edge;
                 let below = drop.min(room);
-                let grain = 20 + i * 44 + group.height;
-                self.ground([x + at, edge, wide, below], group.ground, grain, bright);
+                let grain = 20 + i * 44 + height;
+                self.ground([x + at, edge, wide, below], ground, grain, bright);
                 if below < room {
-                    self.rect(x + at, edge + below - 1, wide, 1, group.ground.edge);
+                    self.rect(x + at, edge + below - 1, wide, 1, ground.edge);
                     for (down, alpha) in [(0, 0.47), (1, 0.27), (2, 0.12)] {
                         self.veil(x + at, edge + below + down, wide, 1, 0, alpha);
                     }
                 }
             }
         }
+    }
+
+    /// Items on the ground they come from, let into the panel, with their
+    /// icons at [`places`].
+    pub fn rows(&mut self, x: i32, y: i32, w: i32, rows: &[Row], tall: i32) {
+        let groups = groups(rows, tall);
+        let full: i32 = groups.iter().map(|group| group.height).sum();
+        self.well(x, y, w, full, 0x100d16);
+        let layers = groups.iter().map(|group| {
+            let bright = if group.ground.turf { 0.72 } else { 0.58 };
+            (group.ground, group.height, bright)
+        });
+        self.layers([x, y, w], &layers.collect::<Vec<_>>());
         if groups.first().is_some_and(|group| group.ground.turf) {
             self.turf(x, y, w);
         }

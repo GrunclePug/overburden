@@ -92,6 +92,11 @@ impl Cells {
 
 /// `text` in lines that fit into `width`.
 pub fn wrap(canvas: &Canvas<'_>, text: &str, width: i32) -> Vec<String> {
+    wrap_by(|line| canvas.width(line), text, width)
+}
+
+/// As [`wrap`], where `wide` says how wide a line is.
+pub fn wrap_by(wide: impl Fn(&str) -> i32, text: &str, width: i32) -> Vec<String> {
     let mut lines = vec![String::new()];
     for word in text.split(' ') {
         let line = lines.last_mut().expect("there is a line from the start");
@@ -100,13 +105,29 @@ pub fn wrap(canvas: &Canvas<'_>, text: &str, width: i32) -> Vec<String> {
         } else {
             format!("{line} {word}")
         };
-        if line.is_empty() || canvas.width(&longer) <= width {
+        if line.is_empty() || wide(&longer) <= width {
             *line = longer;
         } else {
             lines.push(word.to_owned());
         }
     }
     lines
+}
+
+/// As [`wrap_by`], but the last line isn't much shorter than the others, if
+/// that takes no more lines.
+pub fn wrap_even(wide: impl Fn(&str) -> i32, text: &str, width: i32) -> Vec<String> {
+    let mut best = wrap_by(&wide, text, width);
+    loop {
+        let most = best.iter().map(|line| wide(line)).max().unwrap_or(0);
+        let last = best.last().map_or(0, |line| wide(line));
+        let lines = wrap_by(&wide, text, most - 1);
+        let wider = lines.iter().any(|line| wide(line) >= most);
+        if 2 * last >= most || lines.len() > best.len() || wider {
+            return best;
+        }
+        best = lines;
+    }
 }
 
 impl Panel<'_> {
@@ -483,4 +504,27 @@ pub fn slide_from(x: i32) -> i32 {
 /// A share in whole percent.
 pub fn percent(share: f32) -> i32 {
     (share * 100.0).round() as i32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn no_word_is_left_alone_on_the_last_line() {
+        let wide = |line: &str| line.len() as i32;
+        for (text, width, want) in [
+            ("one line", 20, vec!["one line"]),
+            (
+                "the hold takes 800 kg.",
+                18,
+                vec!["the hold takes", "800 kg."],
+            ),
+            ("lack 26 bricks", 8, vec!["lack 26", "bricks"]),
+            ("extraordinary as is", 13, vec!["extraordinary", "as is"]),
+            ("", 10, vec![""]),
+        ] {
+            assert_eq!(wrap_even(wide, text, width), want);
+        }
+    }
 }
