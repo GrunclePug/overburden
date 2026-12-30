@@ -26,7 +26,7 @@ Overburden is a 2D mining game for Linux in the spirit of Terraria. A robot land
 * **Caves and light**: Daylight fades as you go down, so bring torches.
 * **Saved worlds**: The game saves when you pause, when you quit and every few minutes, and goes on where you left it.
 * **Settings**: Pause to change keys, sound, brightness, the zoom and the look of the panels, which come in timber, steel and robot shell.
-* **Map**: The pause menu shows how far your tunnels got and where the next layer begins.
+* **Map**: The pause menu shows how far your tunnels got, which nodes you found and where the next layer begins.
 * **Seeds**: The same seed always makes the same world.
 * **Recordings**: Record a game as text and play it back to exactly the same state, in a window or offscreen.
 * **Rules without a window**: The simulation is a library that builds and tests with no window, GPU or sound.
