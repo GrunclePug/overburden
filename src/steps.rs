@@ -46,6 +46,8 @@ pub enum Step {
     Lay,
     /// Cross one conveyor with another.
     Cross,
+    /// Dig only what is pointed at, under a furnace.
+    Precise,
     /// Place the block that is in hand.
     Stack,
     /// Place the loader that is in hand.
@@ -81,6 +83,8 @@ pub struct Known {
     pub loaded: bool,
     /// What a splitter does.
     pub split: bool,
+    /// How to dig only what is pointed at.
+    pub precise: bool,
 }
 
 /// How deep the robot has been, in tiles, when a winch is worth its price.
@@ -91,6 +95,9 @@ const DEEPER: i32 = 60;
 const CLOSE: f64 = 16.0;
 /// And how far from a node there is something to say about it.
 const SIGHT: f64 = 14.0;
+
+/// How close to a furnace the robot is told how to dig under it, in tiles.
+const BESIDE: f64 = 5.0;
 
 /// Whether a furnace is waiting for something that there is.
 fn hungry(index: usize, game: &Mine) -> bool {
@@ -160,6 +167,13 @@ fn node_near(game: &Mine) -> Option<usize> {
     nodes.position(near)
 }
 
+/// Whether the robot is right beside a furnace.
+fn by_machine(game: &Mine) -> bool {
+    let near = |station: &Station| station.middle().distance(game.body.pos) < BESIDE;
+    let mut stations = game.base.stations.iter();
+    stations.any(|station| station.machine == Machine::Furnace && near(station))
+}
+
 /// The next step, or `None` once there is nothing left to show.
 pub fn next(game: &Mine, known: Known) -> Option<Step> {
     if KIT[game.held].1 == Held::Charge && !known.blasted {
@@ -171,6 +185,10 @@ pub fn next(game: &Mine, known: Known) -> Option<Step> {
         Held::Block if !known.stacked => return Some(Step::Stack),
         Held::Machine(Machine::Loader) if !known.loaded => return Some(Step::Load),
         Held::Splitter if !known.split => return Some(Step::Split),
+        // Conveyors come up to machines from below.
+        Held::Tool(_) if known.laid && !known.precise && by_machine(game) => {
+            return Some(Step::Precise);
+        }
         _ => {}
     }
     if let Some(node) = node_near(game).filter(|_| !known.nodes) {
@@ -372,7 +390,11 @@ impl Step {
             Self::Lay => {
                 let (lay, turn) = (goods.key(Act::Dig)?, goods.key(Act::Other)?);
                 let lift = goods.key(Act::Torch)?;
-                format!("Hold {lay} and draw a line. {turn} turns a conveyor, {lift} takes it up.")
+                format!("{turn} sets the way it runs. Hold {lay} to draw it, from either end. {lift} takes it up.")
+            }
+            Self::Precise => {
+                let key = goods.key(Act::Precise)?;
+                format!("{key} switches to precise digging: only the block you point at")
             }
             Self::Cross => "Draw straight over a conveyor to cross it. They don't mix.".to_owned(),
             Self::Stack => {
@@ -422,6 +444,7 @@ mod tests {
         stacked: false,
         loaded: false,
         split: false,
+        precise: false,
     };
 
     /// Takes a machine in hand.

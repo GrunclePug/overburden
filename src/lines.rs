@@ -309,7 +309,12 @@ impl Lines {
         match KIT[game.held].1 {
             Held::Belt if !game.base.belts.has(spot) => {
                 frame.sprite(self.belt[usize::from(way.upright())], mid, tinted(tint));
-                frame.sprite(self.arrow[way as usize], mid, tinted(tint));
+                // The way it runs shows in the dark as well.
+                let arrow = Sprite {
+                    lit: 0.0,
+                    ..tinted([tint[0], tint[1], tint[2], 1.0])
+                };
+                frame.sprite(self.arrow[way as usize], mid, arrow);
             }
             Held::Splitter => frame.sprite(self.splitter, mid, tinted(tint)),
             Held::Machine(_) => {

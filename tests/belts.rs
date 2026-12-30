@@ -159,34 +159,142 @@ fn line(runner: &mut Runner, from: TilePos, long: i32, on: &[&str]) {
     }
 }
 
+/// Goes on with a drag to a tile, and presses this as well.
+fn draw(runner: &mut Runner, to: TilePos, act: Option<Act>) {
+    point(runner, to);
+    let bit = act.map_or(0, |act| 1 << act as u64);
+    let held = 1 << Act::Dig as u64 | bit;
+    tell(runner, &InputFrame::new(held, bit, [0, 0]));
+}
+
 #[test]
-fn a_drag_lays_belts_that_lead_to_each_other() {
+fn a_drag_keeps_the_way_that_is_set() {
+    for way in Way::ALL {
+        for back in [false, true] {
+            let mut runner = start();
+            give(&mut runner, "belt", 20);
+            hold(&mut runner, Held::Belt);
+            runner.game.base.way = way;
+            let from = sky(&runner);
+            let step = if back { way.back() } else { way }.step();
+            let at = |n: i32| from.offset(step.0 * n, step.1 * n);
+            let aside = at(4).offset(step.1 * 2, step.0 * 2);
+            let noises = drag(&mut runner, Act::Dig, &[from, at(2), aside]);
+            assert!(noises.contains(&Noise::Place) && !noises.contains(&Noise::Refuse));
+            for n in 0..=4 {
+                assert_eq!(ways(&runner, at(n)), [way], "{n} {back}");
+            }
+            assert_eq!(runner.game.base.belts.len(), 5, "and none aside");
+            assert_eq!(count(&runner, "belt"), 15);
+            assert_eq!(runner.game.base.way, way);
+
+            // Going back takes up what was too much.
+            let line = from.offset(-6, -4);
+            let at = |n: i32| line.offset(step.0 * n, step.1 * n);
+            drag(&mut runner, Act::Dig, &[line, at(3), at(1)]);
+            assert_eq!(count(&runner, "belt"), 13);
+            assert_eq!(ways(&runner, at(1)), [way]);
+            assert!(!runner.game.base.belts.has(at(2)));
+        }
+    }
+}
+
+#[test]
+fn a_key_turns_a_corner_in_a_drag() {
+    // From the start or from the end, and up or down from there.
+    for (back, y) in [(false, 3), (false, -3), (true, 3), (true, -3)] {
+        let mut runner = start();
+        give(&mut runner, "belt", 20);
+        hold(&mut runner, Held::Belt);
+        let from = sky(&runner);
+        let corner = from.offset(if back { -4 } else { 4 }, 0);
+        let end = corner.offset(0, y);
+        let bit = 1 << Act::Dig as u64;
+        point(&mut runner, from);
+        tell(&mut runner, &InputFrame::new(bit, bit, [0, 0]));
+        draw(&mut runner, corner, None);
+        assert!(!runner.game.strays());
+        draw(&mut runner, end, None);
+        assert!(runner.game.strays());
+        assert_eq!(runner.game.base.belts.len(), 5);
+        draw(&mut runner, end, Some(Act::Other));
+        assert_eq!(runner.game.base.belts.len(), 8);
+        let line = runner.game.base.belts.line(corner);
+        let ends = if back { [end, from] } else { [from, end] };
+        assert_eq!([line[0], line[7]], ends, "it is one line {back} {y}");
+
+        // Back around the corner it is what it was before.
+        draw(&mut runner, from.offset(if back { -2 } else { 2 }, 0), None);
+        assert_eq!(runner.game.base.belts.len(), 3);
+        assert_eq!(runner.game.base.way, Way::Right);
+        draw(&mut runner, corner, None);
+        assert_eq!(ways(&runner, corner), [Way::Right]);
+
+        // The key before the pointer moves on does the same.
+        draw(&mut runner, corner, Some(Act::Other));
+        draw(&mut runner, end, None);
+        assert_eq!(runner.game.base.belts.line(corner), line);
+        assert_eq!(count(&runner, "belt"), 12);
+    }
+}
+
+#[test]
+fn a_drag_turns_belts_around_that_run_against_it() {
     let mut runner = start();
     give(&mut runner, "belt", 20);
     hold(&mut runner, Held::Belt);
     let from = sky(&runner);
-    let noises = drag(
-        &mut runner,
-        Act::Dig,
-        &[from, from.offset(4, 0), from.offset(4, 3)],
-    );
-    assert!(noises.contains(&Noise::Place) && !noises.contains(&Noise::Refuse));
-    for x in 0..4 {
-        assert_eq!(ways(&runner, from.offset(x, 0)), [Way::Right], "{x}");
+    line(&mut runner, from, 5, &["coal"]);
+    runner.game.base.way = Way::Left;
+    let bit = 1 << Act::Dig as u64;
+    point(&mut runner, from);
+    tell(&mut runner, &InputFrame::new(bit, bit, [0, 0]));
+    draw(&mut runner, from.offset(6, 0), None);
+    for x in 0..7 {
+        assert_eq!(ways(&runner, from.offset(x, 0)), [Way::Left], "{x}");
     }
-    for y in 0..=3 {
-        assert_eq!(ways(&runner, from.offset(4, y)), [Way::Down], "{y}");
-    }
-    assert_eq!(count(&runner, "belt"), 12);
-    assert_eq!(runner.game.base.way, Way::Down, "the next one goes on");
+    assert_eq!(count(&runner, "belt"), 18);
+    // Going back, they run as they did.
+    draw(&mut runner, from.offset(1, 0), None);
+    let now: Vec<_> = (0..5)
+        .flat_map(|x| ways(&runner, from.offset(x, 0)))
+        .collect();
+    let [left, right] = [Way::Left, Way::Right];
+    assert_eq!(now, [left, left, right, right, right]);
+    assert_eq!(count(&runner, "belt"), 20);
+}
 
-    // Going back takes up what was too much.
-    let start = from.offset(-6, -1);
-    let back = [start, start.offset(3, 0), start.offset(1, 0)];
-    drag(&mut runner, Act::Dig, &back);
-    assert_eq!(count(&runner, "belt"), 10);
-    assert_eq!(ways(&runner, start.offset(1, 0)), [Way::Right]);
-    assert!(!runner.game.base.belts.has(start.offset(2, 0)));
+#[test]
+fn a_key_turns_a_whole_line_around() {
+    let mut runner = start();
+    let from = sky(&runner);
+    line(&mut runner, from, 5, &["coal"]);
+    for y in 0..3 {
+        runner.game.base.belts.lay(from.offset(5, y), Way::Down);
+    }
+    // With a tool in hand, and with a conveyor, whose way it takes on.
+    for held in [KIT[0].1, Held::Belt] {
+        give(&mut runner, "belt", 1);
+        hold(&mut runner, held);
+        point(&mut runner, from.offset(2, 0));
+        step(&mut runner, Some(Act::Other));
+        step(&mut runner, None);
+        let back = held != Held::Belt;
+        let [level, upright] = if back {
+            [Way::Left, Way::Up]
+        } else {
+            [Way::Right, Way::Down]
+        };
+        for x in 0..5 {
+            assert_eq!(ways(&runner, from.offset(x, 0)), [level], "{x}");
+        }
+        for y in 1..3 {
+            assert_eq!(ways(&runner, from.offset(5, y)), [upright], "{y}");
+        }
+        assert_eq!(runner.game.base.way, Way::Right);
+    }
+    let rides = runner.game.base.belts.iter();
+    assert_eq!(rides.filter(|(_, lane)| lane.ride.is_some()).count(), 3);
 }
 
 #[test]
@@ -194,7 +302,6 @@ fn a_drag_from_a_machine_to_another_joins_them() {
     let mut runner = start();
     give(&mut runner, "belt", 20);
     hold(&mut runner, Held::Belt);
-    runner.game.base.way = Way::Down;
     let from = sky(&runner).offset(-4, 0);
     put(&mut runner, Machine::Furnace, from);
     put(&mut runner, Machine::Furnace, from.offset(8, 0));
@@ -207,7 +314,13 @@ fn a_drag_from_a_machine_to_another_joins_them() {
     assert_eq!(runner.game.base.belts.len(), 5);
 
     // From above it turns into the machine at the end.
-    let over = [from.offset(3, -2), from.offset(9, -2), from.offset(9, 1)];
+    drag(
+        &mut runner,
+        Act::Dig,
+        &[from.offset(3, -2), from.offset(9, -2)],
+    );
+    runner.game.base.way = Way::Down;
+    let over = [from.offset(9, -2), from.offset(9, 1)];
     drag(&mut runner, Act::Dig, &over);
     assert_eq!(ways(&runner, from.offset(8, -2)), [Way::Right]);
     assert_eq!(ways(&runner, from.offset(9, -2)), [Way::Down]);
@@ -222,6 +335,7 @@ fn a_drag_joins_a_belt_from_the_side_or_crosses_it() {
     let from = sky(&runner);
     line(&mut runner, from, 7, &[]);
 
+    runner.game.base.way = Way::Down;
     let side = from.offset(1, -3);
     drag(&mut runner, Act::Dig, &[side, from.offset(1, 0)]);
     assert_eq!(ways(&runner, from.offset(1, -1)), [Way::Down]);
@@ -229,13 +343,18 @@ fn a_drag_joins_a_belt_from_the_side_or_crosses_it() {
     assert_eq!(count(&runner, "belt"), 17);
 
     // On from there it goes along with the line, and doesn't change it.
-    let along = [from.offset(3, -1), from.offset(3, 0), from.offset(5, 0)];
-    drag(&mut runner, Act::Dig, &along);
+    let bit = 1 << Act::Dig as u64;
+    point(&mut runner, from.offset(3, -1));
+    tell(&mut runner, &InputFrame::new(bit, bit, [0, 0]));
+    draw(&mut runner, from.offset(3, 0), None);
+    draw(&mut runner, from.offset(5, 0), Some(Act::Other));
+    step(&mut runner, None);
     for x in 0..7 {
         assert_eq!(ways(&runner, from.offset(x, 0)), [Way::Right], "{x}");
     }
     assert_eq!(count(&runner, "belt"), 16);
 
+    runner.game.base.way = Way::Down;
     drag(
         &mut runner,
         Act::Dig,
@@ -246,6 +365,7 @@ fn a_drag_joins_a_belt_from_the_side_or_crosses_it() {
 
     // The end of a line goes on wherever a drag leads it.
     let end = from.offset(6, 2);
+    runner.game.base.way = Way::Left;
     drag(&mut runner, Act::Dig, &[end, end.offset(-2, 0)]);
     assert_eq!(ways(&runner, end), [Way::Left]);
 }
@@ -260,6 +380,7 @@ fn a_shaky_hand_still_crosses_a_belt() {
     let up = |x, y| from.offset(x, y);
 
     // Up from below, along the other belt for two tiles, and on up.
+    runner.game.base.way = Way::Up;
     let over = [up(2, 3), up(2, 0), up(4, 0)];
     let bit = 1 << Act::Dig as u64;
     for (tick, &at) in over.iter().enumerate() {
@@ -278,38 +399,14 @@ fn a_shaky_hand_still_crosses_a_belt() {
         [Way::Right, Way::Up],
         "straight on"
     );
-    assert_eq!(ways(&runner, up(4, -2)), [Way::Up]);
+    assert_eq!(ways(&runner, up(2, -2)), [Way::Up]);
     let laid = 40 - count(&runner, "belt");
 
     // Back to the other belt, and it doesn't cross any more.
     point(&mut runner, up(2, 0));
     tell(&mut runner, &InputFrame::new(bit, 0, [0, 0]));
     assert_eq!(ways(&runner, up(2, 0)), [Way::Right]);
-    assert_eq!((laid, count(&runner, "belt")), (8, 37));
-
-    // A little off the line is still on it, and a tile off it isn't.
-    for (off, bends) in [(0.75, false), (0.95, true)] {
-        let start = up(1, -4);
-        drag(&mut runner, Act::Dig, &[start]);
-        let to = start.offset(4, 0).center() - runner.game.body.pos;
-        point(&mut runner, start);
-        tell(&mut runner, &InputFrame::new(bit, bit, [0, 0]));
-        for across in [0.0, off] {
-            runner.game.aim = Aim::from_offset(to + oxel_tiles::glam::DVec2::new(0.0, across));
-            tell(&mut runner, &InputFrame::new(bit, 0, [0, 0]));
-        }
-        assert_eq!(
-            runner.game.base.belts.has(start.offset(4, 1)),
-            bends,
-            "{off}"
-        );
-        step(&mut runner, None);
-        for x in 0..5 {
-            for y in 0..2 {
-                runner.game.base.belts.take_up(start.offset(x, y));
-            }
-        }
-    }
+    assert_eq!((laid, count(&runner, "belt")), (6, 37));
 }
 
 #[test]
@@ -346,6 +443,7 @@ fn a_line_crosses_right_behind_a_loader_and_not_at_a_corner() {
 
     // Going against what comes round a corner would cut that off.
     let corner = at.offset(0, -3);
+    runner.game.base.way = Way::Down;
     drag(
         &mut runner,
         Act::Dig,

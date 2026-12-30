@@ -133,6 +133,9 @@ pub enum Act {
     Ninth,
     /// Take the tenth.
     Tenth,
+    /// Dig only what is under the pointer, or whatever is in the way there again:
+    /// see [`Base::precise`].
+    Precise,
 }
 
 /// What takes the things in [`Mine::bar`], from the left.
@@ -174,6 +177,7 @@ impl Action for Act {
         Self::Eighth,
         Self::Ninth,
         Self::Tenth,
+        Self::Precise,
     ];
 
     fn index(self) -> u32 {
@@ -545,6 +549,25 @@ impl Mine {
         next.or(first)
     }
 
+    /// The tile under the pointer that a tool digs alone, if that is what the
+    /// player wants and the robot reaches it. What is before it doesn't matter.
+    pub fn precise_spot(&self) -> Option<TilePos> {
+        let tool = matches!(KIT[self.held].1, Held::Tool(_));
+        self.pointed().filter(|_| tool && self.base.precise)
+    }
+
+    /// The tile that the tool in hand works on.
+    fn aim_tool(&self) -> Option<TilePos> {
+        if !self.base.precise {
+            return self.reach();
+        }
+        let there = |pos: &TilePos| {
+            let cell = self.grid.get(*pos);
+            cell.is_some_and(|cell| cell.front != Kind::AIR)
+        };
+        self.precise_spot().filter(there)
+    }
+
     fn dig(&mut self, tool: Tool, tick: u64) {
         let Some(pos) = self.target else {
             return;
@@ -737,6 +760,10 @@ impl Game for Mine {
             // dig up what they built.
             self.held = (0..TOOLS).rev().find(|&i| self.owns(i)).unwrap_or(0);
         }
+        if input.pressed(Act::Precise) {
+            self.base.precise = !self.base.precise;
+            self.say(Noise::Move, self.body.pos, Kind::AIR);
+        }
         self.drive(input);
         self.left = self.aim.x < 0;
         self.deepest = self.deepest.max(self.depth());
@@ -747,7 +774,7 @@ impl Game for Mine {
         match KIT[self.held].1 {
             Held::Tool(_) if busy => {}
             Held::Tool(tool) => {
-                self.target = self.reach();
+                self.target = self.aim_tool();
                 self.digging = input.held(Act::Dig) && self.target.is_some();
                 if self.digging {
                     self.dig(tool, sim.tick.0);

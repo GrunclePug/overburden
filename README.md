@@ -15,11 +15,12 @@ Overburden is a 2D mining game for Linux in the spirit of Terraria. A robot land
 * **Storage**: The pod keeps any amount of anything. Whatever you build, study or fill takes from your hold first and then from storage, wherever you are.
 * **Furnaces**: Burn coal to turn ore into bars, which are worth more, and dirt into bricks. Build as many as you like, anywhere there is level ground, and lock one to a single ore if you want.
 * **Tools**: Keep the pickaxe for careful work, and build a drill and then a laser to go fast. Hard rock needs a better tool.
+* **Smart or precise digging**: Dig whatever is in the way towards the pointer, or switch to only the block right under it.
 * **Elevators**: Build a winch over a shaft you dug and ride its car up and down. Open the winch and put in bars to make it go deeper.
 * **Research**: Build a research station and pick your way down a tree with four branches: robot, power, machines and processing. Each row takes money, things you made and pieces of a deeper layer.
 * **Nodes and auto drills**: The richest veins grow around a node, which never runs out. Put an auto drill on it with some coal, and it brings up ore while you do something else.
 * **Building**: Click dirt, stone, bricks or ore in your hold and place it as blocks. Machines stand on their edges, so you can dig out the middle and feed them from below.
-* **Conveyors**: Draw a line with the mouse and it carries things up, down and sideways without any power. Draw straight over another line to cross it, and the two don't mix. Whatever it ends at takes what it can use, and an auto drill drops its ore on a conveyor that leads away.
+* **Conveyors**: Set which way it runs, draw a line from either end, and it carries things up, down and sideways without any power. Draw straight over another line to cross it, and the two don't mix. Whatever it ends at takes what it can use, and an auto drill drops its ore on a conveyor that leads away.
 * **Loaders and splitters**: Loaders lift things between conveyors, machines and storage, so one line of coal can feed a row of furnaces. A splitter shares a conveyor out over several, or joins several into one.
 * **Charging posts**: Burn coal underground to charge the battery far from the pod.
 * **Blasting charges**: Place one, light it and get away. It breaks everything within a few tiles.
@@ -79,7 +80,8 @@ An installed game starts with `overburden`.
 | 4 or the wheel | Take blocks to build with: dirt, or what you last clicked in the hold |
 | 5 to 0 or the wheel | Take what else there is to put down: blasting charges, conveyors and machines, as the toolbar shows them |
 | E | Open the pod or a machine, then the orange button. In a shaft, call the elevator |
-| R | The blue button in a window. Outside, turn the conveyor or loader you point at or have in hand |
+| Ctrl | Switch between smart digging and precise digging, which takes only the block under the pointer |
+| R | The blue button in a window. Outside, turn around the line of conveyors you point at, or turn a loader or what is in hand. While you draw a line, turn a corner |
 | Tab | The pod's next page |
 | X | Dump all the dirt you carry |
 | -, = | Zoom |

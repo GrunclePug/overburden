@@ -52,9 +52,10 @@ const TIP: [u32; 2] = [40 * 60, 100 * 60];
 const TURN: u32 = 9 * 60;
 /// How long the one about nodes shows, and how much of it is enough.
 const NODES: [u32; 2] = [12 * 60, 4 * 60];
-/// How long the one about crossings shows.
+/// How long the ones about crossings and precise digging show.
 const CROSSED: u32 = 20 * 60;
-/// Ticks that a drag has to stop on another conveyor to say what it can do there.
+/// Ticks that a drag has to stop on another conveyor, or off its line, to say what
+/// it can do there.
 const STOPS: u32 = 12;
 /// How many blocks the player has placed once they know how to.
 const WALL: u32 = 6;
@@ -271,11 +272,17 @@ pub struct Board {
     near: Option<(Near, u32)>,
     /// The node that the player points at, and ticks since then.
     node: Option<(usize, u32)>,
-    /// Ticks that the tip about nodes has shown, and that about crossings.
+    /// Ticks that the tip about nodes has shown, those about crossings and precise
+    /// digging.
     noded: u32,
     crossed: u32,
-    /// Ticks that a drag has stopped on another conveyor.
+    aimed: u32,
+    /// Ticks that a drag has stopped on another conveyor, and that the pointer has
+    /// been off its line.
     joins: u32,
+    strays: u32,
+    /// How the robot digs, and whether that changed after what is in hand did.
+    precise: (bool, bool),
     /// Blocks placed.
     stacked: u32,
     /// What to do next, and ticks since that came up.
@@ -323,7 +330,10 @@ impl Board {
             node: None,
             noded: 0,
             crossed: 0,
+            aimed: 0,
             joins: 0,
+            strays: 0,
+            precise: (game.base.precise, false),
             stacked: 0,
             aboard: 0,
             out: if game.landing() { 0 } else { u32::MAX },
@@ -372,6 +382,9 @@ impl Board {
         self.crossed += u32::from(self.step.0 == Some(Step::Cross));
         self.known.crossed |= self.crossed >= CROSSED;
         self.joins = if game.joins() { self.joins + 1 } else { 0 };
+        self.strays = if game.strays() { self.strays + 1 } else { 0 };
+        self.aimed += u32::from(self.step.0 == Some(Step::Precise));
+        self.known.precise |= game.base.precise || self.aimed >= CROSSED;
         self.known.stacked |= self.stacked >= WALL;
         self.known.split |= belts.iter().any(|(_, lane)| lane.splits);
         let loader = |station: &Station| station.machine == Machine::Loader;
@@ -399,8 +412,15 @@ impl Board {
         };
         self.held = match self.held {
             (held, ticks) if held == game.held => (held, ticks.saturating_add(1)),
-            _ => (game.held, 0),
+            _ => {
+                self.precise.1 = false;
+                (game.held, 0)
+            }
         };
+        if self.precise.0 != game.base.precise {
+            self.precise = (game.base.precise, true);
+            self.held.1 = 0;
+        }
         let bar = game.bar();
         for (index, place) in self.places.iter_mut().enumerate() {
             place.follow(bar.contains(&index), game.stock(index).unwrap_or(0));
@@ -933,6 +953,8 @@ impl Board {
             panel.slot(left, y + 9, &slot);
             if game.held == i && ticks < NAMED && calm {
                 let name = match KIT[i] {
+                    _ if self.precise == (true, true) => "Precise digging".to_owned(),
+                    _ if self.precise == (false, true) => "Smart digging".to_owned(),
                     (name, Held::Charge | Held::Belt) => {
                         format!("{name} ×{}", self.goods.number(place.stock))
                     }
@@ -970,6 +992,11 @@ impl Board {
                     let text = "Let go to join it, or go straight on to cross it";
                     (Some(text.to_owned()), GOLD)
                 }
+                None if self.strays > STOPS
+                    && let Some(key) = self.goods.key(Act::Other) =>
+                {
+                    (Some(format!("{key} turns a corner here")), GOLD)
+                }
                 None => (self.tip(game).filter(|_| tips), CREAM),
             };
             // Beside a long hold it takes more lines.
@@ -998,7 +1025,9 @@ impl Board {
         // What only shows once goes first.
         let once = matches!(
             self.step.0,
-            Some(Step::Node(_) | Step::Blast | Step::Lay | Step::Load | Step::Split)
+            Some(
+                Step::Node(_) | Step::Blast | Step::Lay | Step::Load | Step::Split | Step::Precise
+            )
         );
         let deep = self.moved < LEARNT && game.depth() > 5 && !rides && !once;
         if deep && (step.is_none() || (self.tick / TURN).is_multiple_of(2)) {

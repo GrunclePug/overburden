@@ -55,6 +55,8 @@ const BINDINGS: &[(Input, Act)] = &[
     (Input::Key(KeyCode::KeyE), Act::Use),
     (Input::Key(KeyCode::KeyR), Act::Other),
     (Input::Key(KeyCode::Tab), Act::Page),
+    (Input::Key(KeyCode::ControlLeft), Act::Precise),
+    (Input::Key(KeyCode::ControlRight), Act::Precise),
     (Input::Wheel(false), Act::Next),
     (Input::Wheel(true), Act::Back),
 ];

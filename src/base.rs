@@ -257,6 +257,9 @@ pub struct Base {
     pub way: Way,
     /// The item that is placed as blocks, unless it is dirt.
     pub block: Option<ItemId>,
+    /// Whether a tool digs only the tile under the pointer. Otherwise it finds
+    /// what is in the way there.
+    pub precise: bool,
 }
 
 impl Base {

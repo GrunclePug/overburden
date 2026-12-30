@@ -27,8 +27,6 @@ pub(crate) const SPAN: f64 = 16.0;
 const FEW: [u64; 2] = [10, 20];
 /// The most tiles that a drag goes on in a tick.
 const FAST: usize = 40;
-/// How far off its line a drag may stray before it turns, in tiles.
-const STRAY: f64 = 0.8;
 
 /// What the button that is held down is up to.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -52,8 +50,13 @@ pub(crate) struct Laid {
     pos: TilePos,
     /// The way that the drag came here. It began here if there is none.
     from: Option<Way>,
+    /// The way that the conveyor ran when it did. It is the other way round if the
+    /// drag goes from the end to the start.
+    way: Way,
     /// Whether it laid a belt here.
     new: bool,
+    /// The way that a belt ran that was here, if the drag turned it.
+    was: Option<Way>,
 }
 
 impl Station {
@@ -183,7 +186,16 @@ impl Mine {
             Held::Belt | Held::Splitter | Held::Machine(Machine::Loader)
         );
         if input.pressed(Act::Other) && self.base.desk.is_none() {
-            self.turn(parts);
+            match std::mem::take(&mut self.stroke) {
+                Stroke::Lay(mut path) => {
+                    self.corner(&mut path);
+                    self.stroke = Stroke::Lay(path);
+                }
+                other => {
+                    self.stroke = other;
+                    self.turn(parts);
+                }
+            }
         }
         let main = input.held(Act::Dig);
         let clears = parts && input.held(Act::Torch);
@@ -223,17 +235,22 @@ impl Mine {
         self.base.stations[station].covers(pos)
     }
 
-    /// Turns what the player points at, or else what is in hand.
+    /// Turns what the player points at, or else what is in hand. A line of
+    /// conveyors turns around as a whole.
     fn turn(&mut self, parts: bool) {
         let pos = self.touched();
-        let lane = pos.and_then(|pos| Some((pos, self.alone(pos).filter(|l| !l.splits)?.way)));
+        let line = pos.map_or(0, |pos| self.base.belts.line(pos).len());
         let way = if let Some(loader) = self.loader() {
             let station = &mut self.base.stations[loader];
             station.way = station.way.turned();
             station.way
-        } else if let Some((pos, way)) = lane {
-            self.base.belts.turn(pos, way.turned());
-            way.turned()
+        } else if let Some(pos) = pos.filter(|_| line > 0) {
+            if line > 1 {
+                self.base.belts.reverse(pos);
+            } else if let Some(way) = self.alone(pos).map(|lane| lane.way) {
+                self.base.belts.turn(pos, way.turned());
+            }
+            self.alone(pos).map_or(self.base.way, |lane| lane.way)
         } else if parts {
             self.base.way.turned()
         } else {
@@ -241,6 +258,26 @@ impl Mine {
         };
         if parts {
             self.base.way = way;
+        }
+        self.say(Noise::Move, self.body.pos, Kind::AIR);
+    }
+
+    /// Turns a corner in the middle of a drag, to the side that the pointer goes
+    /// to next.
+    fn corner(&mut self, path: &mut [Laid]) {
+        let Some(last) = path.last_mut() else {
+            return;
+        };
+        let way = self.base.way;
+        self.base.way = match last.from {
+            Some(from) if from.upright() != way.upright() => way.back(),
+            _ => way.turned(),
+        };
+        if last.from.is_none() {
+            last.way = self.base.way;
+        }
+        if last.new && last.from.is_none_or(|from| from == last.way) {
+            self.base.belts.turn(last.pos, self.base.way);
         }
         self.say(Noise::Move, self.body.pos, Kind::AIR);
     }
@@ -262,108 +299,123 @@ impl Mine {
             self.base.belts.lay(pos, self.base.way);
             self.say(Noise::Place, pos.center(), Kind::AIR);
         }
-        let from = None;
-        self.stroke = Stroke::Lay(vec![Laid { pos, from, new }]);
+        self.stroke = Stroke::Lay(vec![Laid {
+            pos,
+            from: None,
+            way: self.base.way,
+            new,
+            was: None,
+        }]);
     }
 
-    /// The tile that a drag goes to from its last one. An unsteady hand doesn't
-    /// bend a line: it goes on straight until the pointer is well off it.
-    fn steady(&self, last: Laid) -> TilePos {
-        let to = self.body.pos + self.aim.offset().clamp_length_max(SPAN);
-        let (tile, off) = (TilePos::at(to), to - last.pos.center());
-        match last.from {
-            Some(way) if way.upright() && off.x.abs() < STRAY => TilePos {
-                x: last.pos.x,
-                ..tile
-            },
-            Some(way) if !way.upright() && off.y.abs() < STRAY => TilePos {
-                y: last.pos.y,
-                ..tile
-            },
-            _ => tile,
+    /// The tile that a drag goes to from its last one. The way that is set says
+    /// whether the line is level or upright, so it is the one next to the pointer.
+    fn along(&self, last: TilePos) -> TilePos {
+        let to = self.aimed();
+        if self.base.way.upright() {
+            TilePos { x: last.x, ..to }
+        } else {
+            TilePos { y: last.y, ..to }
         }
     }
 
-    /// The way that a drag came over a belt that was there before and runs across
-    /// it. It either ends here and joins that one, or goes on straight.
-    fn over(&self, last: Laid) -> Option<Way> {
-        let from = last.from.filter(|_| !last.new)?;
-        let across = |lane: &Lane<ItemId>| !lane.splits && lane.way.upright() != from.upright();
-        self.alone(last.pos).is_some_and(across).then_some(from)
+    /// Whether a drag came over a belt that was there before and runs across it. It
+    /// either ends here and joins that one, or goes on straight.
+    fn over(&self, last: Laid) -> bool {
+        let across = |from: Way| {
+            let mut lane = self.alone(last.pos).filter(|lane| !lane.splits).into_iter();
+            lane.any(|lane| lane.way.upright() != from.upright())
+        };
+        !last.new && last.from.is_some_and(across)
     }
 
     /// Whether the player draws a conveyor that would join another one if it ended
     /// now.
     pub fn joins(&self) -> bool {
         match &self.stroke {
-            Stroke::Lay(path) => path.last().is_some_and(|&last| self.over(last).is_some()),
+            Stroke::Lay(path) => path
+                .last()
+                .is_some_and(|&last| last.from == Some(last.way) && self.over(last)),
             _ => false,
+        }
+    }
+
+    /// Whether the pointer is well off the line that the player draws, which only
+    /// goes on along the way that is set.
+    pub fn strays(&self) -> bool {
+        let Stroke::Lay(path) = &self.stroke else {
+            return false;
+        };
+        path.last().is_some_and(|last| {
+            let (to, on) = (self.aimed(), self.along(last.pos));
+            to.x.abs_diff(on.x) + to.y.abs_diff(on.y) > 1
+        })
+    }
+
+    /// Takes up what a drag laid after the tile that the pointer went back to.
+    fn go_back(&mut self, path: &mut Vec<Laid>) {
+        let Some(&last) = path.last() else {
+            return;
+        };
+        let find = |to: TilePos| path.iter().position(|laid| laid.pos == to);
+        let to = find(self.aimed()).or_else(|| find(self.along(last.pos)));
+        let Some(at) = to.filter(|&at| at + 1 < path.len()) else {
+            return;
+        };
+        self.base.way = path[at + 1].way;
+        for laid in path.drain(at + 1..).rev() {
+            self.undo(laid);
+        }
+        if let Some(last) = path.last_mut()
+            && last.new
+            && self.base.belts.lanes(last.pos).count() > 1
+        {
+            // It doesn't cross here any more.
+            self.undo(*last);
+            last.new = false;
         }
     }
 
     /// Goes on with a drag, up to the pointer.
     fn lay(&mut self, mut path: Vec<Laid>) {
-        let to = path.last().map(|&last| self.steady(last));
-        if let Some(at) = path.iter().position(|laid| Some(laid.pos) == to) {
-            // Going back takes up what came after.
-            let after: Vec<_> = path.drain(at + 1..).rev().collect();
-            let back = !after.is_empty();
-            for laid in after {
-                self.undo(laid);
-            }
-            if let Some(last) = path.last_mut()
-                && back
-                && last.new
-                && self.base.belts.lanes(last.pos).count() > 1
-            {
-                // It doesn't cross here any more.
-                self.undo(*last);
-                last.new = false;
-            }
-        }
+        self.go_back(&mut path);
         for _ in 0..FAST {
             let Some(&last) = path.last() else {
                 break;
             };
-            let to = self.steady(last);
-            if last.pos == to {
-                break;
-            }
-            let here = on(&self.base.stations, last.pos);
-            let goal = on(&self.base.stations, to);
-            let mut ways = towards(last.pos, to);
-            if let Some(from) = self.over(last) {
-                // Only straight on, and not against one that comes from there.
-                let mut ahead = self.base.belts.lanes(from.after(last.pos));
-                if ahead.any(|lane| lane.way == from.back()) {
-                    break;
-                }
-                ways = [ways.into_iter().flatten().find(|&way| way == from), None];
-            }
-            let way = ways.into_iter().flatten().find(|way| {
-                let next = way.after(last.pos);
-                let machine = on(&self.base.stations, next);
-                // Out of a machine that it began at, and into the one it goes to.
-                self.base.belts.has(next)
-                    || self.is_clear(next)
-                    || machine.is_some() && (machine == here || machine == goal)
-            });
-            let Some(way) = way else {
+            let to = self.along(last.pos);
+            let Some(step) = towards(last.pos, to)[0] else {
                 break;
             };
-            if !self.lead(path.last_mut(), way) {
+            if let Some(from) = last.from.filter(|from| from.upright() != step.upright()) {
+                // Around a corner it goes on running the way that it did: along with
+                // the drag, or against it.
+                self.base.way = if from == last.way { step } else { step.back() };
+            }
+            let way = self.base.way;
+            let pos = step.after(last.pos);
+            let against = |lane: &Lane<ItemId>| lane.way == way.back();
+            if last.from == Some(step) && self.over(last) && self.base.belts.lanes(pos).any(against)
+            {
+                // What comes from there would be cut off.
+                break;
+            }
+            let [here, goal, next] = [last.pos, to, pos].map(|pos| on(&self.base.stations, pos));
+            // Out of a machine that it began at, and into the one it goes to.
+            let into = next.is_some() && (next == here || next == goal);
+            if !self.base.belts.has(pos) && !self.is_clear(pos) && !into {
+                break;
+            }
+            if !self.lead(path.last_mut(), step) {
                 self.stroke = Stroke::Spent;
                 self.say(Noise::Refuse, self.body.pos, Kind::AIR);
                 return;
             }
-            let pos = way.after(last.pos);
-            let machine = on(&self.base.stations, pos).is_some();
-            if machine && here.is_none() {
+            if next.is_some() && here.is_none() {
                 // It ends here.
-                self.base.way = way;
                 break;
             }
-            let new = !machine && !self.base.belts.has(pos);
+            let new = next.is_none() && !self.base.belts.has(pos);
             if new {
                 if self.hold.take(self.belt, 1).is_err() {
                     self.stroke = Stroke::Spent;
@@ -373,28 +425,45 @@ impl Mine {
                 self.base.belts.lay(pos, way);
                 self.say(Noise::Place, pos.center(), Kind::AIR);
             }
-            self.base.way = way;
-            let from = Some(way);
-            path.push(Laid { pos, from, new });
+            path.push(Laid {
+                pos,
+                from: Some(step),
+                way,
+                new,
+                was: self.set(pos),
+            });
         }
         self.stroke = Stroke::Lay(path);
     }
 
+    /// Turns a belt around that runs against the way that is set. Returns the way
+    /// that it ran, if there was one.
+    fn set(&mut self, pos: TilePos) -> Option<Way> {
+        let way = self.base.way;
+        let against = |lane: &Lane<ItemId>| !lane.splits && lane.way == way.back();
+        let turns = self.base.belts.lanes(pos).any(against) && self.base.belts.lay(pos, way);
+        turns.then_some(way.back())
+    }
+
     /// Makes the last tile of a drag lead on this way. One that was there before
-    /// stays as it is, unless its end is loose. Going straight across it lays a
-    /// belt of its own. Returns `false` if there is none left for that.
-    fn lead(&mut self, last: Option<&mut Laid>, way: Way) -> bool {
+    /// only follows if its end is loose. Going straight across it lays a belt of
+    /// its own. Returns `false` if there is none left for that.
+    fn lead(&mut self, last: Option<&mut Laid>, step: Way) -> bool {
         let Some(last) = last else {
             return true;
         };
+        last.was = last.was.or(self.set(last.pos));
+        let way = self.base.way;
         let Some(lane) = self.alone(last.pos).filter(|lane| !lane.splits) else {
             return true;
         };
         let across = lane.way.upright() != way.upright();
-        let mine = last.new || last.from.is_none() && across;
-        if last.new || mine && self.is_loose(last.pos, lane.way) {
+        let crosses = across && last.from == Some(step);
+        let loose = across && !crosses && self.is_loose(last.pos, lane.way);
+        if step == way && (last.new || loose) {
+            last.was = last.was.or(loose.then_some(lane.way));
             self.base.belts.turn(last.pos, way);
-        } else if across && last.from == Some(way) {
+        } else if crosses {
             if self.hold.take(self.belt, 1).is_err() {
                 return false;
             }
@@ -407,6 +476,11 @@ impl Mine {
     /// Takes up what a drag laid on a tile.
     fn undo(&mut self, laid: Laid) {
         if !laid.new {
+            if let Some(was) = laid.was
+                && !self.base.belts.turn(laid.pos, was)
+            {
+                self.base.belts.lay(laid.pos, was);
+            }
             return;
         }
         let lanes = self.base.belts.take_up(laid.pos);

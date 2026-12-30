@@ -333,6 +333,22 @@ impl MineScene {
         }
     }
 
+    /// The corners of the one tile that precise digging is about, fainter if there
+    /// is nothing to dig.
+    fn precise(spot: TilePos, digs: bool, frame: &mut Frame<'_>) {
+        let color = [0.55, 0.95, 1.0, if digs { 0.95 } else { 0.4 }];
+        let (thin, long) = (0.125, 0.375);
+        for (x, y) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+            let side = DVec2::new(x, y);
+            let mut bar = |size: DVec2, inset: DVec2| {
+                let mid = spot.center() + side * (0.5 - inset - size / 2.0);
+                frame.rect(mid - size / 2.0, size, color, 0.0);
+            };
+            bar(DVec2::new(long, thin), DVec2::ZERO);
+            bar(DVec2::new(thin, long - thin), DVec2::new(0.0, thin));
+        }
+    }
+
     /// What is in hand, held towards the pointer.
     fn tool(&self, game: &Mine, alpha: f64, frame: &mut Frame<'_>) {
         let digging = game.digging;
@@ -597,7 +613,9 @@ impl Scene for MineScene {
         self.pod.draw(game, alpha, frame);
         self.lines.draw_loaders(game, frame);
         frame.cracks(&game.digs, grid, tiles, &self.cracks);
-        if let Some(target) = game.target.filter(|_| !game.landing()) {
+        if let Some(spot) = game.precise_spot().filter(|_| !game.landing()) {
+            Self::precise(spot, game.target.is_some(), frame);
+        } else if let Some(target) = game.target.filter(|_| !game.landing()) {
             self.target(game, target, frame);
         }
         // What placing would add, half there.

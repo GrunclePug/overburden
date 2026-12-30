@@ -229,3 +229,38 @@ fn the_ground_under_a_machine_is_dug_from_beside_it() {
         "and nothing else"
     );
 }
+
+#[test]
+fn precise_digging_takes_only_the_tile_under_the_pointer() {
+    let (mut runner, at) = start();
+    let feet = TilePos::at(runner.game.body.feet() - oxel_tiles::glam::DVec2::new(0.0, 0.5));
+    assert_eq!(at.y, feet.y);
+    let press = |runner: &mut Runner| {
+        let bit = 1 << Act::Precise as u64;
+        runner.step(&InputFrame::new(bit, bit, [0, 0])).unwrap();
+    };
+    // Down in the ground, with more of it all around.
+    let deep = feet.offset(2, 3);
+    let dug = |runner: &Runner| {
+        let tiles = (-5..8).flat_map(|x| (1..6).map(move |y| feet.offset(x, y)));
+        tiles
+            .filter(|&pos| front(runner, pos) == "air")
+            .collect::<Vec<_>>()
+    };
+    press(&mut runner);
+    assert!(runner.game.base.precise);
+    drag(&mut runner, Act::Dig, &[deep; 200]);
+    assert_eq!(dug(&runner), [deep]);
+    // Along with the pointer, and never anything beside its way.
+    let next = deep.offset(1, 0);
+    drag(&mut runner, Act::Dig, &[next; 200]);
+    assert_eq!(dug(&runner), [deep, next]);
+    let far = feet.offset(20, 1);
+    drag(&mut runner, Act::Dig, &[far; 100]);
+    assert_eq!(dug(&runner), [deep, next], "it is out of reach");
+
+    // The other way it digs what is in the way there.
+    press(&mut runner);
+    drag(&mut runner, Act::Dig, &[feet.offset(0, 5); 90]);
+    assert_eq!(front(&runner, feet.offset(0, 1)), "air");
+}
