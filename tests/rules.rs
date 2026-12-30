@@ -1,6 +1,6 @@
 //! The rules, without a window.
 
-use overburden::base::{FLIGHT, LANDING, Order, Page};
+use overburden::base::{FLIGHT, FUEL, IN, LANDING, Machine, Order, Page, Station};
 use overburden::game::{Act, KIT, Mine, Noise, TOOLS};
 use oxel_core::{Command, InputScript, SimRunner};
 use oxel_inventory::ItemId;
@@ -93,7 +93,7 @@ fn hard_rock_needs_a_better_tool() {
     let noises = play(
         &mut runner,
         60,
-        "[(from: 0, to: 0, press: [Laser]), (from: 1, to: 59, hold: [Dig])]",
+        "[(from: 0, to: 0, press: [Drill]), (from: 1, to: 59, hold: [Dig])]",
     );
     assert_eq!(KIT[runner.game.held].0, "Laser");
     assert!(noises.contains(&Noise::Break));
@@ -280,7 +280,7 @@ fn a_full_hold_leaves_the_rest_on_the_ground_until_dirt_is_dumped() {
     give(&mut runner, "dirt", room);
     assert_eq!(runner.game.kg(), room, "a piece of dirt weighs a kilogram");
     bury(&mut runner, "gold");
-    let dig = "[(from: 0, to: 0, look: (-32, 64), press: [Laser]), (from: 1, to: 29, hold: [Dig])]";
+    let dig = "[(from: 0, to: 0, look: (-32, 64), press: [Drill]), (from: 1, to: 29, hold: [Dig])]";
     let noises = play(&mut runner, 30, dig);
     assert!(noises.contains(&Noise::Break) && !noises.contains(&Noise::Collect));
     assert!(runner.game.full && !runner.game.drops.is_empty());
@@ -302,7 +302,7 @@ fn what_is_in_hand_is_placed_instead_of_dug() {
     let noises = play(
         &mut runner,
         30,
-        "[(from: 0, to: 0, look: (-32, 12), press: [Torches]), (from: 1, to: 29, hold: [Dig])]",
+        "[(from: 0, to: 0, look: (-32, 12), press: [Third]), (from: 1, to: 29, hold: [Dig])]",
     );
     assert_eq!(noises, [Noise::Place], "one press places one torch");
     let pos = TilePos::at(runner.game.body.pos + runner.game.aim.offset());
@@ -380,6 +380,8 @@ fn every_order_survives_the_input() {
         Order::PackUp,
         Order::Go(57),
         Order::Study(9),
+        Order::Lock(Some(item)),
+        Order::Lock(None),
     ] {
         assert_eq!(Order::read(order.into()), Some(order));
     }
@@ -433,7 +435,8 @@ fn a_furnace_is_built_placed_run_and_packed_up() {
 
     // On the grass to the right, after a walk.
     play(&mut runner, 60, "[(from: 0, to: 24, hold: [Right])]");
-    let place = "[(from: 0, to: 0, look: (16, 0), press: [Fifth]), (from: 1, to: 1, press: [Dig])]";
+    let place =
+        "[(from: 0, to: 0, look: (16, 0), press: [Fourth]), (from: 1, to: 1, press: [Dig])]";
     assert_eq!(play(&mut runner, 5, place), [Noise::Build]);
     assert_eq!(count(&runner, "furnace"), 0);
     let ground = runner.game.base.stations[1].at.offset(1, 3);
@@ -475,6 +478,95 @@ fn a_tool_is_built_once() {
     assert!(runner.game.built(1) && !runner.game.can_build(1));
     let again = Runner::load(&runner.save().unwrap()).unwrap();
     assert_eq!(again.game.tools, [true, true, false]);
+}
+
+#[test]
+fn a_better_tool_takes_the_place_of_the_last_one() {
+    let mut runner = start();
+    let held = |runner: &Runner| KIT[runner.game.held].0;
+    runner.game.tools = [true, true, false];
+    assert_eq!(press(&mut runner, "Drill"), []);
+    assert_eq!(held(&runner), "Drill");
+    runner.game.tools[2] = true;
+    play(&mut runner, 1, "[]");
+    assert_eq!(held(&runner), "Laser", "right away");
+    let mut around = Vec::new();
+    for _ in 0..3 {
+        press(&mut runner, "Next");
+        around.push(held(&runner));
+    }
+    assert_eq!(around, ["Torch", "Pickaxe", "Laser"]);
+    press(&mut runner, "Pick");
+    press(&mut runner, "Drill");
+    assert_eq!(held(&runner), "Laser");
+}
+
+/// A game with a furnace beside the robot, its window open, and `stored` in
+/// the pod.
+fn at_a_furnace(stored: &[(&str, u64)]) -> Runner {
+    let mut runner = start();
+    let at = TilePos::at(runner.game.body.feet()).offset(0, -3);
+    let game = &mut runner.game;
+    let furnace = Station::new(Machine::Furnace, at, &game.items, &game.recipes);
+    game.base.stations.push(furnace);
+    for &(name, count) in stored {
+        let item = game.items.find(name).unwrap();
+        let store = &mut game.base.stations[0].store;
+        store.put(&game.items, Stack::new(item, count)).unwrap();
+    }
+    assert_eq!(press(&mut runner, "Use"), [Noise::Open]);
+    assert_eq!(runner.game.base.desk.unwrap().station, 1);
+    runner
+}
+
+/// What is in a slot of the furnace.
+fn inside(runner: &Runner, slot: usize) -> Option<(&str, u64)> {
+    let stack = runner.game.base.stations[1].store.slots()[slot].stack?;
+    Some((&runner.game.items.get(stack.item)?.name, stack.count))
+}
+
+#[test]
+fn storage_keeps_any_number_and_fills_machines_after_the_hold() {
+    let many = 5_000_000;
+    let mut runner = at_a_furnace(&[("dirt", many), ("copper", 500), ("coal", 500)]);
+    let copper = item(&runner, "copper");
+    give(&mut runner, "copper", 30);
+    let loads = runner.game.filling(1);
+    assert_eq!((loads[0].item, loads[0].hold), (copper, 30));
+    let all: Vec<u64> = loads.iter().map(|load| load.count()).collect();
+    assert_eq!(press(&mut runner, "Use"), [Noise::Move]);
+    assert_eq!(inside(&runner, IN), Some(("copper", all[0])));
+    let (coal, left) = inside(&runner, FUEL).unwrap();
+    assert!(coal == "coal" && left + 1 >= all[1], "one of them may burn");
+    assert_eq!(count(&runner, "copper"), 0, "the hold goes first");
+    assert_eq!(runner.game.stored(copper), 530 - all[0]);
+    let dirt = item(&runner, "dirt");
+    assert_eq!(runner.game.supply(dirt), many);
+}
+
+#[test]
+fn a_locked_furnace_takes_one_kind_of_ore() {
+    let mut runner = at_a_furnace(&[("copper", 200), ("iron", 200), ("coal", 200)]);
+    let [copper, iron] = ["copper", "iron"].map(|name| item(&runner, name));
+    let first = |runner: &Runner| runner.game.filling(1)[0].item;
+    assert_eq!(first(&runner), iron, "the best that there is");
+    assert_eq!(ask(&mut runner, Order::PutAll), [Noise::Move]);
+    assert_eq!(inside(&runner, IN).unwrap().0, "iron");
+
+    assert_eq!(ask(&mut runner, Order::Lock(Some(copper))), [Noise::Move]);
+    assert_eq!(inside(&runner, IN), None);
+    assert_eq!(runner.game.supply(iron), 200, "it went back to storage");
+    assert_eq!(first(&runner), copper);
+    assert_eq!(ask(&mut runner, Order::Put(iron)), [Noise::Refuse]);
+    assert_eq!(ask(&mut runner, Order::Lock(Some(copper))), [Noise::Refuse]);
+
+    let mut again = Runner::load(&runner.save().unwrap()).unwrap();
+    assert_eq!(first(&again), copper, "it stays locked");
+    assert_eq!(ask(&mut again, Order::PutAll), [Noise::Move]);
+    assert_eq!(inside(&again, IN).unwrap().0, "copper");
+
+    assert_eq!(ask(&mut runner, Order::Lock(None)), [Noise::Move]);
+    assert_eq!(first(&runner), iron);
 }
 
 #[test]

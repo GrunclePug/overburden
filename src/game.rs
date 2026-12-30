@@ -97,16 +97,19 @@ pub enum Act {
     Torch,
     /// Take the pickaxe.
     Pick,
-    /// Take the drill.
+    /// Take the best mining tool: see [`Mine::digger`].
     Drill,
-    /// Take the laser.
-    Laser,
+    /// Take the third thing of [`Mine::bar`]. What there is to put down comes
+    /// after the torches.
+    #[serde(alias = "Laser")]
+    Third,
     /// Take the next thing in [`KIT`].
     Next,
     /// Take the one before.
     Back,
-    /// Take the torches.
-    Torches,
+    /// Take the fourth.
+    #[serde(alias = "Torches")]
+    Fourth,
     /// Throw out all the dirt in the hold.
     Dump,
     /// Open the window of the station nearby, or do the main thing in it.
@@ -115,8 +118,7 @@ pub enum Act {
     Other,
     /// Turn to the next page of a station's window.
     Page,
-    /// Take the fifth thing of [`Mine::bar`]. What there is to put down comes
-    /// after the torches.
+    /// Take the fifth.
     Fifth,
     /// Take the sixth.
     Sixth,
@@ -134,8 +136,8 @@ pub enum Act {
 pub const KEYS: [Act; 10] = [
     Act::Pick,
     Act::Drill,
-    Act::Laser,
-    Act::Torches,
+    Act::Third,
+    Act::Fourth,
     Act::Fifth,
     Act::Sixth,
     Act::Seventh,
@@ -155,10 +157,10 @@ impl Action for Act {
         Self::Torch,
         Self::Pick,
         Self::Drill,
-        Self::Laser,
+        Self::Third,
         Self::Next,
         Self::Back,
-        Self::Torches,
+        Self::Fourth,
         Self::Dump,
         Self::Use,
         Self::Other,
@@ -694,11 +696,18 @@ impl Game for Mine {
                 _ => self.say(Noise::Refuse, self.body.pos, Kind::AIR),
             }
         }
-        for (act, step) in [(Act::Next, 1), (Act::Back, KIT.len() - 1)] {
+        for (act, back) in [(Act::Next, false), (Act::Back, true)] {
             if input.pressed(act) {
-                let after = (1..=KIT.len()).map(|by| (self.held + by * step) % KIT.len());
-                self.held = after.into_iter().find(|&i| self.owns(i)).unwrap_or(0);
+                let mut bar = self.bar();
+                bar.retain(|&index| self.owns(index));
+                let at = bar.iter().position(|&index| index == self.held);
+                self.held =
+                    bar[(at.unwrap_or(0) + if back { bar.len() - 1 } else { 1 }) % bar.len()];
             }
+        }
+        if (1..TOOLS).contains(&self.held) {
+            // A better one takes its place.
+            self.held = self.digger();
         }
         if !self.owns(self.held) {
             // The last one was put down.
@@ -862,6 +871,10 @@ impl Game for Mine {
         game.base = state.get("base")?;
         for station in &mut game.base.stations {
             station.store.renumber(item);
+        }
+        if let Some(pod) = game.base.stations.first_mut() {
+            // It had a limit once.
+            pod.store.set_limit(None);
         }
         let mut stations = std::mem::take(&mut game.base.stations);
         for station in &mut stations {

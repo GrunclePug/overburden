@@ -12,6 +12,7 @@ use overburden::game::{Act, Mine};
 use overburden::research::{Branch, Standing, Topic};
 
 use crate::hud::ease;
+use crate::options::{short, tight};
 use crate::panel::{CREAM, GOLD, Panel, RED, WHITE, ink, over};
 use crate::stock::{Goods, label};
 use crate::widgets::{DIM, Press, wrap, wrap_even};
@@ -27,7 +28,7 @@ const TOP: i32 = 35;
 const EDGE: i32 = 10;
 const GAP: i32 = 8;
 /// How narrow and how wide the card gets.
-const CARD: [i32; 2] = [132, 152];
+const CARD: [i32; 2] = [132, 158];
 /// The strip with the sky, where the tree begins.
 const SKY: i32 = 27;
 /// The room at the left for what a row takes.
@@ -48,6 +49,8 @@ const PAD: i32 = 6;
 const NAME: i32 = TILE + 10;
 /// How tall something that a topic takes is on the card.
 const COST: i32 = 21;
+/// And how close they get where there is less room.
+const CLOSE: i32 = 18;
 /// Where its text begins, and the gap between two columns of them.
 const TEXT: i32 = 19;
 const APART: i32 = 4;
@@ -94,7 +97,7 @@ impl Layout {
     /// all of them.
     fn of([x, y, w, h]: [i32; 4], all: usize, first: usize) -> Self {
         let (wide, tall) = (w - 2 * EDGE, h - TOP - EDGE);
-        let card = (wide * 39 / 100).clamp(CARD[0], CARD[1]);
+        let card = (wide * 41 / 100).clamp(CARD[0], CARD[1]);
         let most = ((tall - SKY) / ROW[0]).max(1) as usize;
         let shown = most.min(all.max(1));
         let first = first.min(all.saturating_sub(shown));
@@ -571,7 +574,7 @@ impl Tree {
         let place = [x + 5, button, w - 10];
         if standing == Standing::Known {
             self.done(panel, index, [x, top, w, button - top]);
-            panel.press(place, "Known", None, None, Press::Off, false);
+            panel.press(place, "Known", None, &[], Press::Off, false);
         } else {
             let (note, color) = note(game, goods, index);
             let note = wrap_even(|line| panel.canvas().width(line), &note, w - 2 * PAD);
@@ -594,7 +597,7 @@ impl Tree {
             let near = ready && touch.press([place[0], place[1], place[2], BUTTON], order);
             let press = if ready { Press::Main } else { Press::Off };
             let key = goods.key(Act::Use);
-            panel.press(place, "Study", key.as_deref(), None, press, near);
+            panel.press(place, "Study", key.as_deref(), &[], press, near);
         }
         let fresh = self.news(index).filter(|&ticks| ticks < 20);
         if let Some(ticks) = fresh.filter(|_| goods.options.jolts) {
@@ -667,20 +670,21 @@ fn costs(
     let across = columns(all.len(), h, long <= w);
     let down = all.len().div_ceil(across) as i32;
     // They end at the same place whatever the topic, so that they don't jump.
-    let spare = h - down * COST;
+    let each = (h / down.max(1)).clamp(CLOSE, COST);
+    let spare = h - down * each;
     let first = y + spare - (spare / 2).clamp(0, 4);
     let wide = (w - APART * (across as i32 - 1)) / across as i32;
     for (i, (item, need)) in all.into_iter().enumerate() {
         let left = x + (i % across) as i32 * (wide + APART);
-        let top = first + (i / across) as i32 * COST;
+        let top = first + (i / across) as i32 * each;
         cost(panel, sight, [left, top, wide], (item, need), across == 1);
-        if touch.hand.over([left, top - 2, wide, COST]) {
+        if touch.hand.over([left, top - 2, wide, each]) {
             let (text, enough) = match item {
                 Some(item) => {
                     let (with, all) = (game.hold.count(item), game.supply(item));
-                    let [here, pod] = [with, all - with].map(|count| goods.number(count));
+                    let [here, there] = [with, all - with].map(|count| goods.number(count));
                     let name = label(game, item);
-                    let text = format!("{name}: {here} with you, {pod} in the pod");
+                    let text = format!("{name}: {here} with you, {there} in storage");
                     (text, all >= need)
                 }
                 None => {
@@ -696,16 +700,16 @@ fn costs(
 /// How many columns so many costs need to fit into a height. There is only one
 /// if their names fit.
 fn columns(costs: usize, tall: i32, names: bool) -> usize {
-    if names && costs as i32 * COST <= tall {
+    if names && costs as i32 * CLOSE <= tall {
         1
     } else {
         2
     }
 }
 
-/// How wide a cost with its name gets.
+/// How wide a cost with its name gets, however many there are.
 fn named(wide: impl Fn(&str) -> i32, name: &str, need: &str) -> i32 {
-    TEXT + wide(name) + 6 + wide(&format!("{need}/{need}"))
+    TEXT + wide(name) + 6 + wide(&format!("999/{need}"))
 }
 
 /// One thing that a topic takes, and how much of it there is. `None` stands for
@@ -719,12 +723,12 @@ fn cost(
 ) {
     let Sight { goods, game, .. } = sight;
     let have = item.map_or(game.money, |item| game.supply(item));
-    let left = x + TEXT;
-    let mut number = goods.number(need);
+    // Without a name it stands closer to the picture.
+    let left = x + if named { TEXT } else { TEXT - 2 };
+    let number = format!("/{}", goods.number(need));
     let (name, color) = match item {
         Some(item) => {
             panel.sprite(goods.icon(item), x, y - 1);
-            number = format!("/{number}");
             (label(game, item), goods.color(item))
         }
         None => {
@@ -736,23 +740,24 @@ fn cost(
         panel.text(left, y + 1, name, CREAM);
     }
     // Numbers end at the right, or follow the picture where there is no name.
-    let shown = goods.number(have.min(need));
-    let enough = if have >= need { DONE } else { RED };
-    let wide = |panel: &Panel<'_>, text: &str| panel.canvas().width(text);
-    if item.is_none() {
-        let at = if named {
-            x + w - wide(panel, &number)
-        } else {
-            left
-        };
-        panel.text(at, y + 1, &number, enough);
+    let (enough, after) = if have >= need {
+        (DONE, DONE)
     } else {
-        let after = if have >= need { DONE } else { DIM };
-        let (first, second) = (wide(panel, &shown), wide(panel, &number));
-        let at = if named { x + w - first - second } else { left };
-        panel.text(at, y + 1, &shown, enough);
-        panel.text(at + first, y + 1, &number, after);
-    }
+        (RED, DIM)
+    };
+    let wide = |panel: &Panel<'_>, text: &str| panel.canvas().width(text);
+    let room = w - 6 - (left - x) - wide(panel, &number);
+    let room = room - if named { wide(panel, name) } else { -6 };
+    let shown = short(have);
+    let shown = if wide(panel, &shown) > room {
+        tight(have)
+    } else {
+        shown
+    };
+    let (first, second) = (wide(panel, &shown), wide(panel, &number));
+    let at = if named { x + w - first - second } else { left };
+    panel.text(at, y + 1, &shown, enough);
+    panel.text(at + first, y + 1, &number, after);
     let bar = x + w - left;
     let share = (have as f64 / need.max(1) as f64).min(1.0);
     let full = (f64::from(bar) * share).round() as i32;
@@ -772,13 +777,13 @@ fn note(game: &Mine, goods: &Goods, index: usize) -> (String, u32) {
         (more > 0).then_some((item, more))
     });
     if let Some((item, more)) = short {
-        let more = count_of(&goods.number(more), label(game, item));
-        (format!("Hold and pod lack {more}"), RED)
+        let more = format!("{} more", goods.number(more));
+        (format!("Needs {}", count_of(&more, label(game, item))), RED)
     } else if game.money < topic.coins {
         let more = goods.number(topic.coins - game.money);
         (format!("Needs {more} more coins"), RED)
     } else {
-        ("It uses the hold and the pod".to_owned(), DIM)
+        ("It uses the hold and storage".to_owned(), DIM)
     }
 }
 
@@ -971,13 +976,19 @@ mod tests {
                 let long = topic.takes.iter().map(long).max().unwrap();
                 let across = columns(count, tall, long <= wide_room);
                 let down = count.div_ceil(across) as i32;
-                assert!(down * COST <= tall, "{w}x{h}: {} in {tall}", topic.label);
+                assert!(down * CLOSE <= tall, "{w}x{h}: {} in {tall}", topic.label);
                 let each = (wide_room - APART * (across as i32 - 1)) / across as i32;
                 for &(item, need) in &topic.takes {
                     let need = goods.number(need);
-                    let name = if across == 1 { label(&game, item) } else { "" };
-                    let long = named(wide, name, &need) - 6;
-                    assert!(long <= each, "{w}x{h}: {name} {need} in {each}");
+                    // Without names it may use the gap, but not touch the next.
+                    let (long, most) = if across == 1 {
+                        (named(wide, label(&game, item), &need) - 6, each)
+                    } else {
+                        let long = wide(&format!("{}/{need}", tight(99_999)));
+                        (TEXT - 2 + long, each + APART - 1)
+                    };
+                    let title = &topic.label;
+                    assert!(long <= most, "{w}x{h}: {title} takes {long} of {most}");
                 }
                 // They show where there is room for them.
                 assert!(across == 1 || w < 400, "{w}x{h}: {}", topic.label);

@@ -2,7 +2,6 @@
 //! made its first winch longer, studied something and set up an auto drill.
 
 use oxel_inventory::ItemId;
-use oxel_inventory::container::Stack;
 
 use overburden::base::{FUEL, Machine, Page, Station};
 use overburden::game::{Act, Held, KEYS, KIT, Mine};
@@ -73,20 +72,18 @@ const CLOSE: f64 = 16.0;
 /// And how far from a node there is something to say about it.
 const SIGHT: f64 = 14.0;
 
-/// Whether a furnace is waiting for what the robot has with it.
-fn hungry(station: &Station, game: &Mine) -> bool {
+/// Whether a furnace is waiting for something that there is.
+fn hungry(index: usize, game: &Mine) -> bool {
+    let station = &game.base.stations[index];
     if station.machine != Machine::Furnace || State::of(station, game) == State::Working {
         return false;
     }
+    let loads = game.filling(index);
     let has = |slot: usize| {
-        let there = station.store.get(slot).is_some();
-        there || {
-            let rule = &station.store.slots()[slot].rule;
-            game.hold.stacks().any(|stack| rule.takes(stack.item))
-        }
+        let slot = &station.store.slots()[slot];
+        slot.stack.is_some() || loads.iter().any(|load| slot.takes(&game.items, load.item))
     };
-    let fits = |stack: &Stack| station.store.room(&game.items, stack) > 0;
-    has(overburden::base::IN) && has(FUEL) && game.hold.stacks().any(fits)
+    has(overburden::base::IN) && has(FUEL) && !loads.is_empty()
 }
 
 /// What is left to do until a machine stands: build it, take it in hand and put
@@ -176,7 +173,7 @@ pub fn next(game: &Mine, known: Known) -> Option<Step> {
         }
         return paged(game, step);
     }
-    if !game.can_build(tool) && game.base.stations.iter().any(|s| hungry(s, game)) {
+    if !game.can_build(tool) && (0..game.base.stations.len()).any(|index| hungry(index, game)) {
         // Its window says the rest.
         let open = game.base.opened().map(|station| station.machine);
         return (open != Some(Machine::Furnace)).then_some(Step::Fill);
@@ -243,7 +240,7 @@ fn winch(game: &Mine, known: Known) -> Option<Step> {
     (open != Some(Machine::Winch)).then_some(Step::Extend(first))
 }
 
-/// What a winch still takes to get longer, and whether the hold has any of it.
+/// What a winch still takes to get longer, and whether there is any of it.
 fn wants(game: &Mine, goods: &Goods, index: usize) -> Option<(String, bool)> {
     let station = game.base.stations.get(index)?;
     let takes = &game.next_length(station)?.takes;
@@ -252,7 +249,7 @@ fn wants(game: &Mine, goods: &Goods, index: usize) -> Option<(String, bool)> {
         (more > 0).then_some((item, more))
     };
     let left: Vec<(ItemId, u64)> = takes.iter().filter_map(left).collect();
-    let carried = left.iter().any(|&(item, _)| game.hold.count(item) > 0);
+    let carried = left.iter().any(|&(item, _)| game.supply(item) > 0);
     let named = left
         .iter()
         .map(|&(item, more)| count_of(&goods.number(more), label(game, item)));
@@ -362,6 +359,8 @@ impl Step {
 
 #[cfg(test)]
 mod tests {
+    use oxel_inventory::container::Stack;
+
     use super::*;
     use crate::options::Options;
     use overburden::base::Desk;
@@ -517,7 +516,9 @@ mod tests {
         assert_eq!(next(&game, rode), Some(Step::Extend(1)));
         let (list, carried) = wants(&game, &goods, 1).unwrap();
         assert_eq!(list, "12 copper bars and 10 bricks");
-        assert!(!carried);
+        assert!(carried, "storage has some");
+        game.base.stations[0].store = oxel_inventory::container::Container::loose(None);
+        assert!(!wants(&game, &goods, 1).unwrap().1);
         let brick = game.items.find("brick").unwrap();
         game.hold.put(&game.items, Stack::new(brick, 3)).unwrap();
         assert!(wants(&game, &goods, 1).unwrap().1);
@@ -550,13 +551,13 @@ mod tests {
         let step = next(&game, DUG).unwrap();
         assert_eq!(step, Step::Hold(Machine::Lab));
         // What there is to put down comes right after the torches.
-        let five = vec![Input::Key(KeyCode::Digit5)];
-        let keys = [(Act::Fifth, five)].into_iter().collect();
+        let four = vec![Input::Key(KeyCode::Digit4)];
+        let keys = [(Act::Fourth, four)].into_iter().collect();
         goods.set_options(&Options::default(), &keys);
         let text = step.text(&game, &goods);
         assert_eq!(
             text.as_deref(),
-            Some("Press 5 to take the research station")
+            Some("Press 4 to take the research station")
         );
         hold(&mut game, Machine::Lab);
         assert_eq!(next(&game, DUG), Some(Step::Place(Machine::Lab)));

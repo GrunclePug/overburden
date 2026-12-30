@@ -4,7 +4,7 @@
 use oxel_2d::{Art, ArtError, Canvas, Hud, SpriteId};
 use oxel_core::libm;
 use oxel_inventory::ItemId;
-use oxel_inventory::container::Stack;
+use oxel_inventory::container::{Slot, Stack};
 
 use overburden::base::{BURN, Desk, FLIGHT, FUEL, IN, Machine, OUT, Order, Page, Station};
 use overburden::game::{Act, KIT, Mine};
@@ -12,10 +12,11 @@ use overburden::items::{Plan, Product, Recipe};
 
 use crate::feeders::{self, Feeders};
 use crate::hud::ease;
+use crate::options::{short, tight};
 use crate::panel::{CREAM, GOLD, Panel, RED, ROW, Row, WHITE, ink, over, places};
-use crate::stock::{Goods, Line, Purse, label, short};
+use crate::stock::{self, Goods, Line, Purse, label};
 use crate::tree::{self, Tree};
-use crate::widgets::{DIM, Hand, Press, wrap};
+use crate::widgets::{DIM, Extra, Hand, Press, wrap};
 use crate::winch::Winch;
 
 /// Ticks a window takes to settle, and to change its height with its page.
@@ -34,7 +35,7 @@ const BOTTOM: i32 = 56;
 const STATUS: [i32; 2] = [160, 62];
 /// How wide the pod's window is, and how tall at most.
 const POD: [i32; 2] = [346, 262];
-const FURNACE: [i32; 2] = [330, 168];
+const FURNACE: [i32; 2] = [346, 200];
 /// As with the pod, there may be more room than the winch needs.
 const WINCH: [i32; 2] = [346, 226];
 /// The least height that its lists need.
@@ -54,10 +55,13 @@ const NOTCH: f32 = 36.0;
 const LISTS: u64 = 0x6f62_0000_0000;
 /// A furnace that burns.
 pub const FIRE: u32 = 0xffb35c;
+/// What filling a machine up adds, and a lock on a slot.
+const MORE: u32 = 0x9dff8a;
+const LOCK: [u32; 3] = [0xfff3b0, GOLD, 0xc98a1e];
 
 const PAGES: [(Page, &str); 3] = [
     (Page::Sell, "Sell"),
-    (Page::Store, "Store"),
+    (Page::Store, "Storage"),
     (Page::Build, "Build"),
 ];
 
@@ -154,23 +158,39 @@ pub fn give(game: &Mine, goods: &Goods, item: ItemId) -> Option<Offer> {
             Err("Nobody buys this".to_owned())
         }
     } else {
-        let room = station.store.room(&game.items, &Stack::new(item, 1));
-        let takes = |slot: &oxel_inventory::container::Slot| slot.rule.takes(item);
-        if room > 0 {
-            Ok((Order::Put(item), format!("Put in {}", many(have.min(room)))))
-        } else if pod {
-            Err("The pod is full".to_owned())
-        } else if station.store.slots().iter().any(takes) {
-            let text = if station.machine == Machine::Winch {
-                "It has enough of this"
-            } else {
-                "No room for it now"
-            };
-            Err(text.to_owned())
-        } else {
-            Err("It doesn't go in here".to_owned())
-        }
+        put(game, goods, desk.station, item)
     })
+}
+
+/// What a click does that puts an item in a station.
+pub fn put(game: &Mine, goods: &Goods, index: usize, item: ItemId) -> Offer {
+    let load = game.load(index, item);
+    if load.count() > 0 {
+        let many = count_of(&goods.number(load.count()), label(game, item));
+        let from = match (load.hold, load.storage) {
+            (_, 0) => String::new(),
+            (0, _) => " from storage".to_owned(),
+            (_, some) => format!(", {} from storage", goods.number(some)),
+        };
+        return Ok((Order::Put(item), format!("Put in {many}{from}")));
+    }
+    let station = &game.base.stations[index];
+    let mut slots = station.store.slots().iter();
+    let locked = |slot: &Slot| slot.filter.is_some() && slot.rule.takes(item);
+    Err(if slots.clone().any(|slot| slot.takes(&game.items, item)) {
+        if game.supply(item) == 0 {
+            "You have none"
+        } else if station.machine == Machine::Winch {
+            "It has enough of this"
+        } else {
+            "No room for it now"
+        }
+    } else if slots.any(locked) {
+        "It is locked to something else"
+    } else {
+        "It doesn't go in here"
+    }
+    .to_owned())
 }
 
 /// What a click on an item in a station does.
@@ -665,7 +685,7 @@ impl Windows {
         touch: &mut Touch,
         [x, y, w, h]: [i32; 4],
         half: Half,
-        (text, key, money): (&str, Option<String>, Option<(SpriteId, &str)>),
+        (text, key, extras): (&str, Option<String>, Vec<Extra>),
         order: Option<Order>,
     ) {
         let wide = match half {
@@ -684,7 +704,35 @@ impl Windows {
             (Some(_), false) => Press::Main,
             (Some(_), true) => Press::Other,
         };
-        panel.press(at, text, key.as_deref(), money, press, near);
+        panel.press(at, text, key.as_deref(), &extras, press, near);
+    }
+
+    /// The button that fills a machine up. It shows what goes in, or says
+    /// `otherwise` if there is nothing.
+    pub fn fill(
+        panel: &mut Panel<'_>,
+        sight: Sight<'_>,
+        touch: &mut Touch,
+        rect: [i32; 4],
+        half: Half,
+        otherwise: &str,
+    ) {
+        let Sight {
+            goods, game, desk, ..
+        } = sight;
+        let loads = game.filling(desk.station);
+        let extras = loads.iter().map(|load| Extra {
+            icon: goods.icon(load.item),
+            side: 16,
+            text: short(load.count()),
+        });
+        let (text, order) = if loads.is_empty() {
+            (otherwise, None)
+        } else {
+            ("Put in", Some(Order::PutAll))
+        };
+        let text = (text, goods.key(Act::Use), extras.collect());
+        Self::button(panel, touch, rect, half, text, order);
     }
 
     /// Rows that can be clicked.
@@ -761,7 +809,11 @@ impl Windows {
         }
         let price = game.price();
         let sum = goods.number(price);
-        let money = (price > 0).then_some((goods.coin, &*sum));
+        let money = (price > 0).then(|| Extra {
+            icon: goods.coin,
+            side: 9,
+            text: sum.clone(),
+        });
         let order = (price > 0).then_some(Order::SellAll);
         // A rocket that is leaving takes the other half.
         let idle = game.base.rocket.is_none() && game.base.waiting == 0;
@@ -769,7 +821,7 @@ impl Windows {
         let long = panel.canvas().width("Sell the hold") + panel.canvas().width(&sum);
         let long = idle || long + 48 <= (rect[2] - 28) / 2;
         let text = if long { "Sell the hold" } else { "Sell it" };
-        let text = (text, goods.key(Act::Use), money);
+        let text = (text, goods.key(Act::Use), money.into_iter().collect());
         Self::button(panel, touch, rect, half, text, order);
         if !idle {
             Self::rocket(panel, goods, game, rect);
@@ -803,10 +855,8 @@ impl Windows {
         let shown: u64 = (game.items.iter().zip(&self.store))
             .map(|((_, item), line)| item.weight * line.shown)
             .sum();
-        let limit = station.store.limit().unwrap_or(0);
-        let text = format!("{} of {} kg", goods.number(shown), goods.number(limit));
-        let color = if shown >= limit { RED } else { DIM };
-        Self::status(panel, rect, &text, color);
+        let text = format!("{} kg", goods.number(shown));
+        Self::status(panel, rect, &text, DIM);
 
         let items: Vec<(ItemId, &Line)> = (game.items.iter().map(|(id, _)| id))
             .zip(&self.store)
@@ -841,13 +891,12 @@ impl Windows {
             let line = top + tall / 2 - 4;
             panel.text_mid(x + 9 + wide / 2, line, "Nothing in here yet", DIM);
         }
-        let room = |stack: &Stack| station.store.room(&game.items, stack) > 0;
-        let order = game.hold.stacks().any(room).then_some(Order::PutAll);
-        let text = ("Put it all in", goods.key(Act::Use), None);
+        let order = (!game.hold.is_empty()).then_some(Order::PutAll);
+        let text = ("Put it all in", goods.key(Act::Use), Vec::new());
         Self::button(panel, touch, rect, Half::Left, text, order);
         let room = |stack: &Stack| game.hold.room(&game.items, stack) > 0;
         let order = station.store.stacks().any(room).then_some(Order::TakeAll);
-        let text = ("Take it all", goods.key(Act::Other), None);
+        let text = ("Take it all", goods.key(Act::Other), Vec::new());
         Self::button(panel, touch, rect, Half::Right, text, order);
     }
 
@@ -898,7 +947,7 @@ impl Windows {
             return;
         };
         let order = (game.can_build(desk.plan)).then_some(Order::Build(desk.plan));
-        let text = ("Build it", goods.key(Act::Use), None);
+        let text = ("Build it", goods.key(Act::Use), Vec::new());
         Self::button(panel, touch, rect, Half::Left, text, order);
         let (text, color) = if game.built(desk.plan) {
             ("You have it already".to_owned(), DIM)
@@ -998,9 +1047,22 @@ impl Windows {
             return;
         }
         let color = |fine| if fine { GOLD } else { RED };
-        for &(item, count) in plan.takes.iter().rev() {
-            let have = game.supply(item);
-            let text = goods.number(count);
+        let parts = |how: fn(u64) -> String| {
+            let takes = plan.takes.iter().rev();
+            let part = |&(item, count): &(ItemId, u64)| {
+                let have = game.supply(item);
+                let text = format!("{}/{}", how(have), goods.number(count));
+                (item, count, have, text)
+            };
+            takes.map(part).collect::<Vec<_>>()
+        };
+        let mut takes = parts(short);
+        let coins = panel.canvas().width(&goods.number(plan.coins)) + 12;
+        let wide = |(.., text): &(ItemId, u64, u64, String)| panel.canvas().width(text) + 25;
+        if at - coins - takes.iter().map(wide).sum::<i32>() < after {
+            takes = parts(tight);
+        }
+        for (item, count, have, text) in takes {
             let wide = panel.canvas().width(&text) + 18;
             panel.text_to(at, y + 6, &text, color(have >= count));
             panel.sprite(goods.icon(item), at - wide, y + 1);
@@ -1031,27 +1093,37 @@ impl Windows {
             goods,
             game,
             station,
-            ..
+            desk,
         } = sight;
+        let slots = station.store.slots();
         let state = State::of(station, game);
         let (text, color) = state.text();
-        Self::status(panel, rect, text, color);
+        let only = slots[IN].filter.as_ref().and(slots[IN].only(&game.items));
+        let text = match (state, only) {
+            (State::NeedsOre, Some(ore)) => format!("Needs {}", label(game, ore).to_lowercase()),
+            _ => text.to_owned(),
+        };
+        Self::status(panel, rect, &text, color);
         let recipe = station.recipe(&game.recipes);
         let coal = game.items.find("coal");
-        let inside = |slot: usize| {
-            station
-                .store
-                .get(slot)
-                .map(|stack| (stack.item, stack.count))
+        let loads = game.filling(desk.station);
+        let inside = |slot: usize| slots[slot].stack.map(|stack| (stack.item, stack.count));
+        // What filling it up would add.
+        let adds = |slot: usize| {
+            let mut loads = loads.iter();
+            loads.find(|load| slots[slot].takes(&game.items, load.item))
         };
+        let next = slots[IN].only(&game.items);
+        let next = next.or(adds(IN).map(|load| load.item));
         let made = inside(OUT).map(|(item, _)| item);
-        let makes = made.or(recipe.map(|recipe| recipe.makes.0));
+        let coming = next.and_then(|ore| game.recipes.iter().find(|recipe| recipe.takes.0 == ore));
+        let makes = made.or(recipe.or(coming).map(|recipe| recipe.makes.0));
         for (slot, left, ghost, plain) in [
-            (IN, 12, None, "Ore"),
-            (FUEL, 108, coal, "Coal"),
+            (IN, 12, next, "Ore"),
+            (FUEL, 116, coal, "Coal"),
             (OUT, w - 90, makes, "Bars"),
         ] {
-            let (left, top) = (x + left, y + 40);
+            let (left, top) = (x + left, y + 38);
             let place = [left, top, 34, 34];
             let what = inside(slot);
             let item = what.map(|(item, _)| item).or(ghost);
@@ -1064,29 +1136,37 @@ impl Windows {
             }
             let offer = match (slot, what) {
                 (_, Some((item, _))) => Some(take(game, goods, station, item)),
-                (FUEL, None) => coal.and_then(|coal| give(game, goods, coal)),
-                _ => None,
+                (OUT, None) => None,
+                _ => ghost.map(|item| put(game, goods, desk.station, item)),
             };
             if offer.is_some_and(|offer| touch.take_up(place, offer)) {
                 panel.veil(left, top, 34, 34, WHITE, 0.2);
             }
             panel.inset(left, top, 34, 34);
             if let Some(item) = item {
-                let light = if count > 0 { 1.0 } else { 0.25 };
+                let light = if count > 0 { 1.0 } else { 0.3 };
                 panel.lit_sprite(goods.icon(item), left + 9, top + 9, light);
             }
-            let name = item.map_or(plain.to_owned(), |item| short(label(game, item)));
+            if slots[slot].filter.is_some() {
+                panel.lock(left + 23, top + 21, LOCK);
+            }
+            let name = item.map_or(plain.to_owned(), |item| stock::short(label(game, item)));
             let color = if count > 0 { CREAM } else { DIM };
             panel.text(left + 40, top + 5, &name, color);
             let color = if count > 0 { GOLD } else { 0x7d7486 };
-            panel.text(left + 40, top + 20, &goods.number(count), color);
+            let number = goods.number(count);
+            panel.text(left + 40, top + 20, &number, color);
+            if let Some(load) = adds(slot).filter(|_| slot != OUT) {
+                let after = left + 44 + panel.canvas().width(&number);
+                panel.text(after, top + 20, &format!("+{}", load.count()), MORE);
+            }
         }
         // What is left of the coal that burns now.
         let fire = (26.0 * station.heat as f32 / BURN as f32).ceil() as i32;
-        panel.rect(x + 108 + 28, y + 43, 4, 28, 0x0d0a12);
-        panel.rect(x + 108 + 29, y + 44 + 26 - fire, 2, fire, FIRE);
+        panel.rect(x + 116 + 28, y + 41, 4, 28, 0x0d0a12);
+        panel.rect(x + 116 + 29, y + 42 + 26 - fire, 2, fire, FIRE);
         // The batch that it is on.
-        let (left, top, wide) = (x + 186, y + 52, w - 90 - 186 - 12);
+        let (left, top, wide) = (x + 204, y + 50, w - 90 - 204 - 12);
         panel.well(left, top, wide, 9, 0x0d0a12);
         if let Some(recipe) = recipe {
             let done = station.done as f32 / recipe.ticks.max(1) as f32;
@@ -1095,33 +1175,68 @@ impl Windows {
             panel.veil(left, top, full, 2, WHITE, 0.43);
             panel.rect(left, top + 7, full, 2, 0xc4501f);
         }
-        panel.groove(x + 8, y + 84, w - 16);
+        Self::locks(panel, sight, touch, [x + 12, y + 80]);
+        panel.groove(x + 8, y + 108, w - 16);
 
-        let [first, second] = words(game, station, state);
-        panel.text(x + 12, y + 95, &first, DIM);
-        panel.text(x + 12, y + 111, &second, DIM);
+        let [first, second] = words(game, station, state, next);
+        panel.text(x + 12, y + 119, &first, DIM);
+        panel.text(x + 12, y + 135, &second, DIM);
         if let Some(item) = makes {
             let sum = goods.number(game.worth(item));
             let number = panel.canvas().width(&sum);
-            panel.text_to(x + w - 12, y + 111, &sum, GOLD);
-            panel.sprite(goods.coin, x + w - 24 - number, y + 111);
-            panel.text_to(x + w - 29 - number, y + 111, "Sells for", DIM);
+            panel.text_to(x + w - 12, y + 135, &sum, GOLD);
+            panel.sprite(goods.coin, x + w - 24 - number, y + 135);
+            panel.text_to(x + w - 29 - number, y + 135, "Sells for", DIM);
         }
-        self.pack(panel, touch, [x + w - 10, y + 88], false);
+        self.pack(panel, touch, [x + w - 10, y + 112], false);
 
-        let order = game.hold.stacks().any(|stack| {
-            let one = Stack::new(stack.item, 1);
-            station.store.room(&game.items, &one) > 0
+        Self::fill(panel, sight, touch, rect, Half::Left, "Nothing to put in");
+        let text = made.map_or("bars".to_owned(), |item| {
+            many(&stock::short(label(game, item)))
         });
-        let text = ("Fill it up", goods.key(Act::Use), None);
-        let order = order.then_some(Order::PutAll);
-        Self::button(panel, touch, rect, Half::Left, text, order);
-        let text = made.map_or("bars".to_owned(), |item| many(&short(label(game, item))));
         let text = format!("Take the {}", text.rsplit(' ').next().unwrap_or(&text));
         let room = |item| game.hold.room(&game.items, &Stack::new(item, 1)) > 0;
         let order = made.is_some_and(room).then_some(Order::TakeAll);
-        let text = (&*text, goods.key(Act::Other), None);
+        let text = (&*text, goods.key(Act::Other), Vec::new());
         Self::button(panel, touch, rect, Half::Right, text, order);
+    }
+
+    /// Everything a furnace takes, to lock it to one of them and free it again.
+    fn locks(panel: &mut Panel<'_>, sight: Sight<'_>, touch: &mut Touch, [x, y]: [i32; 2]) {
+        const SIDE: i32 = 22;
+        let Sight {
+            goods,
+            game,
+            station,
+            ..
+        } = sight;
+        let slot = &station.store.slots()[IN];
+        let locked = slot.filter.as_ref().and(slot.only(&game.items));
+        panel.text(x, y + 7, "Lock to", DIM);
+        let mut left = x + panel.canvas().width("Lock to") + 8;
+        for recipe in &game.recipes {
+            let ore = recipe.takes.0;
+            let on = locked == Some(ore);
+            let place = [left, y, SIDE, SIDE];
+            let name = label(game, ore).to_lowercase();
+            let offer = if on {
+                (Order::Lock(None), "Take anything again".to_owned())
+            } else {
+                (Order::Lock(Some(ore)), format!("Only take {name}"))
+            };
+            panel.well(left, y, SIDE, SIDE, if on { 0x4a3524 } else { 0x15111c });
+            if touch.take_up(place, Ok(offer)) {
+                panel.veil(left, y, SIDE, SIDE, WHITE, 0.2);
+            }
+            panel.inset(left, y, SIDE, SIDE);
+            let light = if on || locked.is_none() { 1.0 } else { 0.4 };
+            panel.lit_sprite(goods.icon(ore), left + 3, y + 3, light);
+            if on {
+                panel.picked(left, y, SIDE, SIDE);
+                panel.lock(left + 14, y + 12, LOCK);
+            }
+            left += SIDE + 4;
+        }
     }
 
     /// What the chip that packs up a machine says.
@@ -1220,12 +1335,18 @@ pub fn lacks(game: &Mine, goods: &Goods, plan: usize) -> Vec<String> {
 }
 
 /// What a furnace does and for how long, in two lines.
-fn words(game: &Mine, station: &Station, state: State) -> [String; 2] {
-    let Some(recipe) = station.recipe(&game.recipes) else {
+fn words(game: &Mine, station: &Station, state: State, next: Option<ItemId>) -> [String; 2] {
+    let slot = &station.store.slots()[IN];
+    let of = |item| {
+        game.recipes
+            .iter()
+            .find(|recipe| Some(recipe.takes.0) == item)
+    };
+    let Some(recipe) = station.recipe(&game.recipes).or_else(|| of(next)) else {
         let first = "Put in ore, or dirt for bricks".to_owned();
         return [first, "It burns coal".to_owned()];
     };
-    let made = short(label(game, recipe.makes.0)).to_lowercase();
+    let made = stock::short(label(game, recipe.makes.0)).to_lowercase();
     let from = label(game, recipe.takes.0);
     let from = from.strip_suffix(" ore").unwrap_or(from);
     let seconds = span(u64::from(recipe.ticks));
@@ -1244,7 +1365,11 @@ fn words(game: &Mine, station: &Station, state: State) -> [String; 2] {
                 format!("Coal for {}", count_of(&batches.to_string(), &made))
             }
         },
-        State::NeedsOre => format!("Put in more {}", many(from)),
+        State::NeedsOre if slot.stack.is_some() => format!("Put in more {}", many(from)),
+        State::NeedsOre if slot.filter.is_some() => {
+            format!("It takes nothing but {}", many(from))
+        }
+        State::NeedsOre => "It burns coal".to_owned(),
         State::NeedsCoal => "Put in coal to go on".to_owned(),
         State::Full => format!("Take the {} to go on", many(&made)),
     };
@@ -1400,7 +1525,7 @@ mod tests {
                 .store
                 .make(&game.items, Stack::new(from, 1))
                 .unwrap();
-            assert_eq!(words(&game, &station, State::NeedsOre)[0], text);
+            assert_eq!(words(&game, &station, State::NeedsOre, None)[0], text);
         }
     }
 

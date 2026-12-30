@@ -638,8 +638,8 @@ fn a_charge_blows_a_hole_and_sets_off_the_next() {
     let mut runner = at_a(Machine::Lab, 0);
     give(&mut runner, "charge", 2);
     let charge = KIT.iter().position(|(name, _)| *name == "Blasting charge");
-    assert_eq!(runner.game.bar().get(4).copied(), charge);
-    assert_eq!(press(&mut runner, "Fifth"), []);
+    assert_eq!(runner.game.bar().get(3).copied(), charge);
+    assert_eq!(press(&mut runner, "Fourth"), []);
     // On the floor two tiles to the left and two more tiles on.
     let lab = runner.game.base.stations[1].at;
     let [first, second] = [lab.offset(-4, 3), lab.offset(-7, 3)];

@@ -317,28 +317,17 @@ impl Mine {
                 (pod || lab).then_some(Noise::Move)
             }
             Order::Put(item) => {
-                let moved = self.hold.move_to(items, &mut station.store, item, u64::MAX);
-                (moved > 0).then_some(Noise::Move)
+                let load = self.load(desk.station, item);
+                (self.haul(desk.station, load) > 0).then_some(Noise::Move)
             }
             Order::PutAll => {
                 let mut moved = 0;
-                if machine == Machine::Furnace {
-                    // The best of what there is, before the dirt gets in.
-                    let known = self.recipes.iter().filter(|recipe| !recipe.by_hand);
-                    let ores: Vec<_> = known.map(|recipe| recipe.takes).collect();
-                    let enough = |&&(item, n): &&(ItemId, u64)| self.hold.count(item) >= n;
-                    let best = ores.iter().rev().filter(enough).chain(ores.iter().rev());
-                    let best: Vec<ItemId> = best.map(|take| take.0).collect();
-                    let coal = items.find("coal");
-                    for item in best.into_iter().chain(coal) {
-                        let store = &mut station.store;
-                        moved += self.hold.move_to(items, store, item, u64::MAX);
-                    }
-                } else {
-                    moved = self.hold.move_all(items, &mut station.store);
+                for load in self.filling(desk.station) {
+                    moved += self.haul(desk.station, load);
                 }
                 (moved > 0).then_some(Noise::Move)
             }
+            Order::Lock(item) => self.lock(desk.station, item).then_some(Noise::Move),
             Order::Take(item) => {
                 let moved = station.store.move_to(items, &mut self.hold, item, u64::MAX);
                 (moved > 0).then_some(Noise::Move)
@@ -447,29 +436,27 @@ impl Mine {
         Some(item.map_or(0, |item| self.hold.count(item)))
     }
 
-    /// What is at hand, as indices into [`KIT`]: a place for every tool, the
-    /// torches, and what there is to put down. [`KEYS`] take them in this order.
-    pub fn bar(&self) -> Vec<usize> {
-        let shows = |&index: &usize| index < TOOLS || self.owns(index);
-        (0..KIT.len()).filter(shows).collect()
+    /// The best mining tool, as an index into [`KIT`]. It takes the place of the
+    /// one before, and the pickaxe stays for careful work. Without any this is
+    /// the first there is to build.
+    pub fn digger(&self) -> usize {
+        let best = (1..TOOLS).rev().find(|&tool| self.tools[tool]);
+        best.unwrap_or(1)
     }
 
-    /// Whether a plan makes a tool that the robot already has.
+    /// What is at hand, as indices into [`KIT`]: the pickaxe, a place for the
+    /// mining tool, the torches, and what there is to put down. [`KEYS`] take
+    /// them in this order.
+    pub fn bar(&self) -> Vec<usize> {
+        let others = (TOOLS..KIT.len()).filter(|&index| self.owns(index));
+        [0, self.digger()].into_iter().chain(others).collect()
+    }
+
+    /// Whether a plan makes a tool that the robot already has, or has a better
+    /// one for.
     pub fn built(&self, plan: usize) -> bool {
         let makes = self.plans.get(plan).map(|plan| plan.makes);
-        matches!(makes, Some(Product::Tool(tool)) if self.owns(tool))
-    }
-
-    /// The hold and the pod's store without all of this, if it is there.
-    pub(crate) fn without(&self, takes: &[(ItemId, u64)]) -> Option<(Container, Container)> {
-        let mut hold = self.hold.clone();
-        let mut store = self.base.stations.first()?.store.clone();
-        for &(item, count) in takes {
-            let carried = hold.count(item).min(count);
-            hold.take(item, carried).ok()?;
-            store.take(item, count - carried).ok()?;
-        }
-        Some((hold, store))
+        matches!(makes, Some(Product::Tool(tool)) if self.tools[tool..].contains(&true))
     }
 
     /// Whether a plan can be built now.
@@ -477,7 +464,7 @@ impl Mine {
         self.after_building(plan).is_some()
     }
 
-    /// The hold and the pod's store after building a plan, if it can be.
+    /// The hold and storage after building a plan, if it can be.
     fn after_building(&self, index: usize) -> Option<(Container, Container)> {
         let plan = self.plans.get(index)?;
         if self.built(index) || self.secret(index).is_some() || self.money < plan.coins {
@@ -490,7 +477,7 @@ impl Mine {
         Some((hold, store))
     }
 
-    /// Builds a plan with what is in the hold and the pod.
+    /// Builds a plan with what is in the hold and in storage.
     fn build(&mut self, index: usize) -> bool {
         let Some((hold, store)) = self.after_building(index) else {
             return false;
@@ -504,12 +491,6 @@ impl Mine {
         self.hold = hold;
         self.base.stations[0].store = store;
         true
-    }
-
-    /// How many of an item the workshop can use: in the hold and in the pod.
-    pub fn supply(&self, item: ItemId) -> u64 {
-        let pod = self.base.stations.first();
-        self.hold.count(item) + pod.map_or(0, |pod| pod.store.count(item))
     }
 
     /// Takes a machine down. What doesn't fit in the hold falls to the ground.

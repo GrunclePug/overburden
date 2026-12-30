@@ -100,7 +100,7 @@ pub fn commas(number: u64) -> String {
 }
 
 /// A number in three digits and a letter, once it has five.
-fn short(number: u64) -> String {
+pub fn short(number: u64) -> String {
     let (unit, letter) = match number {
         0..10_000 => return commas(number),
         10_000..1_000_000 => (1000, 'k'),
@@ -113,6 +113,15 @@ fn short(number: u64) -> String {
         format!("{whole}{letter}")
     } else {
         format!("{whole}.{tenth}{letter}")
+    }
+}
+
+/// A number for where there is no room for four digits.
+pub fn tight(number: u64) -> String {
+    match number {
+        1_000..100_000 => format!("{}k", number / 1000),
+        100_000..1_000_000 => format!("0.{}M", number / 100_000),
+        _ => short(number),
     }
 }
 
@@ -134,6 +143,14 @@ mod tests {
         ] {
             assert_eq!(commas(number), long);
             assert_eq!(short(number), cut);
+        }
+        for (number, cut) in [
+            (999, "999"),
+            (9_999, "9k"),
+            (99_999, "99k"),
+            (999_999, "0.9M"),
+        ] {
+            assert_eq!(tight(number), cut);
         }
     }
 

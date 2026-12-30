@@ -15,7 +15,7 @@ use overburden::rig::{Bore, HUNGRY, KEEP, LASTS, STASH, TANK};
 use crate::panel::{CREAM, GOLD, Panel, RED, WHITE, over};
 use crate::stock::{Line, label, short};
 use crate::widgets::{Cells, DIM, wrap};
-use crate::windows::{FIRE, Half, Sight, Touch, Windows, give, span, take};
+use crate::windows::{FIRE, Half, Sight, Touch, Windows, put, span, take};
 
 /// The size that an auto drill's window wants.
 pub const RIG: [i32; 2] = [308, 180];
@@ -55,8 +55,6 @@ const CAVE: [&str; 13] = [
 const TILE: i32 = 8;
 const PICTURE: [i32; 2] = [88, 104];
 const FLOOR: i32 = 64;
-/// How far a node's picture sticks out of its tiles.
-const RIM: i32 = 2;
 
 /// The item that a kind of ore gives.
 pub fn piece(game: &Mine, ore: Kind) -> Option<ItemId> {
@@ -317,19 +315,13 @@ impl Feeders {
         panel.text_to(end, top + 5, &first, light);
         panel.text_to(end, top + 20, &second, color);
 
-        let order = game
-            .hold
-            .stacks()
-            .any(|stack| fits(game, station, stack.item));
-        let order = order.then_some(Order::PutAll);
-        let text = ("Put in coal", goods.key(Act::Use), None);
-        Windows::button(panel, touch, rect, Half::Left, text, order);
+        Windows::fill(panel, sight, touch, rect, Half::Left, "Put in coal");
         let some = station.store.get(STASH).is_some_and(|stack| {
             let one = Stack::new(stack.item, 1);
             game.hold.room(&game.items, &one) > 0
         });
         let order = some.then_some(Order::TakeAll);
-        let text = ("Take it all", goods.key(Act::Other), None);
+        let text = ("Take it all", goods.key(Act::Other), Vec::new());
         Windows::button(panel, touch, rect, Half::Right, text, order);
     }
 
@@ -384,7 +376,7 @@ impl Feeders {
         let left = middle - 12;
         let top = floor - 32;
         if let Some(&(_, node)) = self.nodes.iter().find(|(kind, _)| *kind == ore) {
-            panel.sprite(node, left - RIM, floor - RIM);
+            panel.sprite(node, left, floor);
         }
         let turn = |each: u32| if digs { (age / each % 4) as usize } else { 0 };
         panel.sprite(self.auger[turn(3)], left + 8, top + 20);
@@ -442,12 +434,7 @@ impl Feeders {
         age: u32,
     ) {
         let [x, y, w, _] = rect;
-        let Sight {
-            goods,
-            game,
-            station,
-            ..
-        } = sight;
+        let Sight { game, station, .. } = sight;
         let live = station.works();
         let (text, color) = hum(game, station);
         let line = [x + EDGE, y + TOP, w - 2 * EDGE, SCREEN];
@@ -474,19 +461,8 @@ impl Feeders {
 
         let text = "Charges the robot while it is near";
         panel.text_mid(x + w / 2, top + SLOT + 11, text, DIM);
-        let order = game
-            .hold
-            .stacks()
-            .any(|stack| fits(game, station, stack.item));
-        let order = order.then_some(Order::PutAll);
-        let text = ("Put in coal", goods.key(Act::Use), None);
-        Windows::button(panel, touch, rect, Half::Both, text, order);
+        Windows::fill(panel, sight, touch, rect, Half::Both, "Put in coal");
     }
-}
-
-/// Whether there is room for one more of an item in a station.
-fn fits(game: &Mine, station: &Station, item: ItemId) -> bool {
-    station.store.room(&game.items, &Stack::new(item, 1)) > 0
 }
 
 /// Bits of ore in a tile of rock.
@@ -534,7 +510,7 @@ fn coal(panel: &mut Panel<'_>, sight: Sight<'_>, touch: &mut Touch, [x, y]: [i32
         goods,
         game,
         station,
-        ..
+        desk,
     } = sight;
     let Some(coal) = game.items.find("coal") else {
         return;
@@ -548,11 +524,11 @@ fn coal(panel: &mut Panel<'_>, sight: Sight<'_>, touch: &mut Touch, [x, y]: [i32
         panel.ground(place, goods.ground(&item.kind), x, 0.62);
     }
     let offer = if count > 0 {
-        Some(take(game, goods, station, coal))
+        take(game, goods, station, coal)
     } else {
-        give(game, goods, coal)
+        put(game, goods, desk.station, coal)
     };
-    if offer.is_some_and(|offer| touch.take_up(place, offer)) {
+    if touch.take_up(place, offer) {
         panel.veil(x, y, SLOT, SLOT, WHITE, 0.2);
     }
     panel.inset(x, y, SLOT, SLOT);

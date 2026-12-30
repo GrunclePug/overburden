@@ -11,9 +11,10 @@ Overburden is a 2D mining game for Linux in the spirit of Terraria. A robot land
 ## Features
 
 * **Layers**: Dig through four kinds of ground, each with its own ores and each harder than the one above.
-* **Drop pod**: Home. It charges the battery, stores two tonnes, sells your goods to the ship in orbit by rocket, and has a workshop.
-* **Furnaces**: Burn coal to turn ore into bars, which are worth more, and dirt into bricks. Build as many as you like, anywhere there is level ground.
-* **Tools**: Start with a pickaxe and build a drill and a laser from what you smelt. Hard rock needs a better tool.
+* **Drop pod**: Home. It charges the battery, sells your goods to the ship in orbit by rocket, and has a workshop.
+* **Storage**: The pod keeps any amount of anything. Whatever you build, study or fill takes from your hold first and then from storage, wherever you are.
+* **Furnaces**: Burn coal to turn ore into bars, which are worth more, and dirt into bricks. Build as many as you like, anywhere there is level ground, and lock one to a single ore if you want.
+* **Tools**: Keep the pickaxe for careful work, and build a drill and then a laser to go fast. Hard rock needs a better tool.
 * **Elevators**: Build a winch over a shaft you dug and ride its car up and down. Open the winch and put in bars to make it go deeper.
 * **Research**: Build a research station and pick your way down a tree with four branches: robot, power, machines and processing. Each row takes money, things you made and pieces of a deeper layer.
 * **Nodes and auto drills**: The richest veins grow around a node, which never runs out. Put an auto drill on it with some coal, and it brings up ore while you do something else.
@@ -70,8 +71,8 @@ An installed game starts with `overburden`.
 | W, S in an elevator | Drive it up or down. It stops where you let go |
 | Left button | Dig, or place what is in hand |
 | Right button or F | Place a torch |
-| 1 to 4 or the wheel | Take the pickaxe, drill, laser or torches |
-| 5 to 0 or the wheel | Take what there is to put down: blasting charges and machines, as the toolbar shows them |
+| 1, 2, 3 or the wheel | Take the pickaxe, your best mining tool or torches |
+| 4 to 0 or the wheel | Take what there is to put down: blasting charges and machines, as the toolbar shows them |
 | E | Open the pod or a machine, then the orange button. In a shaft, call the elevator |
 | R | The blue button in a window |
 | Tab | The pod's next page |
@@ -130,7 +131,7 @@ make build      # release build
 make clean      # remove build output
 ```
 
-The rules are in `src/game.rs` and `src/world.rs`, the picture is in `src/scene.rs`, the pod and the machines are in `src/base.rs`, `src/camp.rs`, `src/lift.rs`, `src/rig.rs` and `src/node.rs`, research is in `src/research.rs`, and the interface is in `src/hud.rs`, `src/windows.rs`, `src/tree.rs`, `src/menu.rs` and `src/panel.rs`. Tiles, layers, items, art and the font are RON files in `assets/`.
+The rules are in `src/game.rs` and `src/world.rs`, the picture is in `src/scene.rs`, the pod and the machines are in `src/base.rs`, `src/camp.rs`, `src/stores.rs`, `src/lift.rs`, `src/rig.rs` and `src/node.rs`, research is in `src/research.rs`, and the interface is in `src/hud.rs`, `src/windows.rs`, `src/tree.rs`, `src/menu.rs` and `src/panel.rs`. Tiles, layers, items, art and the font are RON files in `assets/`.
 
 ### With a local Oxel
 

@@ -4,7 +4,6 @@
 use oxel_2d::{Canvas, SpriteId};
 use oxel_core::libm;
 use oxel_inventory::ItemId;
-use oxel_inventory::container::Stack;
 use oxel_tiles::Kind;
 
 use overburden::base::{Order, Station};
@@ -14,10 +13,11 @@ use overburden::lift::{Lift, Stop, Trip};
 use overburden::world::SURFACE;
 
 use crate::hud::ease;
+use crate::options::short;
 use crate::panel::{CREAM, GOLD, Panel, WHITE, ink, over};
 use crate::stock::{Goods, label};
 use crate::widgets::DIM;
-use crate::windows::{FOOT, Half, Offer, Sight, Touch, Windows, give, take};
+use crate::windows::{FOOT, Half, Offer, Sight, Touch, Windows, put, take};
 
 /// How far down the window's parts begin.
 const TOP: i32 = 35;
@@ -239,18 +239,14 @@ impl Winch {
         }
         let last = game.next_length(station).is_none();
         if !last {
-            let room = |stack: &Stack| {
-                let one = Stack::new(stack.item, 1);
-                station.store.room(&game.items, &one) > 0
-            };
-            let order = game.hold.stacks().any(room).then_some(Order::PutAll);
-            let text = ("Put it in", goods.key(Act::Use), None);
+            let order = (!game.filling(desk.station).is_empty()).then_some(Order::PutAll);
+            let text = ("Put it in", goods.key(Act::Use), Vec::new());
             Windows::button(panel, touch, rect, Half::Left, text, order);
         }
         let (text, order) = trip(game, desk.station);
         let key = goods.key(Act::Other);
         let half = if last { Half::Whole } else { Half::Right };
-        Windows::button(panel, touch, rect, half, (text, key, None), order);
+        Windows::button(panel, touch, rect, half, (text, key, Vec::new()), order);
     }
 
     /// The ground with the shaft in it, and the car where it is.
@@ -618,7 +614,8 @@ impl Winch {
         }
     }
 
-    /// One material: how much of it is in, and what the hold could add.
+    /// One material: how much of it there is, how much of that is in, and what
+    /// the hold and storage could add.
     fn material(
         &self,
         panel: &mut Panel<'_>,
@@ -628,7 +625,7 @@ impl Winch {
         beside: Option<i32>,
     ) {
         let Sight { goods, game, .. } = sight;
-        let more = game.hold.count(fill.item);
+        let more = game.supply(fill.item);
         let adds = more.min(fill.need.saturating_sub(fill.have));
         panel.well(x, y, TALL, TALL, 0x15111c);
         if let Some(item) = game.items.get(fill.item) {
@@ -641,8 +638,13 @@ impl Winch {
         let line = y + 1;
         panel.text(left, line, label(game, fill.item), CREAM);
         let need = format!("/{}", goods.number(fill.need));
-        let shown = (fill.shown.round() as u64).min(fill.need);
-        let (have, after) = if shown == fill.need {
+        // While the bars of the last length fill up, all of it is there.
+        let shown = if self.fills_up() {
+            fill.need
+        } else {
+            fill.have + more
+        };
+        let (have, after) = if shown >= fill.need {
             (DONE, DONE)
         } else {
             (CREAM, DIM)
@@ -650,7 +652,7 @@ impl Winch {
         let line = if beside.is_some() { y + 14 } else { line };
         panel.text_to(x + w, line, &need, after);
         let at = x + w - panel.canvas().width(&need);
-        panel.text_to(at, line, &goods.number(shown), have);
+        panel.text_to(at, line, &short(shown), have);
         let end = x + w - beside.map_or(0, |number| number + 6);
         let bar = [left, y + 15, end - left, 7];
         let color = goods.color(fill.item);
@@ -694,7 +696,7 @@ impl Winch {
 /// How wide the most is that a material's number gets.
 fn number(canvas: &Canvas<'_>, goods: &Goods, need: u64) -> i32 {
     let need = goods.number(need);
-    canvas.width(&format!("{need}/{need}"))
+    canvas.width(&format!("9,999/{need}"))
 }
 
 /// A band of light that goes over something as `part` goes from 0 to 1.
@@ -823,10 +825,11 @@ fn go(game: &Mine, station: &Station, stop: Stop, (here, riding): (bool, bool)) 
 /// What a click on a material does: put it in, or take it back if there is
 /// nothing to add.
 fn give_or_take(game: &Mine, goods: &Goods, station: &Station, item: ItemId) -> Offer {
-    match give(game, goods, item) {
-        Some(Ok(offer)) => Ok(offer),
+    let index = game.base.desk.map_or(0, |desk| desk.station);
+    match put(game, goods, index, item) {
+        Ok(offer) => Ok(offer),
         _ if station.store.count(item) > 0 => take(game, goods, station, item),
-        _ => Err("You have none with you".to_owned()),
+        _ => Err("You have none".to_owned()),
     }
 }
 
@@ -860,6 +863,8 @@ fn ends(game: &Mine, station: &Station) -> String {
 
 #[cfg(test)]
 mod tests {
+    use oxel_inventory::container::Stack;
+
     use super::*;
     use overburden::base::{Desk, Page};
     use overburden::world;
@@ -1044,7 +1049,7 @@ mod tests {
             let station = &game.base.stations[1];
             give_or_take(game, &goods, station, brick).map(|(order, _)| order)
         };
-        assert_eq!(order(&game), Err("You have none with you".to_owned()));
+        assert_eq!(order(&game), Err("You have none".to_owned()));
         game.hold.put(&game.items, Stack::new(brick, 13)).unwrap();
         assert_eq!(order(&game), Ok(Order::Put(brick)));
         let store = &mut game.base.stations[1].store;

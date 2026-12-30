@@ -11,8 +11,6 @@ use crate::items::{Items, Recipe};
 use crate::lift::Lift;
 use crate::rig::bins;
 
-/// How many kilograms the pod stores.
-const STORE: u64 = 2000;
 /// How much ore and coal a furnace takes, and how much it makes before it stops.
 const ORE: u64 = 100;
 const COAL: u64 = 50;
@@ -103,7 +101,8 @@ impl Station {
     /// [`Station::winch`].
     pub fn new(machine: Machine, at: TilePos, items: &Items, recipes: &[Recipe]) -> Self {
         let store = match machine {
-            Machine::Pod | Machine::Winch => Container::loose(Some(STORE)),
+            // There is room for all that machines will ever bring.
+            Machine::Pod | Machine::Winch => Container::loose(None),
             Machine::Furnace => {
                 let ores = recipes.iter().map(|recipe| recipe.takes.0).collect();
                 let coal = items.find("coal").into_iter().collect();
@@ -132,6 +131,7 @@ impl Station {
         let slots = new.slots().iter().zip(self.store.slots());
         let slots = slots.map(|(new, old)| Slot {
             stack: old.stack,
+            filter: old.filter.clone(),
             ..new.clone()
         });
         self.store = Container::fixed(slots.collect());
@@ -252,10 +252,15 @@ pub enum Order {
     Close,
     /// Turn to a page of the pod's.
     Turn(Page),
-    /// Put all of an item in, or as much as fits.
+    /// Put all of an item in, or as much as fits. Machines get it from storage
+    /// too: see [`crate::stores`].
     Put(ItemId),
-    /// Put in everything that fits.
+    /// Put in everything that fits, as [`Mine::filling`] says.
+    ///
+    /// [`Mine::filling`]: crate::game::Mine::filling
     PutAll,
+    /// Let a furnace take only one kind of ore, or any again.
+    Lock(Option<ItemId>),
     /// Take all of an item out, or as much as fits in the hold.
     Take(ItemId),
     /// Take out everything that fits. From a furnace, what it made.
@@ -279,6 +284,7 @@ pub enum Order {
 impl From<Order> for Command {
     fn from(order: Order) -> Self {
         let small = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
+        let mut b = 0;
         let (kind, a) = match order {
             Order::Close => (0, 0),
             Order::Turn(page) => (1, page as u32),
@@ -293,8 +299,12 @@ impl From<Order> for Command {
             Order::PackUp => (10, 0),
             Order::Go(to) => (11, to),
             Order::Study(topic) => (12, small(topic)),
+            Order::Lock(item) => {
+                b = u32::from(item.is_some());
+                (13, item.map_or(0, |item| item.0))
+            }
         };
-        Self { kind, a, b: 0 }
+        Self { kind, a, b }
     }
 }
 
@@ -316,6 +326,7 @@ impl Order {
             10 => Self::PackUp,
             11 => Self::Go(a),
             12 => Self::Study(a as usize),
+            13 => Self::Lock((command.b == 1).then_some(ItemId(a))),
             _ => return None,
         })
     }

@@ -54,6 +54,15 @@ impl Hand {
     }
 }
 
+/// A picture on a button and a number beside it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Extra {
+    pub icon: SpriteId,
+    /// How many pixels each side of the picture has.
+    pub side: i32,
+    pub text: String,
+}
+
 /// A button's kind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Press {
@@ -184,7 +193,7 @@ impl Panel<'_> {
     /// Something to press that has a key.
     pub fn button(&mut self, x: i32, y: i32, w: i32, text: &str, key: &str, main: bool) {
         let press = if main { Press::Main } else { Press::Other };
-        self.press([x, y, w], text, Some(key), None, press, false);
+        self.press([x, y, w], text, Some(key), &[], press, false);
     }
 
     /// As [`Panel::button`], with a sum of money after its text.
@@ -193,7 +202,7 @@ impl Panel<'_> {
         [x, y, w]: [i32; 3],
         text: &str,
         key: Option<&str>,
-        money: Option<(SpriteId, &str)>,
+        extras: &[Extra],
         press: Press,
         near: bool,
     ) {
@@ -211,8 +220,8 @@ impl Panel<'_> {
         if let Some(key) = key {
             wide += self.canvas().width(key) + 13;
         }
-        if let Some((_, sum)) = money {
-            wide += self.canvas().width(sum) + 20;
+        for extra in extras {
+            wide += extra.side + 11 + self.canvas().width(&extra.text);
         }
         let mut at = x + (w - wide) / 2;
         if let Some(key) = key {
@@ -220,10 +229,13 @@ impl Panel<'_> {
             at = self.key_in(at, y + 4, key, cap) + 1;
         }
         self.text(at, y + 6, text, if live { CREAM } else { DIM });
-        if let Some((coin, sum)) = money {
-            at += self.canvas().width(text) + 8;
-            self.sprite(coin, at, y + 6);
-            self.text(at + 12, y + 6, sum, 0xfff3b0);
+        at += self.canvas().width(text);
+        for extra in extras {
+            at += 8;
+            self.sprite(extra.icon, at, y + 10 - extra.side / 2);
+            at += extra.side + 3;
+            self.text(at, y + 6, &extra.text, 0xfff3b0);
+            at += self.canvas().width(&extra.text);
         }
     }
 
