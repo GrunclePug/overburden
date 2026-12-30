@@ -20,7 +20,7 @@ const LEAVE: f64 = 5.0;
 /// The share of the battery that the pod charges in a second.
 const CHARGER: f64 = 0.25;
 /// How far the robot is from where it places a machine, at most, in tiles.
-const ARM: f64 = 7.0;
+const ARM: f64 = 9.0;
 
 /// How far a point is from a station's edge, in tiles.
 fn gap(station: &Station, from: DVec2) -> f64 {
@@ -146,23 +146,28 @@ impl Mine {
             }
             at = at.offset(0, 1);
         }
-        (at, self.has_room(machine, at) && carried(at))
+        let fits = self.has_room(machine, at) && self.in_reach(machine, at);
+        (at, fits && carried(at))
     }
 
-    /// Whether nothing is where a machine would stand, and the robot is near
-    /// enough to put it there.
+    /// Whether nothing is where a machine would stand.
     pub(crate) fn has_room(&self, machine: Machine, at: TilePos) -> bool {
         let [w, h] = machine.size();
         let free = |pos: TilePos| {
             let empty = (self.grid.get(pos)).is_some_and(|cell| cell.front == Kind::AIR);
             empty && !self.base.stations.iter().any(|s| s.covers(pos))
         };
+        (0..w).all(|x| (0..h).all(|y| free(at.offset(x, y))))
+    }
+
+    /// Whether the robot is near enough to put a machine there.
+    pub(crate) fn in_reach(&self, machine: Machine, at: TilePos) -> bool {
+        let [w, h] = machine.size();
         let middle = DVec2::new(
             f64::from(at.x) + f64::from(w) / 2.0,
             f64::from(at.y) + f64::from(h) / 2.0,
         );
-        let near = middle.distance(self.body.pos) <= ARM;
-        near && (0..w).all(|x| (0..h).all(|y| free(at.offset(x, y))))
+        middle.distance(self.body.pos) <= ARM
     }
 
     /// The item that placing a machine takes.

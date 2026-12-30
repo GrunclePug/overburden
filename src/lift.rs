@@ -443,7 +443,7 @@ impl Mine {
             .filter(|&at| dug(at))
             .or_else(|| fitting.find(|&at| dug(at)));
         match best.or(first) {
-            Some(at) => (at, true),
+            Some(at) => (at, self.in_reach(machine, at)),
             None => (base, false),
         }
     }
