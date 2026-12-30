@@ -387,7 +387,7 @@ impl Windows {
             furnace: art.sprite("icon_furnace")?,
             winch: (art.sprite("icon_winch")?, Winch::default()),
             lab: (art.sprite("icon_lab")?, Tree::new(art, game)?),
-            feeders: Feeders::new(art)?,
+            feeders: Feeders::new(art, game)?,
             shelf: Shelf::new(game),
             open: None,
             age: 0,

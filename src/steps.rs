@@ -1,5 +1,5 @@
 //! The first steps: what to do next, until the robot has built its first tool,
-//! made its first winch longer and studied something.
+//! made its first winch longer, studied something and set up an auto drill.
 
 use oxel_inventory::ItemId;
 use oxel_inventory::container::Stack;
@@ -7,7 +7,10 @@ use oxel_inventory::container::Stack;
 use overburden::base::{FUEL, Machine, Page, Station};
 use overburden::game::{Act, Held, KEYS, KIT, Mine};
 use overburden::items::Product;
+use overburden::node::Node;
+use overburden::rig::{Bore, STASH};
 
+use crate::feeders::metal;
 use crate::stock::{Goods, label};
 use crate::windows::{State, count_of, lacks};
 
@@ -40,6 +43,12 @@ pub enum Step {
     Study,
     /// Place the blasting charge that is in hand.
     Blast,
+    /// Look at the node with this number. There is nothing to do.
+    Node(usize),
+    /// Take the auto drill to a node.
+    Seek,
+    /// Put coal in the auto drill.
+    Stoke,
 }
 
 /// What the player has shown to know already.
@@ -51,6 +60,8 @@ pub struct Known {
     pub rode: bool,
     /// What a blasting charge does.
     pub blasted: bool,
+    /// What a node is.
+    pub nodes: bool,
 }
 
 /// How deep the robot has been, in tiles, when a winch is worth its price.
@@ -59,6 +70,8 @@ const DEEP: i32 = 40;
 const DEEPER: i32 = 60;
 /// How far from a winch the robot is told to step into its car, in tiles.
 const CLOSE: f64 = 16.0;
+/// And how far from a node there is something to say about it.
+const SIGHT: f64 = 14.0;
 
 /// Whether a furnace is waiting for what the robot has with it.
 fn hungry(station: &Station, game: &Mine) -> bool {
@@ -118,10 +131,26 @@ fn paged(game: &Mine, step: Step) -> Option<Step> {
     (page != Some(want)).then_some(Step::Turn(want))
 }
 
+/// Whether the player can know of a node: it is dug free, and the robot has been
+/// there.
+pub fn shows(game: &Mine, node: &Node) -> bool {
+    game.is_bare(node) && game.seen.around(node.at.offset(1, 0)) > 0.35
+}
+
+/// A node by the robot, by its number.
+fn node_near(game: &Mine) -> Option<usize> {
+    let near = |node: &Node| node.middle().distance(game.body.pos) <= SIGHT;
+    let mut nodes = game.nodes.iter();
+    nodes.position(|node| near(node) && shows(game, node))
+}
+
 /// The next step, or `None` once there is nothing left to show.
 pub fn next(game: &Mine, known: Known) -> Option<Step> {
     if KIT[game.held].1 == Held::Charge && !known.blasted {
         return Some(Step::Blast);
+    }
+    if let Some(node) = node_near(game).filter(|_| !known.nodes) {
+        return Some(Step::Node(node));
     }
     let mut plans = game.plans.iter();
     let tool = plans.position(|plan| matches!(plan.makes, Product::Tool(_)))?;
@@ -131,7 +160,7 @@ pub fn next(game: &Mine, known: Known) -> Option<Step> {
         return if deep && !game.studied.contains(&true) {
             research(game)
         } else {
-            winch(game, known)
+            drill(game).or_else(|| winch(game, known))
         };
     }
     let furnaces = |station: &Station| station.machine == Machine::Furnace;
@@ -164,6 +193,31 @@ fn research(game: &Mine) -> Option<Step> {
     }
     // Its window says the rest.
     (!game.base.opened().is_some_and(lab)).then_some(Step::Study)
+}
+
+/// The steps to an auto drill that digs, once the pod can build one.
+fn drill(game: &Mine) -> Option<Step> {
+    let rig = |station: &Station| station.machine == Machine::Rig;
+    let mut rigs = (game.base.stations.iter())
+        .filter(|station| rig(station))
+        .peekable();
+    if rigs.peek().is_some() {
+        let new = |station: &Station| {
+            game.bore(station) == Bore::Cold && station.store.get(STASH).is_none()
+        };
+        // Its window says the rest.
+        let open = game.base.opened().is_some_and(rig);
+        return (rigs.all(new) && !open).then_some(Step::Stoke);
+    }
+    let kit = Product::Item(game.kit(Machine::Rig)?);
+    let plan = game.plans.iter().position(|plan| plan.makes == kit)?;
+    if game.secret(plan).is_some() {
+        return None;
+    }
+    match raise(game, Machine::Rig)? {
+        Step::Hold(_) if node_near(game).is_none() => Some(Step::Seek),
+        step => paged(game, step),
+    }
 }
 
 /// The steps from the first tool to a winch that goes deeper.
@@ -254,6 +308,8 @@ impl Step {
                 let key = goods.key(Act::Dig)?;
                 if machine == Machine::Winch {
                     format!("Point at your shaft. {key} puts the winch over it.")
+                } else if machine == Machine::Rig {
+                    format!("{key} puts the auto drill on the node")
                 } else {
                     let name = machine.label().to_lowercase();
                     format!("Point at the ground near you. {key} puts the {name} there.")
@@ -289,6 +345,18 @@ impl Step {
                 };
                 format!("{click} to place a charge, and get away")
             }
+            Self::Node(node) => {
+                let name = metal(game, game.nodes.get(node)?).to_lowercase();
+                format!("This is a {name} node. It never runs out, but only an auto drill digs it.")
+            }
+            Self::Seek if game.nodes.iter().any(|node| shows(game, node)) => {
+                "Take the auto drill to a node. The map in the pause menu shows them.".to_owned()
+            }
+            Self::Seek => "Find a node for the auto drill, in the middle of a rich vein".to_owned(),
+            Self::Stoke => {
+                let key = use_key?;
+                format!("Go to the auto drill, press {key} and put in coal")
+            }
         })
     }
 }
@@ -299,12 +367,15 @@ mod tests {
     use crate::options::Options;
     use overburden::base::Desk;
     use oxel_2d::{Input, KeyCode};
-    use oxel_core::SimRunner;
+    use oxel_core::{InputFrame, SimRunner};
+    use oxel_tiles::Kind;
+    use oxel_tiles::glam::DVec2;
 
     const DUG: Known = Known {
         dug: true,
         rode: false,
         blasted: false,
+        nodes: false,
     };
 
     /// Takes a machine in hand.
@@ -504,6 +575,62 @@ mod tests {
         game.base.desk = None;
         game.studied[0] = true;
         assert!(next(&game, DUG).is_none_or(|step| step != Step::Study));
+    }
+
+    #[test]
+    fn they_lead_to_an_auto_drill_on_a_node() {
+        let mut runner = SimRunner::<Mine>::new(7).unwrap();
+        let game = &mut runner.game;
+        game.base.landing = 0;
+        game.hold = oxel_inventory::container::Container::loose(Some(500));
+        game.tools = [true; 3];
+        game.money = 0;
+        game.deepest = DEEPER;
+        game.studied[0] = true;
+        let rig = plan_of(game, Machine::Rig);
+        assert_ne!(next(game, DUG), Some(Step::Bring(rig)), "it's a secret");
+        let topic = game.secret(rig).unwrap();
+        game.studied[topic] = true;
+        assert_eq!(next(game, DUG), Some(Step::Bring(rig)));
+        supply(game, rig);
+        game.money = game.plans[rig].coins;
+        assert_eq!(next(game, DUG), Some(Step::Build(rig)));
+        let kit = game.kit(Machine::Rig).unwrap();
+        game.hold.put(&game.items, Stack::new(kit, 1)).unwrap();
+        assert_eq!(next(game, DUG), Some(Step::Seek));
+
+        // By a node that is still in the ground there is nothing to say.
+        let copper = game.tiles.find("copper");
+        let mut nodes = game.nodes.iter();
+        let index = nodes.position(|node| Some(node.ore) == copper).unwrap();
+        let node = game.nodes[index];
+        let known = Known { nodes: true, ..DUG };
+        for (depth, first, then) in [
+            (-2, Step::Seek, Step::Seek),
+            (-1, Step::Node(index), Step::Hold(Machine::Rig)),
+        ] {
+            let game = &mut runner.game;
+            for x in -5..3 {
+                for y in -6..=depth {
+                    game.grid.set_front(node.at.offset(x, y), Kind::AIR);
+                }
+            }
+            game.body.pos = node.middle() - DVec2::new(4.0, 4.5);
+            runner.step(&InputFrame::default()).unwrap();
+            assert_eq!(next(&runner.game, DUG), Some(first), "{depth}");
+            assert_eq!(next(&runner.game, known), Some(then), "{depth}");
+        }
+        let game = &mut runner.game;
+        hold(game, Machine::Rig);
+        assert_eq!(next(game, known), Some(Step::Place(Machine::Rig)));
+        game.hold.take(kit, 1).unwrap();
+        let station = Station::new(Machine::Rig, node.seat(), &game.items, &game.recipes);
+        game.base.stations.push(station);
+        assert_eq!(next(game, known), Some(Step::Stoke));
+        let coal = Stack::new(game.items.find("coal").unwrap(), 2);
+        let store = &mut game.base.stations[1].store;
+        store.put(&game.items, coal).unwrap();
+        assert_ne!(next(game, known), Some(Step::Stoke));
     }
 
     #[test]

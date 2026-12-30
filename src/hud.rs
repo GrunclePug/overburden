@@ -4,20 +4,23 @@
 use oxel_2d::glam::{DVec2, Vec2};
 use oxel_2d::{Art, ArtError, Canvas, Hud, Keys, SpriteId, View};
 use oxel_core::libm;
+use oxel_tiles::{Kind, TilePos};
 
 use overburden::base::{Machine, Station};
 use overburden::game::{Act, Held, KIT, Mine, Noise, TOOLS};
 use overburden::items::Item;
 use overburden::lift::{TALL, Trip};
+use overburden::node::{self, Node};
 use overburden::world::HEIGHT;
 
+use crate::feeders::{metal, soft};
 use crate::options::Options;
 use crate::panel::{CREAM, GOLD, LOOKS, Panel, RED, ROW, Slot, Stuff, WHITE, places, rows_height};
 use crate::scene::MineScene;
-use crate::steps::{self, Known, Step};
+use crate::steps::{self, Known, Step, shows};
 pub use crate::stock::color;
 use crate::stock::{Goods, Line, Purse, label};
-use crate::widgets::{Cells, Hand, wrap};
+use crate::widgets::{Cells, DIM, Hand, wrap};
 use crate::windows::{Touch, Windows, give};
 
 /// The least room the interface needs. It is a little under a ninth of a
@@ -47,6 +50,8 @@ const SETTLED: u32 = 14;
 const TIP: [u32; 2] = [40 * 60, 100 * 60];
 /// How long each of two tips shows that take turns, in ticks.
 const TURN: u32 = 9 * 60;
+/// How long the one about nodes shows, and how much of it is enough.
+const NODES: [u32; 2] = [12 * 60, 4 * 60];
 /// Ticks of climbing or flying after which the player knows how.
 const LEARNT: u32 = 120;
 /// Ticks that the sun stays by the battery after it was last of use.
@@ -105,6 +110,56 @@ fn ride(game: &Mine) -> Option<&Station> {
 fn carried(game: &Mine) -> bool {
     let lift = ride(game).and_then(|station| station.lift);
     lift.is_some_and(|lift| lift.vel != 0.0 || lift.to.is_some())
+}
+
+/// The node that the player points at or that the robot's tool is at, by its
+/// number. One that is still in the ground keeps to itself.
+fn pointed(game: &Mine) -> Option<usize> {
+    if game.base.desk.is_some() || game.landing() || carried(game) {
+        return None;
+    }
+    let pos = TilePos::at(game.body.pos + game.aim.offset());
+    let at = |node: &Node| node.covers(pos) || game.target.is_some_and(|pos| node.covers(pos));
+    let mut nodes = game.nodes.iter();
+    nodes.position(|node| at(node) && shows(game, node))
+}
+
+/// Whether an auto drill stands on a node.
+fn taken(game: &Mine, node: &Node) -> bool {
+    let mut stations = game.base.stations.iter();
+    stations.any(|station| game.node_under(station) == Some(node))
+}
+
+/// Why the auto drill in hand can't go where the player points.
+fn trouble(game: &Mine) -> Option<&'static str> {
+    if KIT[game.held].1 != Held::Machine(Machine::Rig) {
+        return None;
+    }
+    let (at, fits) = game.site(Machine::Rig);
+    if fits {
+        return None;
+    }
+    let mut nodes = game.nodes.iter();
+    let node = nodes.find(|node| node.seat() == at && game.is_bare(node));
+    let Some(node) = node else {
+        return Some("An auto drill goes on a node");
+    };
+    let [w, h] = Machine::Rig.size();
+    let tiles = || (0..h).flat_map(|y| (0..w).map(move |x| at.offset(x, y)));
+    let mut stations = game.base.stations.iter();
+    let open = |pos| {
+        let cell = game.grid.get(pos);
+        cell.is_some_and(|cell| cell.front == Kind::AIR)
+    };
+    Some(if taken(game, node) {
+        "There is one on it already"
+    } else if stations.any(|station| tiles().any(|pos| station.covers(pos))) {
+        "Something stands in the way"
+    } else if !tiles().all(open) {
+        "Dig it free first"
+    } else {
+        "Go closer to it"
+    })
 }
 
 /// Where a station's prompt stands: over it, or over the car of a winch if the
@@ -206,6 +261,10 @@ pub struct Board {
     prices: f32,
     /// What is in reach while no window is open, and ticks since then.
     near: Option<(Near, u32)>,
+    /// The node that the player points at, and ticks since then.
+    node: Option<(usize, u32)>,
+    /// Ticks that the tip about nodes has shown.
+    noded: u32,
     /// What to do next, and ticks since that came up.
     step: (Option<Step>, u32),
     /// Whether the menu is over it, which has the mouse.
@@ -248,6 +307,8 @@ impl Board {
             moved: 0,
             reached: (reached(game), NEWS),
             known: Known::default(),
+            node: None,
+            noded: 0,
             aboard: 0,
             out: if game.landing() { 0 } else { u32::MAX },
             prices: 0.0,
@@ -288,6 +349,18 @@ impl Board {
         self.known.dug |= !game.hold.is_empty() || game.deepest > 4;
         self.known.rode |= carried(game);
         self.known.blasted |= !game.charges.is_empty();
+        self.node = pointed(game).map(|node| match self.node {
+            Some((before, ticks)) if before == node => (node, ticks.saturating_add(1)),
+            _ => (node, 0),
+        });
+        let rig = |station: &Station| station.machine == Machine::Rig;
+        let [all, enough] = NODES;
+        let tells = matches!(self.step.0, Some(Step::Node(_)));
+        if tells && !self.windows.is_open() {
+            self.noded += 1;
+        }
+        self.known.nodes |= self.noded >= if tells { all } else { enough };
+        self.known.nodes |= game.base.stations.iter().any(rig);
         let step = steps::next(game, self.known);
         self.windows.lead = match step {
             Some(Step::Turn(page)) if self.goods.options.tips => Some(page),
@@ -406,6 +479,7 @@ impl Board {
             self.strip(&mut panel, game, -slide(230), room);
         }
         if !self.windows.is_open() {
+            self.node_tag(&mut panel, game, view);
             self.prompt(&mut panel, game, view);
         }
         let (places, low) = self.hold(&mut panel, game, &mut touch, slide(200));
@@ -436,6 +510,41 @@ impl Board {
             (126, 10.0)
         };
         wide + (more * ease(prices)).round() as i32
+    }
+
+    /// The name of the node that the player points at, below it.
+    fn node_tag(&self, panel: &mut Panel<'_>, game: &Mine, view: View) {
+        let Some((node, ticks)) = self.node else {
+            return;
+        };
+        let Some(node) = game.nodes.get(node) else {
+            return;
+        };
+        let name = format!("{} node", metal(game, node));
+        let more = if taken(game, node) || KIT[game.held].1 == Held::Machine(Machine::Rig) {
+            None
+        } else if soft(game, node.ore) {
+            Some("Needs an auto drill")
+        } else {
+            Some("Needs a better auto drill")
+        };
+        let width = |text| panel.canvas().width(text);
+        let full = width(&name).max(more.map_or(0, width)) + 16;
+        let part = ease((ticks + 1) as f32 / PROMPT);
+        let w = 16 + ((full - 16) as f32 * part).round() as i32;
+        let h = if more.is_some() { 34 } else { 20 };
+        let below = node.middle() + DVec2::new(0.0, f64::from(node::SIZE[1]) / 2.0 + 0.5);
+        let [x, y] = panel.canvas().at(view.to_screen(below));
+        // Beside the hold and not under it.
+        let hold = panel.canvas().size()[0] - self.hold_width(0.0) - 12;
+        let x = if x < hold { x.min(hold - full / 2) } else { x };
+        panel.plate([x - w / 2, y, w, h]);
+        if part > 0.9 {
+            panel.text_mid(x, y + 5, &name, CREAM);
+            if let Some(more) = more {
+                panel.text_mid(x, y + 19, more, DIM);
+            }
+        }
     }
 
     /// What Use does here.
@@ -797,19 +906,25 @@ impl Board {
         } else if game.low && !open {
             let text = "Battery is empty. Slow until it has charged a cell.";
             panel.warning(width / 2, y - 30, text);
-        } else if open || self.held.1 < NAMED || !self.goods.options.tips {
-            // A window or the name of what it just took is in the way of a tip.
-        } else if let Some(tip) = self.tip(game) {
+        } else if !open {
+            // The name of what it just took is in the way of a tip.
+            let named = self.held.1 < NAMED;
+            let tips = self.goods.options.tips && !named;
+            let (text, color) = match trouble(game) {
+                Some(text) => (Some(text.to_owned()), GOLD),
+                None => (self.tip(game).filter(|_| tips), CREAM),
+            };
             // Beside a long hold it takes more lines.
             let room = if low > y - 36 {
                 2 * (hold - width / 2)
             } else {
                 width - 24
             };
-            let lines = wrap(panel.canvas(), &tip, room);
-            let first = y - 2 - 14 * lines.len() as i32;
+            let lines = text.map_or_else(Vec::new, |text| wrap(panel.canvas(), &text, room));
+            let end = if named { y - 22 } else { y - 2 };
+            let first = end - 14 * lines.len() as i32;
             for (i, line) in (0..).zip(&lines) {
-                panel.text_mid(width / 2, first + 14 * i, line, CREAM);
+                panel.text_mid(width / 2, first + 14 * i, line, color);
             }
         }
     }
@@ -822,7 +937,9 @@ impl Board {
         let step = step.and_then(|step| step.text(game, &self.goods));
         // Down in a hole it takes turns with the way up.
         let rides = game.base.riding.is_some();
-        let deep = self.moved < LEARNT && game.depth() > 5 && !rides;
+        // What only shows once goes first.
+        let once = matches!(self.step.0, Some(Step::Node(_) | Step::Blast));
+        let deep = self.moved < LEARNT && game.depth() > 5 && !rides && !once;
         if deep && (step.is_none() || (self.tick / TURN).is_multiple_of(2)) {
             self.way_up()
         } else {
@@ -905,7 +1022,6 @@ impl Board {
 mod tests {
     use super::*;
     use oxel_core::SimRunner;
-    use oxel_tiles::Kind;
 
     #[test]
     fn a_place_opens_shines_and_closes() {
@@ -962,5 +1078,47 @@ mod tests {
         assert_eq!(Near::of(&game), Some(Near::Coming(1)));
         game.base.riding = Some(1);
         assert_eq!(Near::of(&game), None, "it is on its way");
+    }
+
+    #[test]
+    fn an_auto_drill_in_hand_says_what_is_wrong() {
+        let mut runner = SimRunner::<Mine>::new(7).unwrap();
+        let game = &mut runner.game;
+        game.base.landing = 0;
+        let rig = Held::Machine(Machine::Rig);
+        let hand = KIT.iter().position(|kit| kit.1 == rig).unwrap();
+        assert_eq!(trouble(game), None, "it holds something else");
+        game.held = hand;
+        let goes = Some("An auto drill goes on a node");
+        assert_eq!(trouble(game), goes);
+        let node = game.nodes[0];
+        let foot = DVec2::new(node.middle().x - 4.0, f64::from(node.at.y));
+        game.body.pos = foot - DVec2::new(0.0, game.body.half.y);
+        game.aim = oxel_tiles::Aim::from_offset(node.middle() - game.body.pos);
+        assert_eq!(trouble(game), goes, "it is still in the ground");
+        assert_eq!(pointed(game), None);
+        game.grid.set_front(node.at.offset(0, -1), Kind::AIR);
+        assert_eq!(trouble(game), Some("Dig it free first"));
+        for x in -6..3 {
+            for y in -5..0 {
+                game.grid.set_front(node.at.offset(x, y), Kind::AIR);
+            }
+        }
+        assert_eq!(trouble(game), None);
+        game.body.pos.x -= 40.0;
+        game.aim = oxel_tiles::Aim::from_offset(node.middle() - game.body.pos);
+        assert_eq!(trouble(game), Some("Go closer to it"));
+        game.body.pos.x += 40.0;
+        game.aim = oxel_tiles::Aim::from_offset(node.middle() - game.body.pos);
+        let station = Station::new(Machine::Rig, node.seat(), &game.items, &game.recipes);
+        game.base.stations.push(station);
+        assert_eq!(trouble(game), Some("There is one on it already"));
+        assert!(taken(game, &node));
+        game.held = 0;
+        // It has a name once the robot has been there.
+        runner.step(&oxel_core::InputFrame::default()).unwrap();
+        let game = &mut runner.game;
+        game.aim = oxel_tiles::Aim::from_offset(node.middle() - game.body.pos);
+        assert_eq!(pointed(game), Some(0));
     }
 }

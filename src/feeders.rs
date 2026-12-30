@@ -4,96 +4,151 @@ use oxel_2d::{Art, ArtError, SpriteId};
 use oxel_core::libm;
 use oxel_inventory::ItemId;
 use oxel_inventory::container::Stack;
-use oxel_tiles::glam::DVec2;
-use oxel_tiles::{Kind, Shape, TilePos};
+use oxel_tiles::Kind;
 
 use overburden::base::{BURN, Machine, Order, Station};
 use overburden::game::{Act, Mine};
-use overburden::rig::{Bore, HUNGRY, LASTS, TANK};
+use overburden::node::Node;
+use overburden::research::Gift;
+use overburden::rig::{Bore, HUNGRY, LASTS, STASH, TANK};
 
-use crate::hud;
 use crate::panel::{CREAM, GOLD, Panel, RED, WHITE, over};
-use crate::stock::{Line, label};
-use crate::widgets::{Cells, DIM};
+use crate::stock::{Line, label, short};
+use crate::widgets::{Cells, DIM, wrap};
 use crate::windows::{FIRE, Half, Sight, Touch, Windows, give, span, take};
 
 /// The size that an auto drill's window wants.
-pub const RIG: [i32; 2] = [330, 202];
+pub const RIG: [i32; 2] = [308, 180];
 /// And that of a charging post.
 pub const POST: [i32; 2] = [290, 156];
 
 /// How far down the windows' parts begin, and how far they are from the sides.
 const TOP: i32 = 34;
 const EDGE: i32 = 10;
-/// How wide and tall the picture of the ground is.
-const PICTURE: i32 = 109;
-/// How wide and tall a slot is, and how tall the line that says how it goes.
+/// How wide and tall a slot is, how tall the line that says how it goes, and
+/// how tall the place for what an auto drill brings up.
 const SLOT: i32 = 34;
 const SCREEN: i32 = 17;
-/// The dark of a tunnel, and the sky.
-const TUNNEL: u32 = 0x14101a;
-const SKY: u32 = 0x5f9ae0;
+const PILE: i32 = 41;
 /// All is well.
 const FINE: u32 = 0x9dff8a;
 /// What flows from a post.
 const CURRENT: u32 = 0x6cecff;
 
-/// How far the picture shows, in tiles.
-const REACH: f64 = 8.0;
+/// The cave that a drill stands in, tile by tile: rock, ore and air.
+const CAVE: [&str; 13] = [
+    "###########",
+    "####...####",
+    "##.......##",
+    "#.........#",
+    "#.........#",
+    "#..........",
+    "...........",
+    "...........",
+    "#oo#####oo#",
+    "##oo###oo##",
+    "###ooo#o###",
+    "###########",
+    "###########",
+];
+/// How large a tile of it is, how large all of it, and where its floor is.
+const TILE: i32 = 8;
+const PICTURE: [i32; 2] = [88, 104];
+const FLOOR: i32 = 64;
+/// How far a node's picture sticks out of its tiles.
+const RIM: i32 = 2;
 
-/// The tile below the middle of an auto drill.
-fn mouth(station: &Station) -> DVec2 {
-    station.foot() + DVec2::new(0.0, 0.5)
+/// The item that a kind of ore gives.
+pub fn piece(game: &Mine, ore: Kind) -> Option<ItemId> {
+    let mut items = game.items.iter();
+    items.find_map(|(id, item)| (item.kind.tile == Some(ore)).then_some(id))
 }
 
-/// What a tile is in the picture of the ground.
+/// The name of a node's ore, without the word.
+pub fn metal(game: &Mine, node: &Node) -> String {
+    piece(game, node.ore).map_or_else(String::new, |item| short(label(game, item)))
+}
+
+/// Whether auto drills are good enough for some ore.
+pub fn soft(game: &Mine, ore: Kind) -> bool {
+    game.perks.rig.speed(game.tiles.get(ore)) > 0.0
+}
+
+/// The topic that makes auto drills good enough for some ore.
+fn better(game: &Mine, ore: Kind) -> Option<&str> {
+    let need = game.tiles.get(ore).tier;
+    let mut topics = game.topics.iter().zip(&game.studied);
+    topics.find_map(|(topic, &known)| match topic.gives {
+        Gift::Rigs { tier, .. } if tier >= need && !known => Some(&*topic.label),
+        _ => None,
+    })
+}
+
+/// How an auto drill goes on if nobody looks after it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Spot {
-    Sky,
-    Open,
-    /// The rock of a layer.
-    Rock(usize),
-    /// Ore in a layer, and whether the drill could dig it up.
-    Ore(usize, Kind, bool),
+enum Ahead {
+    /// It is full after so many ticks.
+    Full(u64),
+    /// Its coal is gone after so many more pieces.
+    Cold(u64),
 }
 
-impl Spot {
-    fn of(game: &Mine, pos: TilePos) -> Self {
-        let Some(cell) = game.grid.get(pos) else {
-            return Self::Open;
+impl Ahead {
+    fn of(game: &Mine, station: &Station) -> Option<Self> {
+        let (item, ticks) = game.yields(station)?;
+        let (ticks, done) = (u64::from(ticks), u64::from(station.done));
+        let slots = station.store.slots();
+        let room = |slot: usize| {
+            let there = slots[slot].stack.map_or(0, |stack| stack.count);
+            slots[slot].most.unwrap_or(0).saturating_sub(there)
         };
-        let kind = cell.front;
-        for (i, layer) in game.strata.iter().enumerate() {
-            if layer.ores.contains(&kind) {
-                let soft = game.tiles.get(kind).tier <= game.perks.rig.tier;
-                return Self::Ore(i, kind, soft && !game.holds_up(pos));
-            } else if layer.rock == kind {
-                return Self::Rock(i);
-            }
+        let need = |pieces: u64| (pieces * ticks + 1).saturating_sub(done);
+        if feeds(station, item) {
+            // The fire makes room for more, so it takes a little longer.
+            let lasts = u64::from(LASTS);
+            let all = need(room(STASH) + room(TANK));
+            return (lasts > ticks).then(|| Self::Full(all * lasts / (lasts - ticks)));
         }
-        if game.tiles.get(kind).shape == Shape::Solid {
-            Self::Rock(0)
-        } else if cell.back == Kind::AIR {
-            Self::Sky
+        let (need, coal) = (need(room(STASH)), lasts(station));
+        Some(if need <= coal {
+            Self::Full(need)
         } else {
-            Self::Open
-        }
+            Self::Cold((done + coal).saturating_sub(1) / ticks)
+        })
     }
 
-    /// The layer that it is part of, if it is ground.
-    fn layer(self) -> Option<usize> {
+    fn text(self) -> String {
         match self {
-            Self::Rock(layer) | Self::Ore(layer, _, _) => Some(layer),
-            Self::Sky | Self::Open => None,
+            Self::Full(ticks) => format!("Full in {}", about(ticks)),
+            Self::Cold(0) => "Coal runs out".to_owned(),
+            Self::Cold(pieces) => format!("Coal for {pieces}"),
         }
     }
 }
 
-/// The part of `rect` that is in `window`.
-fn clip([x, y, w, h]: [i32; 4], [left, top, wide, tall]: [i32; 4]) -> [i32; 4] {
-    let (from, to) = (x.max(left), (x + w).min(left + wide));
-    let (first, last) = (y.max(top), (y + h).min(top + tall));
-    [from, first, (to - from).max(0), (last - first).max(0)]
+/// Whether what an auto drill brings up keeps it going.
+fn feeds(station: &Station, item: ItemId) -> bool {
+    station.store.slots()[TANK].rule.takes(item)
+}
+
+/// How long ticks are, without the seconds if there are many minutes.
+fn about(ticks: u64) -> String {
+    const MINUTE: u64 = 60 * 60;
+    if ticks < 3 * MINUTE {
+        span(ticks)
+    } else {
+        format!("{} min", ticks.div_ceil(MINUTE))
+    }
+}
+
+/// How many pieces a minute that is, if each takes so many ticks.
+fn rate(ticks: u32) -> String {
+    let tenths = (36_000 + ticks / 2) / ticks.max(1);
+    if tenths < 100 {
+        format!("{}.{} a minute", tenths / 10, tenths % 10)
+    } else {
+        format!("{} a minute", (tenths + 5) / 10)
+    }
 }
 
 /// How long the coal in an auto drill or a charging post lasts, in ticks.
@@ -122,6 +177,26 @@ fn mood(state: Bore) -> (&'static str, u32) {
     }
 }
 
+/// What there is to say about an auto drill's coal, in two lines.
+fn coal_note(station: &Station, item: ItemId, state: Bore) -> [(String, u32); 2] {
+    let ticks = lasts(station);
+    let (first, second) = if state == Bore::Hard {
+        (("", DIM), ("It burns coal", DIM))
+    } else if feeds(station, item) && state == Bore::Cold {
+        (("A first piece", CREAM), ("gets it going", CREAM))
+    } else if feeds(station, item) {
+        (("Feeds itself", FINE), ("from the node", DIM))
+    } else {
+        let (text, ticks, color) = match ticks {
+            0 => ("A piece lasts", u64::from(LASTS), CREAM),
+            _ if ticks < 60 * 60 => ("Lasts", ticks, GOLD),
+            _ => ("Lasts", ticks, CREAM),
+        };
+        return [(text.to_owned(), DIM), (about(ticks), color)];
+    };
+    [first, second].map(|(text, color)| (text.to_owned(), color))
+}
+
 /// What a charging post says about itself.
 fn hum(game: &Mine, station: &Station) -> (&'static str, u32) {
     if station.works() {
@@ -137,17 +212,41 @@ fn hum(game: &Mine, station: &Station) -> (&'static str, u32) {
 
 /// What the windows are drawn with.
 pub struct Feeders {
-    rig: SpriteId,
+    icon: SpriteId,
     post: SpriteId,
     bolt: SpriteId,
+    rig: SpriteId,
+    wheel: [SpriteId; 4],
+    auger: [SpriteId; 4],
+    /// The nodes, by their ore.
+    nodes: Vec<(Kind, SpriteId)>,
 }
 
 impl Feeders {
-    pub fn new(art: &Art) -> Result<Self, ArtError> {
+    pub fn new(art: &Art, game: &Mine) -> Result<Self, ArtError> {
+        let mut nodes = Vec::new();
+        for &ore in game.strata.iter().flat_map(|layer| &layer.ores) {
+            let name = format!("node_{}", game.tiles.get(ore).name);
+            nodes.push((ore, art.sprite(&name)?));
+        }
         Ok(Self {
-            rig: art.sprite("icon_rig")?,
+            icon: art.sprite("icon_rig")?,
             post: art.sprite("icon_post")?,
             bolt: art.sprite("bolt")?,
+            rig: art.sprite("rig")?,
+            wheel: [
+                art.sprite("rig_wheel_0")?,
+                art.sprite("rig_wheel_1")?,
+                art.sprite("rig_wheel_2")?,
+                art.sprite("rig_wheel_3")?,
+            ],
+            auger: [
+                art.sprite("rig_auger_0")?,
+                art.sprite("rig_auger_1")?,
+                art.sprite("rig_auger_2")?,
+                art.sprite("rig_auger_3")?,
+            ],
+            nodes,
         })
     }
 
@@ -155,7 +254,7 @@ impl Feeders {
     pub fn icon(&self, machine: Machine) -> SpriteId {
         match machine {
             Machine::Post => self.post,
-            _ => self.rig,
+            _ => self.icon,
         }
     }
 
@@ -176,53 +275,45 @@ impl Feeders {
             station,
             ..
         } = sight;
+        let Some(node) = game.node_under(station) else {
+            return;
+        };
+        let Some(item) = piece(game, node.ore) else {
+            return;
+        };
         let state = game.bore(station);
-        self.ground(panel, sight, touch, [x + EDGE, y + TOP], (state, age));
+        let picture = [x + EDGE, y + TOP];
+        let glow = lines.get(item.0 as usize).map_or(0.0, Line::glow);
+        self.cave(panel, sight, (picture, node.ore), (state, age, glow));
+        let [wide, tall] = PICTURE;
+        if touch.hand.over([picture[0], picture[1], wide, tall]) {
+            let text = format!("{} never runs out here", metal(game, node));
+            touch.hint = Some((text, false));
+        }
 
-        let left = x + EDGE + PICTURE + EDGE;
+        let left = x + EDGE + wide + EDGE;
         let end = x + w - EDGE;
         let (text, color) = mood(state);
         let digs = game.yields(station).filter(|_| state == Bore::Digging);
-        let cut = digs.map(|(_, ticks)| f64::from(station.done) / f64::from(ticks));
+        let done = digs.map(|(_, ticks)| station.done as f32 / ticks as f32);
         let line = [left, y + TOP, end - left, SCREEN];
-        screen(panel, line, (text, color), cut.map(|cut| cut as f32), age);
-        if let Some((item, _)) = digs {
-            panel.text_to(end - 6, y + TOP + 3, label(game, item), CREAM);
+        screen(panel, line, (text, color), done, age);
+        if let Some((_, ticks)) = digs {
+            panel.text_to(end - 6, y + TOP + 3, &rate(ticks), CREAM);
         }
 
-        let top = y + TOP + SCREEN + 5;
-        coal(panel, sight, touch, [left, top]);
-        let ticks = lasts(station);
-        if ticks > 0 {
-            let color = if ticks < 60 * 60 { GOLD } else { CREAM };
-            panel.text_to(end, top + 5, "Lasts", DIM);
-            panel.text_to(end, top + 20, &span(ticks), color);
+        let place = [left, y + TOP + SCREEN + 6, end - left, PILE];
+        if state == Bore::Hard {
+            hard(panel, place, better(game, node.ore));
         } else {
-            panel.text_to(end, top + 12, "It burns coal", DIM);
+            pile(panel, sight, touch, place, (item, state, glow));
         }
 
-        let row = y + TOP + PICTURE - SLOT;
-        panel.text(left, row - 14, "Dug up", DIM);
-        let price = |stack: &Stack| game.worth(stack.item) * stack.count;
-        let bins = station.store.slots().iter().skip(TANK + 1);
-        let worth: u64 = bins
-            .clone()
-            .filter_map(|slot| slot.stack.as_ref().map(price))
-            .sum();
-        if worth > 0 {
-            let sum = goods.number(worth);
-            let number = panel.canvas().width(&sum);
-            panel.text_to(end, row - 14, &sum, GOLD);
-            panel.sprite(goods.coin, end - number - 12, row - 14);
-        }
-        let count = bins.len().max(1) as i32;
-        // They end where the line above does.
-        let from = |i: i32| left + i * (end - left + 6) / count;
-        for (i, slot) in (0..).zip(bins) {
-            let place = [from(i), row, from(i + 1) - from(i) - 6, SLOT];
-            let what = slot.stack.as_ref().map(|stack| (stack.item, stack.count));
-            bin(panel, sight, touch, place, (what, slot.most), lines);
-        }
+        let top = y + TOP + tall - SLOT;
+        coal(panel, sight, touch, [left, top]);
+        let [(first, light), (second, color)] = coal_note(station, item, state);
+        panel.text_to(end, top + 5, &first, light);
+        panel.text_to(end, top + 20, &second, color);
 
         let order = game
             .hold
@@ -231,126 +322,112 @@ impl Feeders {
         let order = order.then_some(Order::PutAll);
         let text = ("Put in coal", goods.key(Act::Use), None);
         Windows::button(panel, touch, rect, Half::Left, text, order);
-        let mut dug = station.store.slots().iter().skip(TANK + 1);
-        let order = dug.any(|slot| {
-            let one = slot.stack.as_ref().map(|stack| Stack::new(stack.item, 1));
-            one.is_some_and(|one| game.hold.room(&game.items, &one) > 0)
+        let some = station.store.get(STASH).is_some_and(|stack| {
+            let one = Stack::new(stack.item, 1);
+            game.hold.room(&game.items, &one) > 0
         });
-        let order = order.then_some(Order::TakeAll);
+        let order = some.then_some(Order::TakeAll);
         let text = ("Take it all", goods.key(Act::Other), None);
         Windows::button(panel, touch, rect, Half::Right, text, order);
     }
 
-    /// The ground that an auto drill reaches, with the ore that is in it.
-    fn ground(
+    /// The drill on its node. `glow` is how fresh the last piece is, from 0 to
+    /// 1.
+    fn cave(
         &self,
         panel: &mut Panel<'_>,
         sight: Sight<'_>,
-        touch: &mut Touch,
-        [x, y]: [i32; 2],
-        (state, age): (Bore, u32),
+        ([x, y], ore): ([i32; 2], Kind),
+        (state, age, glow): (Bore, u32, f32),
     ) {
-        let Sight {
-            goods,
-            game,
-            station,
-            ..
-        } = sight;
-        let window = [x, y, PICTURE, PICTURE];
-        panel.well(x, y, PICTURE, PICTURE, TUNNEL);
-        let reach = REACH;
-        let each = (PICTURE / (2 * reach.ceil() as i32 + 1)).max(2);
-        let (cx, cy) = (x + PICTURE / 2, y + PICTURE / 2);
-        let middle = TilePos::at(mouth(station));
-        let far = PICTURE / 2 / each + 1;
-        // Where a tile so far from the middle is.
-        let place = |tx: i32, ty: i32| [cx + tx * each - each / 2, cy + ty * each - each / 2];
-        let look = |tx: i32, ty: i32| Spot::of(game, middle.offset(tx, ty));
-        for ty in -far..=far {
-            let row: Vec<Spot> = (-far..=far).map(|tx| look(tx, ty)).collect();
-            let mut at = -far;
-            for run in row.chunk_by(|a, b| a.layer() == b.layer() && a.layer().is_some() || a == b)
-            {
-                let [left, top] = place(at, ty);
-                let rect = clip([left, top, each * run.len() as i32, each], window);
-                at += run.len() as i32;
-                match run[0] {
-                    Spot::Sky => panel.rect(rect[0], rect[1], rect[2], rect[3], SKY),
-                    Spot::Open => {}
-                    Spot::Rock(layer) | Spot::Ore(layer, _, _) => {
-                        panel.ground(rect, goods.grounds[layer], rect[1], 0.62);
-                    }
+        let Sight { goods, game, .. } = sight;
+        let mut strata = game.strata.iter();
+        let layer = strata.position(|layer| layer.ores.contains(&ore));
+        let rock = goods.grounds[layer.unwrap_or(0)];
+        let [w, h] = PICTURE;
+        let (middle, floor) = (x + w / 2, y + FLOOR);
+        let digs = state == Bore::Digging;
+        let (_, color) = mood(state);
+        // The wall behind, in the light of the drill.
+        panel.well(x, y, w, h, 0);
+        panel.ground([x, y, w, h], rock, x, 0.3);
+        let light = if digs { 0.13 } else { 0.08 };
+        for size in 0..7 {
+            let (wide, tall) = (84 - 10 * size, 68 - 8 * size);
+            let at = [middle - wide / 2, floor - 16 - tall / 2, wide, tall];
+            panel.round(at, 5, over(color, light));
+        }
+        let speck = piece(game, ore).map_or(WHITE, |item| goods.color(item));
+        for (row, tiles) in (0..).zip(CAVE) {
+            let top = y + row * TILE;
+            let solid = |at: usize, row: i32| {
+                let line = CAVE.get(row.max(0) as usize).copied().unwrap_or("");
+                line.as_bytes().get(at) != Some(&b'.')
+            };
+            for (at, tile) in tiles.bytes().enumerate().filter(|&(_, tile)| tile != b'.') {
+                let left = x + at as i32 * TILE;
+                panel.ground([left, top, TILE, TILE], rock, top, 0.66);
+                if tile == b'o' {
+                    ore_in(panel, [left, top], speck, at as i32 + row);
                 }
-            }
-            for (tx, spot) in (-far..).zip(row) {
-                let [left, top] = place(tx, ty);
-                let solid = spot.layer().is_some();
-                let above = look(tx, ty - 1).layer().is_some();
-                if let Spot::Ore(_, kind, _) = spot {
-                    let same = |dx: i32, dy: i32| match look(tx + dx, ty + dy) {
-                        Spot::Ore(_, other, _) => other == kind,
-                        _ => false,
-                    };
-                    let edges = [same(0, -1), same(-1, 0), same(0, 1), same(1, 0)];
-                    let rect = clip([left, top, each, each], window);
-                    vein(panel, rect, color(game, kind), edges);
+                if row > 0 && !solid(at, row - 1) {
+                    panel.veil(left, top, TILE, 1, WHITE, 0.35);
                 }
-                if solid != above {
-                    let [left, top, w, h] = clip([left, top, each, 1], window);
-                    let (light, alpha) = if solid { (WHITE, 0.3) } else { (0, 0.5) };
-                    panel.veil(left, top, w, h, light, alpha);
+                if !solid(at, row + 1) {
+                    panel.veil(left, top + TILE - 1, TILE, 1, 0, 0.5);
                 }
             }
         }
-        self.circle(
-            panel,
-            [cx, cy],
-            (reach + 0.5) * f64::from(each),
-            (state, age),
-        );
-        // It stands on the ground above the middle.
-        let foot = cy - each / 2;
-        panel.sprite(self.rig, cx - 8, foot - 15);
-        panel.inset(x, y, PICTURE, PICTURE);
-        if touch.hand.over(window) {
-            let [hx, hy] = touch.hand.at;
-            let tile = |to: i32, from: i32| (to - from + each / 2).div_euclid(each);
-            let pos = middle.offset(tile(hx, cx), tile(hy, cy));
-            touch.hint = told(game, station, pos);
-        }
-    }
 
-    /// How far it reaches. What is outside of that is dark.
-    fn circle(
-        &self,
-        panel: &mut Panel<'_>,
-        [cx, cy]: [i32; 2],
-        reach: f64,
-        (state, age): (Bore, u32),
-    ) {
-        let half = PICTURE / 2;
-        for down in -half..=half {
-            let chord = reach * reach - f64::from(down * down);
-            let wide = libm::sqrt(chord.max(0.0)).round() as i32;
-            let out = half - wide.min(half);
-            if out > 0 {
-                panel.veil(cx - half, cy + down, out, 1, 0, 0.62);
-                panel.veil(cx + half + 1 - out, cy + down, out, 1, 0, 0.62);
+        let left = middle - 12;
+        let top = floor - 32;
+        if let Some(&(_, node)) = self.nodes.iter().find(|(kind, _)| *kind == ore) {
+            panel.sprite(node, left - RIM, floor - RIM);
+        }
+        let turn = |each: u32| if digs { (age / each % 4) as usize } else { 0 };
+        panel.sprite(self.auger[turn(3)], left + 8, top + 20);
+        panel.sprite(self.rig, left, top);
+        panel.sprite(self.wheel[turn(4)], left + 3, top + 11);
+        panel.rect(left + 12, top + 4, 4, 4, 0x1c1a28);
+        let beat = digs && age / 20 % 2 == 1;
+        panel.rect(left + 13, top + 5, 2, 2, color);
+        if beat {
+            panel.veil(left + 13, top + 5, 2, 2, 0, 0.5);
+        }
+        if digs {
+            // The fire flickers, and there is smoke and dust.
+            let high = 2 + (age / 5 % 3 % 2) as i32;
+            panel.rect(left + 14, top + 11, 6, 4, 0xa14a1c);
+            panel.rect(left + 14, top + 15 - high, 6, high, FIRE);
+            panel.rect(left + 15, top + 14, 4, 1, 0xfff3b0);
+            for puff in 0..3 {
+                let part = ((age + puff * 20) % 60) as i32;
+                let size = 2 + part / 20;
+                let at = [left + 17 + part / 12, top - part / 3, size, size];
+                panel.round(at, 1, over(0xb9b2c2, 0.4 * (1.0 - part as f32 / 60.0)));
+            }
+            for grain in 0..4_u32 {
+                let part = ((age + grain * 7) % 28) as i32;
+                let side = if grain % 2 == 0 { 1 } else { -1 };
+                let far = 4 + part * (2 + grain as i32 / 2) / 6;
+                let up = part * (28 - part) / 24;
+                let fade = 1.0 - part as f32 / 28.0;
+                panel.veil(middle + side * far, floor - 1 - up, 2, 2, speck, fade);
             }
         }
-        const DOTS: u32 = 120;
-        let (color, light, turn) = match state {
-            Bore::Digging => (0xffc46e, 0.75, age / 5),
-            _ => (0xb9b2c2, 0.4, 0),
-        };
-        for i in (0..DOTS).filter(|i| (i + turn) % 6 < 3) {
-            let angle = std::f64::consts::TAU * f64::from(i) / f64::from(DOTS);
-            let across = (libm::cos(angle) * reach).round() as i32;
-            let down = (libm::sin(angle) * reach).round() as i32;
-            if across.abs() <= half && down.abs() <= half {
-                panel.veil(cx + across, cy + down, 1, 1, color, light);
-            }
+        if glow > 0.0 && digs {
+            let up = ((1.0 - glow) * 9.0).round() as i32;
+            let half = panel.canvas().width("+1") / 2;
+            panel.faint_text(middle - half, top - 11 - up, "+1", CREAM, glow * 2.0);
         }
+
+        // Its ore has no end.
+        panel.veil(x, y + h - SCREEN, w, SCREEN, 0, 0.55);
+        let wide = panel.canvas().width("Endless") + 16;
+        let from = middle - wide / 2;
+        panel.endless(from, y + h - 11, GOLD);
+        panel.text(from + 16, y + h - 13, "Endless", CREAM);
+        panel.inset(x, y, w, h);
     }
 
     /// The charging post's window, `age` ticks after it was opened.
@@ -410,51 +487,18 @@ fn fits(game: &Mine, station: &Station, item: ItemId) -> bool {
     station.store.room(&game.items, &Stack::new(item, 1)) > 0
 }
 
-/// The colour of some ore.
-fn color(game: &Mine, kind: Kind) -> u32 {
-    hud::color(&game.tiles.get(kind).name)
-}
-
-/// The name of what is dug up here.
-fn ore(game: &Mine, pos: TilePos) -> Option<&str> {
-    let kind = game.grid.get(pos)?.front;
-    let mut items = game.items.iter();
-    let item = items.find(|(_, item)| item.kind.tile == Some(kind));
-    item.map(|(_, item)| &*item.kind.label)
-}
-
-/// What there is to say about a tile in reach of an auto drill, and whether it
-/// is bad news.
-fn told(game: &Mine, station: &Station, pos: TilePos) -> Option<(String, bool)> {
-    let Spot::Ore(_, _, soft) = Spot::of(game, pos) else {
-        return None;
-    };
-    let name = ore(game, pos)?;
-    Some(if pos.center().distance(mouth(station)) > REACH {
-        (format!("{name}, too far away"), true)
-    } else if !soft {
-        (format!("{name}, out of its reach"), true)
+/// Bits of ore in a tile of rock.
+fn ore_in(panel: &mut Panel<'_>, [x, y]: [i32; 2], color: u32, kind: i32) {
+    let bits = if kind % 2 == 0 {
+        [[1, 1, 3], [5, 3, 2], [2, 5, 2]]
     } else {
-        (name.to_owned(), false)
-    })
-}
-
-/// A tile of ore. `same` is whether the vein goes on above, to the left, below
-/// and to the right.
-fn vein(panel: &mut Panel<'_>, [x, y, w, h]: [i32; 4], color: u32, same: [bool; 4]) {
-    panel.rect(x, y, w, h, color);
-    let [above, left, below, right] = same;
-    if !left {
-        panel.veil(x, y, 1, h, WHITE, 0.25);
-    }
-    if !right {
-        panel.veil(x + w - 1, y, 1, h, 0, 0.3);
-    }
-    if !below {
-        panel.veil(x, y + h - 1, w, 1, 0, 0.45);
-    }
-    if !above {
-        panel.veil(x, y, w, 1, WHITE, 0.45);
+        [[4, 0, 2], [1, 3, 2], [4, 5, 3]]
+    };
+    for [across, down, wide] in bits {
+        let (x, y) = (x + across, y + down);
+        panel.rect(x, y, wide, 2, color);
+        panel.veil(x, y, wide, 1, WHITE, 0.35);
+        panel.veil(x, y + 2, wide, 1, 0, 0.5);
     }
 }
 
@@ -525,14 +569,13 @@ fn coal(panel: &mut Panel<'_>, sight: Sight<'_>, touch: &mut Touch, [x, y]: [i32
     panel.text(x + SLOT + 6, y + 20, &goods.number(count), number);
 }
 
-/// A slot that fills up from below with what was dug up.
-fn bin(
+/// What was brought up, in a place that fills up from the left.
+fn pile(
     panel: &mut Panel<'_>,
     sight: Sight<'_>,
     touch: &mut Touch,
     rect: [i32; 4],
-    (what, most): (Option<(ItemId, u64)>, Option<u64>),
-    lines: &[Line],
+    (item, state, glow): (ItemId, Bore, f32),
 ) {
     let Sight {
         goods,
@@ -541,47 +584,76 @@ fn bin(
         ..
     } = sight;
     let [x, y, w, h] = rect;
+    let slot = &station.store.slots()[STASH];
+    let count = slot.stack.map_or(0, |stack| stack.count);
+    let most = slot.most.unwrap_or(count).max(1);
     panel.well(x, y, w, h, 0x15111c);
-    let Some((item, count)) = what else {
-        panel.inset(x, y, w, h);
-        panel.rect(x + w / 2 - 3, y + h / 2, 6, 1, 0x3d3948);
-        if touch.hand.over(rect) {
-            let most = goods.number(most.unwrap_or(0));
-            let text = format!("Room for {most} of one kind of ore");
-            touch.hint = Some((text, false));
-        }
-        return;
-    };
-    let share = count as f32 / most.unwrap_or(count).max(1) as f32;
-    let tall = (h as f32 * share.min(1.0)).ceil() as i32;
+    let full = (w as f32 * (count as f32 / most as f32).min(1.0)).ceil() as i32;
     if let Some(item) = game.items.get(item) {
         let ground = goods.ground(&item.kind);
-        panel.ground([x, y, w, h], ground, x, 0.2);
-        panel.ground([x, y + h - tall, w, tall], ground, x, 0.72);
-        panel.veil(x, y + h - tall, w, 1, WHITE, 0.4);
+        panel.ground(rect, ground, x, 0.22);
+        panel.ground([x, y, full, h], ground, x, 0.55);
     }
-    let glow = lines.get(item.0 as usize).map_or(0.0, Line::glow);
-    if glow > 0.0 {
-        panel.veil(x, y, w, h, goods.color(item), glow * 0.6);
-    }
-    if touch.take_up(rect, take(game, goods, station, item)) {
-        panel.veil(x, y, w, h, WHITE, 0.2);
+    if count > 0 {
+        panel.veil(x + full - 1, y, 1, h, WHITE, 0.5);
+        panel.veil(x, y, full, h, goods.color(item), glow * 0.5);
+        if touch.take_up(rect, take(game, goods, station, item)) {
+            panel.veil(x, y, w, h, WHITE, 0.15);
+        }
     }
     panel.inset(x, y, w, h);
-    panel.sprite(goods.icon(item), x + (w - 16) / 2, y + 3);
-    let full = Some(count) >= most;
-    if full {
-        for edge in [
+    let stuffed = state == Bore::Full;
+    if stuffed {
+        for [x, y, w, h] in [
             [x, y, w, 1],
             [x, y + h - 1, w, 1],
             [x, y, 1, h],
             [x + w - 1, y, 1, h],
         ] {
-            panel.rect(edge[0], edge[1], edge[2], edge[3], RED);
+            panel.rect(x, y, w, h, RED);
         }
     }
-    let color = if full { RED } else { CREAM };
-    panel.text_mid(x + w / 2, y + 21, &goods.number(count), color);
+    let bright = if count > 0 { 1.0 } else { 0.4 };
+    panel.lit_sprite(goods.icon(item), x + 7, y + 12, bright);
+    let (end, first, second) = (x + w - 7, y + 8, y + 23);
+    let name = if count > 0 { CREAM } else { DIM };
+    panel.text(x + 30, first, label(game, item), name);
+    let sum = format!("{} of {}", goods.number(count), goods.number(most));
+    let color = match count {
+        _ if stuffed => RED,
+        0 => DIM,
+        _ => GOLD,
+    };
+    panel.text(x + 30, second, &sum, color);
+    let worth = game.worth(item) * count;
+    if worth > 0 {
+        let sum = goods.number(worth);
+        let number = panel.canvas().width(&sum);
+        panel.text_to(end, first, &sum, GOLD);
+        panel.sprite(goods.coin, end - number - 12, first);
+    }
+    if state == Bore::Digging
+        && let Some(ahead) = Ahead::of(game, station)
+    {
+        panel.text_to(end, second, &ahead.text(), CREAM);
+    }
+}
+
+/// What it takes to dig here at all.
+fn hard(panel: &mut Panel<'_>, [x, y, w, h]: [i32; 4], topic: Option<&str>) {
+    panel.well(x, y, w, h, 0x15111c);
+    panel.veil(x, y, w, h, RED, 0.1);
+    panel.inset(x, y, w, h);
+    panel.lock(x + 11, y + 15, [0xb9c4d0, 0x7d889a, 0x4a5162]);
+    let text = match topic {
+        Some(topic) => format!("Study {topic} at the research station"),
+        None => "It takes a better drill".to_owned(),
+    };
+    let lines = wrap(panel.canvas(), &text, w - 38);
+    let top = y + (h - 14 * lines.len() as i32) / 2 + 2;
+    for (row, line) in (0..).zip(&lines) {
+        panel.text(x + 31, top + 14 * row, line, CREAM);
+    }
 }
 
 /// The cable from the coal to the battery, with what flows in it.
@@ -618,29 +690,45 @@ fn cable(panel: &mut Panel<'_>, [from, to, y]: [i32; 3], live: bool, age: u32) {
 mod tests {
     use super::*;
     use oxel_core::{InputFrame, SimRunner};
+    use oxel_tiles::glam::DVec2;
 
-    /// A game with a machine and two pieces of coal in it, right by the robot.
-    fn game(machine: Machine) -> SimRunner<Mine> {
+    /// A game with a machine right by the robot, and so much coal in it. An auto
+    /// drill stands on this ore.
+    fn game(machine: Machine, ore: &str, coal: u64) -> SimRunner<Mine> {
         let mut runner = SimRunner::<Mine>::new(7).unwrap();
         let game = &mut runner.game;
         game.base.landing = 0;
         game.power = 0.1;
-        // One on copper.
-        let copper = game.tiles.find("copper");
-        let node = game.nodes.iter().find(|node| Some(node.ore) == copper);
+        let ore = game.tiles.find(ore);
+        let node = game.nodes.iter().find(|node| Some(node.ore) == ore);
         let at = node.unwrap().seat();
         let mut station = Station::new(machine, at, &game.items, &game.recipes);
-        let coal = Stack::new(game.items.find("coal").unwrap(), 2);
+        let coal = Stack::new(game.items.find("coal").unwrap(), coal);
         station.store.put(&game.items, coal).unwrap();
         game.body.pos = station.middle() + DVec2::new(-2.0, 0.0);
         game.base.stations.push(station);
         runner
     }
 
+    /// Leaves room for so many more in an auto drill.
+    fn fill(game: &mut Mine, item: ItemId, room: u64) {
+        let slots = game.base.stations[1].store.slots();
+        let most = slots[STASH].most.unwrap();
+        let tank = slots[TANK].most.unwrap() - game.base.stations[1].store.count(item);
+        let tank = if game.items.find("coal") == Some(item) {
+            tank
+        } else {
+            0
+        };
+        let stack = Stack::new(item, most + tank - room);
+        let store = &mut game.base.stations[1].store;
+        store.make(&game.items, stack).unwrap();
+    }
+
     #[test]
     fn coal_lasts_as_long_as_the_windows_say() {
         for machine in [Machine::Rig, Machine::Post] {
-            let mut runner = game(machine);
+            let mut runner = game(machine, "copper", 2);
             let before = lasts(&runner.game.base.stations[1]);
             for tick in 1..=90 {
                 runner.step(&InputFrame::default()).unwrap();
@@ -648,6 +736,78 @@ mod tests {
                 assert!(station.works(), "{machine:?} {tick}");
                 assert_eq!(lasts(station), before - tick, "{machine:?}");
             }
+        }
+    }
+
+    #[test]
+    fn a_drill_goes_on_as_its_window_says() {
+        for (ore, coal, room) in [
+            ("copper", 9, 3),
+            ("copper", 1, 90),
+            ("iron", 2, 90),
+            ("coal", 50, 6),
+        ] {
+            let mut runner = game(Machine::Rig, ore, coal);
+            let item = runner.game.items.find(ore).unwrap();
+            fill(&mut runner.game, item, room);
+            for _ in 0..70 {
+                runner.step(&InputFrame::default()).unwrap();
+            }
+            let now = |game: &Mine| {
+                let station = &game.base.stations[1];
+                (game.bore(station), station.store.count(item))
+            };
+            let (_, before) = now(&runner.game);
+            let ahead = Ahead::of(&runner.game, &runner.game.base.stations[1]);
+            let mut ticks = 0;
+            while now(&runner.game).0 == Bore::Digging {
+                runner.step(&InputFrame::default()).unwrap();
+                ticks += 1;
+            }
+            let (state, after) = now(&runner.game);
+            match ahead.unwrap() {
+                Ahead::Full(all) => {
+                    assert_eq!(state, Bore::Full, "{ore}");
+                    let off = all.abs_diff(ticks);
+                    assert!(off <= 1 || ore == "coal" && off < 300, "{ore}: {off}");
+                }
+                Ahead::Cold(pieces) => {
+                    assert_eq!((state, after - before), (Bore::Cold, pieces), "{ore}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_drill_that_is_too_weak_names_what_helps() {
+        let mut runner = game(Machine::Rig, "crystal", 2);
+        let game = &mut runner.game;
+        let [crystal, iron] = ["crystal", "iron"].map(|ore| game.tiles.find(ore).unwrap());
+        assert!(soft(game, iron) && !soft(game, crystal));
+        assert_eq!(game.bore(&game.base.stations[1]), Bore::Hard);
+        let topic = better(game, crystal).unwrap().to_owned();
+        let index = game.topics.iter().position(|t| t.label == topic).unwrap();
+        assert!(matches!(game.topics[index].gives, Gift::Rigs { .. }));
+        game.studied[index] = true;
+        assert_eq!(better(game, crystal), None);
+    }
+
+    #[test]
+    fn times_and_rates_read_well() {
+        for (ticks, text) in [
+            (59 * 60, "59 s"),
+            (170 * 60, "2 min 50 s"),
+            (185 * 60, "4 min"),
+            (45 * 3600, "45 min"),
+        ] {
+            assert_eq!(about(ticks), text);
+        }
+        for (ticks, text) in [
+            (818, "4.4 a minute"),
+            (240, "15 a minute"),
+            (3600, "1.0 a minute"),
+        ] {
+            assert_eq!(rate(ticks), text);
         }
     }
 }

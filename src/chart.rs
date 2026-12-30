@@ -8,6 +8,7 @@ use overburden::world::{HEIGHT, SURFACE, WIDTH};
 
 use crate::hud;
 use crate::panel::ground;
+use crate::steps::shows;
 
 /// The dark of a tunnel.
 const TUNNEL: u32 = 0x1c1922;
@@ -33,6 +34,10 @@ const RIG: [&str; 6] = [
 ];
 const POST: [&str; 6] = [
     ".kkkkk.", ".kGGDk.", "..kOk..", ".kkykk.", ".kGrDk.", ".kkkkk.",
+];
+/// A node that was dug free, in the colour of its ore and a lighter one.
+const NODE: [&str; 7] = [
+    "...k...", "..klk..", ".klmlk.", "klmmmmk", ".kmmmk.", "..kmk..", "...k...",
 ];
 /// A winch's rails in its shaft.
 const RAILS: u32 = 0x7d889a;
@@ -73,6 +78,16 @@ pub struct Chart {
 fn dim(color: u32, share: f32) -> u32 {
     let [_, r, g, b] = color.to_be_bytes();
     let part = |byte: u8| (f32::from(byte) * share).round().clamp(0.0, 255.0) as u8;
+    u32::from_be_bytes([0, part(r), part(g), part(b)])
+}
+
+/// `color` with `share` of white in it.
+fn pale(color: u32, share: f32) -> u32 {
+    let [_, r, g, b] = color.to_be_bytes();
+    let part = |byte: u8| {
+        let byte = f32::from(byte);
+        (byte + (255.0 - byte) * share).round() as u8
+    };
     u32::from_be_bytes([0, part(r), part(g), part(b)])
 }
 
@@ -134,6 +149,31 @@ impl Chart {
                         *wide += 1;
                     }
                     _ => runs.push(([x, y, 1], color)),
+                }
+            }
+        }
+        for node in game.nodes.iter().filter(|node| shows(game, node)) {
+            let color = colors[usize::from(node.ore.0)];
+            let middle = node.middle();
+            // An auto drill stands on top of its mark.
+            let taken = (game.base.stations.iter()).any(|station| station.at == node.seat());
+            let top = if taken {
+                pixel(node.at.y) - 1
+            } else {
+                pixel(node.at.y) - 3
+            };
+            let left = (middle.x / scale) as i32 - 3;
+            for (y, row) in (top..).zip(NODE) {
+                for (x, letter) in (left..).zip(row.chars()) {
+                    let color = match letter {
+                        'k' => 0x100d16,
+                        'l' => pale(color, 0.65),
+                        'm' => pale(color, 0.2),
+                        _ => continue,
+                    };
+                    if (0..w).contains(&x) && (0..h).contains(&y) {
+                        runs.push(([x, y, 1], color));
+                    }
                 }
             }
         }

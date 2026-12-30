@@ -395,6 +395,24 @@ impl Panel<'_> {
         w
     }
 
+    /// A sign for what has no end, 12 pixels wide and 5 tall.
+    pub fn endless(&mut self, x: i32, y: i32, color: u32) {
+        const LOOPS: [&str; 5] = [
+            ".####..####.",
+            "##..####..##",
+            "##...##...##",
+            "##..####..##",
+            ".####..####.",
+        ];
+        for (drop, color) in [(1, 0x0e0b14), (0, color)] {
+            for (down, row) in (y + drop..).zip(LOOPS) {
+                for (across, _) in row.bytes().enumerate().filter(|&(_, dot)| dot == b'#') {
+                    self.rect(x + across as i32, down, 1, 1, color);
+                }
+            }
+        }
+    }
+
     /// A small light.
     pub fn lamp(&mut self, x: i32, y: i32, [light, dark]: [u32; 2]) {
         let outline = self.outline();
