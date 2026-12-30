@@ -393,6 +393,7 @@ impl Board {
         self.aimed += u32::from(self.step.0 == Some(Step::Precise));
         self.known.precise |= game.base.precise || self.aimed >= CROSSED;
         self.known.stacked |= self.stacked >= WALL;
+        self.known.wrenched |= game.marks.len() > 1;
         self.known.split |= belts.iter().any(|(_, lane)| lane.splits);
         let loader = |station: &Station| station.machine == Machine::Loader;
         self.known.loaded |= game.base.stations.iter().any(loader);
@@ -662,14 +663,7 @@ impl Board {
             Fixture::Hatch(_) => "Hatch, not joined to the pod",
             Fixture::Splitter(_) => "Splitter",
         };
-        let key = self.goods.key(Act::Dig);
-        let key = key.map(|key| {
-            if key == "Mouse 1" {
-                "Click".to_owned()
-            } else {
-                key
-            }
-        });
+        let key = self.goods.click();
         let top = game.place_of(fixture).center() - DVec2::new(0.0, 1.0);
         let [x, mut y] = panel.canvas().at(view.to_screen(top));
         y = y.max(24);
@@ -697,6 +691,17 @@ impl Board {
             }
             (Passed::Copied, Some(key)) => format!("Copied. Press {key} on another."),
             (Passed::Copied, None) => "Copied".to_owned(),
+        })
+    }
+
+    /// What a click with the wrench would take.
+    fn marked(&self, game: &Mine) -> Option<String> {
+        let kit = game.kit_of(*game.marks.first()?);
+        let (name, _) = KIT.iter().find(|(_, held)| *held == kit)?;
+        let name = name.to_lowercase();
+        Some(match game.marks.len() {
+            1 => format!("Remove {name}"),
+            many => format!("Remove {name} ×{}", self.goods.number(many as u64)),
         })
     }
 
@@ -990,11 +995,11 @@ impl Board {
         if !self.windows.is_open() {
             touch.claims.push([x, y, wide, 44]);
         }
-        let passed = self.passed(game);
+        let passed = self.passed(game).or_else(|| self.marked(game));
         let calm = passed.is_none() && self.full == 0 && !game.low && !self.windows.is_open();
         let mut at = (x + 9) as f32;
         for (i, place) in self.places.iter().enumerate() {
-            if i == TOOLS {
+            if i == TOOLS + 1 {
                 let line = at.round() as i32;
                 let outline = panel.outline();
                 panel.rect(line - 1, y + 9, 1, 26, outline);
@@ -1066,7 +1071,8 @@ impl Board {
         } else if !open {
             // The name of what it just took is in the way of a tip.
             let named = self.held.1 < NAMED || passed.is_some();
-            let tips = self.goods.options.tips && !named;
+            let wrench = self.step.0 == Some(Step::Wrench);
+            let tips = self.goods.options.tips && (!named || wrench);
             if let Some(text) = &passed {
                 panel.tag(x + wide / 2, y - 19, text);
             }
@@ -1112,6 +1118,7 @@ impl Board {
             Some(
                 Step::Node(_)
                     | Step::Blast
+                    | Step::Wrench
                     | Step::Lay
                     | Step::Load
                     | Step::Split

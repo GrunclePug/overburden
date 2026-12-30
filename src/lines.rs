@@ -1,6 +1,8 @@
 //! What conveyors, splitters, loaders, hatches and ducts look like, and what rides
 //! on them.
 
+use std::collections::BTreeSet;
+
 use oxel_2d::glam::DVec2;
 use oxel_2d::{Art, ArtError, Frame, Sprite, SpriteId, srgb_rgb};
 use oxel_core::libm;
@@ -21,6 +23,9 @@ const REACH: f64 = 1.0;
 /// Red light on what can't go where it is.
 const NO: [f32; 4] = [1.0, 0.35, 0.3, 0.55];
 const YES: [f32; 4] = [1.0, 1.0, 1.0, 0.6];
+/// The light on what the wrench would take, and around it.
+const OFF: [f32; 4] = [1.0, 0.04, 0.03, 0.42];
+const EDGE: [f32; 4] = [1.0, 0.1, 0.07, 1.0];
 /// Ducts are behind everything, so they are a little darker. They show through
 /// that while there is one in hand.
 const BEHIND: [f32; 4] = [0.8, 0.8, 0.84, 1.0];
@@ -538,6 +543,28 @@ impl Lines {
             };
             let at = mid + step(way) * side * (REACH + 0.1);
             frame.sprite(self.arrow[way as usize], at, shining);
+        }
+    }
+
+    /// What the wrench would take, in red.
+    pub fn draw_marks(game: &Mine, frame: &mut Frame<'_>) {
+        let tiles = game.marks.iter().flat_map(|&part| game.tiles_of(part));
+        let tiles: BTreeSet<TilePos> = tiles.collect();
+        let seen = seen(frame);
+        for &pos in tiles.iter().filter(|&&pos| seen(pos)) {
+            frame.rect(pos.center() - 0.5, DVec2::ONE, OFF, 0.0);
+            for way in Way::ALL {
+                if tiles.contains(&way.after(pos)) {
+                    continue;
+                }
+                let size = if way.upright() {
+                    DVec2::new(1.0, PIXEL)
+                } else {
+                    DVec2::new(PIXEL, 1.0)
+                };
+                let mid = pos.center() + step(way) * (0.5 - PIXEL / 2.0);
+                frame.rect(mid - size / 2.0, size, EDGE, 0.0);
+            }
         }
     }
 

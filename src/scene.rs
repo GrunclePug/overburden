@@ -28,6 +28,9 @@ struct Chip {
     color: [f32; 4],
 }
 
+/// How long the wrench turns when it takes something up, in ticks.
+const TWIST: u32 = 12;
+
 pub struct MineScene {
     robot: [SpriteId; 2],
     /// The robot on a wall to its right.
@@ -38,6 +41,7 @@ pub struct MineScene {
     pick: SpriteId,
     drill: [SpriteId; 2],
     laser: SpriteId,
+    wrench: SpriteId,
     torch: SpriteId,
     chunk: SpriteId,
     cloud: SpriteId,
@@ -55,6 +59,8 @@ pub struct MineScene {
     lines: Lines,
     rng: Rng,
     tick: u64,
+    /// Ticks that the wrench still turns after it took something up.
+    twist: u32,
     camera: [DVec2; 2],
     /// How far blasts shake it off its place.
     jolt: [DVec2; 2],
@@ -359,7 +365,7 @@ impl MineScene {
         let mut out = 1.0;
         let placing = match KIT[game.held].1 {
             Held::Nothing => return,
-            Held::Tool(_) => None,
+            Held::Tool(_) | Held::Wrench => None,
             Held::Torch => Some((self.torch, 0.75)),
             Held::Charge => Some((self.works.charge(), 1.0)),
             Held::Block => {
@@ -413,7 +419,13 @@ impl MineScene {
                 }
                 self.drill[if digging { self.tick / 2 % 2 } else { 0 } as usize]
             }
-            _ => self.laser,
+            2 => self.laser,
+            _ => {
+                let part = f64::from(self.twist) / f64::from(TWIST);
+                let side = if game.left { -1.0 } else { 1.0 };
+                turn += side * libm::sin(part * std::f64::consts::PI) * 0.7;
+                self.wrench
+            }
         };
         let way = DVec2::new(libm::cos(turn), libm::sin(turn));
         if game.held == 2
@@ -471,6 +483,7 @@ impl Scene for MineScene {
             pick: art.sprite("pick")?,
             drill: [art.sprite("drill_a")?, art.sprite("drill_b")?],
             laser: art.sprite("laser")?,
+            wrench: art.sprite("wrench")?,
             torch: art.sprite("torch")?,
             chunk: art.sprite("chunk")?,
             cloud: art.sprite("cloud")?,
@@ -486,6 +499,7 @@ impl Scene for MineScene {
             works: Works::new(art, game, pieces)?,
             rng: Rng::new(sim.seed()),
             tick: 0,
+            twist: 0,
             camera: [camera; 2],
             jolt: [DVec2::ZERO; 2],
             board: Board::new(art, game)?,
@@ -515,8 +529,12 @@ impl Scene for MineScene {
         };
         let riding = game.base.riding.is_some();
         self.inside = (self.inside + if riding { 0.05 } else { -0.05 }).clamp(0.0, 1.0);
+        self.twist = self.twist.saturating_sub(1);
         for event in &game.events {
             match event.noise {
+                Noise::Place | Noise::Build if KIT[game.held].1 == Held::Wrench => {
+                    self.twist = TWIST;
+                }
                 Noise::Hit => self.throw(event.at, event.kind, 3, 5.0),
                 Noise::Break => self.throw(event.at, event.kind, 9, 8.0),
                 Noise::Dump => self.throw(event.at, event.kind, 60, 9.0),
@@ -626,6 +644,7 @@ impl Scene for MineScene {
         // What placing would add, half there.
         match KIT[game.held].1 {
             _ if game.landing() => {}
+            Held::Wrench => Lines::draw_marks(game, frame),
             Held::Tool(_) | Held::Nothing => {}
             Held::Machine(machine) if !carries(game, machine) => {}
             Held::Belt

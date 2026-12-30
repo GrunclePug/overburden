@@ -62,6 +62,13 @@ impl Mine {
         pod.map_or(0, |pod| pod.store.count(item))
     }
 
+    /// Puts things in storage, which has room for any number of them.
+    pub(crate) fn put_away(&mut self, stack: Stack) {
+        if let Some(pod) = self.base.stations.first_mut() {
+            pod.store.put_some(&self.items, stack);
+        }
+    }
+
     /// How many more of an item go in the hold. The last one may be a bit too heavy
     /// for what room there is.
     pub fn room(&self, item: ItemId) -> u64 {

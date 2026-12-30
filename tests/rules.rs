@@ -182,7 +182,7 @@ fn a_world_from_before_the_winches_loads() {
 #[test]
 fn a_world_from_before_the_treads_loads_without_its_ladders() {
     let mut runner = start();
-    runner.game.held = 3;
+    runner.game.held = 4;
     let spot = TilePos::at(runner.game.body.pos).offset(3, 0);
     let torch = runner.game.tiles.find("torch").unwrap();
     runner.game.grid.set_front(spot, torch);
@@ -354,7 +354,7 @@ fn the_key_of_what_is_in_hand_empties_it() {
         play(runner, 1, &script)
     };
     let before = runner.game.grid.edits();
-    for key in ["Pick", "Drill", "Third", "Fourth"] {
+    for key in ["Pick", "Drill", "Third", "Fourth", "Fifth"] {
         runner.game.held = EMPTY;
         press(&mut runner, key);
         assert_ne!(hand(&runner), Held::Nothing, "{key}");
@@ -374,7 +374,7 @@ fn the_key_of_what_is_in_hand_empties_it() {
     }
     // So does a click on it, in the toolbar and in the hold.
     let dirt = item(&runner, "dirt");
-    for order in [Order::Wield(dirt), Order::Hand(3)] {
+    for order in [Order::Wield(dirt), Order::Hand(4)] {
         assert_eq!(hand(&runner), Held::Block);
         ask(&mut runner, order);
         assert_eq!(hand(&runner), Held::Nothing);
@@ -389,7 +389,7 @@ fn what_is_in_hand_is_placed_instead_of_dug() {
     let noises = play(
         &mut runner,
         30,
-        "[(from: 0, to: 0, look: (-32, 12), press: [Third]), (from: 1, to: 29, hold: [Dig])]",
+        "[(from: 0, to: 0, look: (-32, 12), press: [Fourth]), (from: 1, to: 29, hold: [Dig])]",
     );
     assert_eq!(noises, [Noise::Place], "one press places one torch");
     let pos = TilePos::at(runner.game.body.pos + runner.game.aim.offset());
@@ -592,7 +592,7 @@ fn a_furnace_is_built_placed_run_and_packed_up() {
 
     // On the grass to the right, after a walk.
     play(&mut runner, 60, "[(from: 0, to: 24, hold: [Right])]");
-    let place = "[(from: 0, to: 0, look: (16, 0), press: [Fifth]), (from: 1, to: 1, press: [Dig])]";
+    let place = "[(from: 0, to: 0, look: (16, 0), press: [Sixth]), (from: 1, to: 1, press: [Dig])]";
     assert_eq!(play(&mut runner, 5, place), [Noise::Build]);
     assert_eq!(count(&runner, "furnace"), 0);
     let ground = runner.game.base.stations[1].at.offset(0, 3);
@@ -650,11 +650,11 @@ fn a_better_tool_takes_the_place_of_the_last_one() {
     play(&mut runner, 1, "[]");
     assert_eq!(held(&runner), "Laser", "right away");
     let mut around = Vec::new();
-    for _ in 0..3 {
+    for _ in 0..4 {
         press(&mut runner, "Next");
         around.push(held(&runner));
     }
-    assert_eq!(around, ["Torch", "Pickaxe", "Laser"]);
+    assert_eq!(around, ["Wrench", "Torch", "Pickaxe", "Laser"]);
     press(&mut runner, "Pick");
     press(&mut runner, "Drill");
     assert_eq!(held(&runner), "Laser");

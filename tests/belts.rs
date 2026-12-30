@@ -539,32 +539,21 @@ fn belts_are_taken_up_with_what_is_on_them() {
     let from = sky(&runner);
     line(&mut runner, from, 6, &["coal"]);
     runner.game.base.belts.split(from.offset(1, 0));
-    // The pickaxe is in hand. A mining tool leaves them alone.
+    // Tools leave them alone.
     runner.game.tools[1] = true;
-    runner.game.held = 1;
-    drag(&mut runner, Act::Dig, &[from]);
-    assert_eq!(runner.game.base.belts.len(), 6);
-    runner.game.held = 0;
-    let ground = TilePos::at(runner.game.body.feet()).offset(1, 1);
-    let before = runner.game.grid.get(ground).unwrap().front;
-    let mut over = vec![from, from.offset(2, 0)];
-    over.extend([ground; 90]);
-    drag(&mut runner, Act::Dig, &over);
-    assert_eq!(count(&runner, "splitter"), 1);
-    assert!(count(&runner, "belt") >= 2 && count(&runner, "coal") >= 1);
-    assert_eq!(runner.game.grid.get(ground).unwrap().front, before);
+    for tool in [0, 1] {
+        runner.game.held = tool;
+        drag(&mut runner, Act::Dig, &[from]);
+        assert_eq!(runner.game.base.belts.len(), 6);
+    }
 
-    // The other button does it with a belt in hand.
-    let left = runner.game.base.belts.len();
+    // The other button takes them up with a belt in hand.
+    give(&mut runner, "belt", 1);
     hold(&mut runner, Held::Belt);
-    let had = count(&runner, "belt");
-    drag(
-        &mut runner,
-        Act::Torch,
-        &[from.offset(5, 0), from.offset(2, 0)],
-    );
+    drag(&mut runner, Act::Torch, &[from.offset(5, 0), from]);
     assert!(runner.game.base.belts.is_empty());
-    assert_eq!(count(&runner, "belt"), had + left as u64);
+    let got = ["belt", "splitter", "coal"].map(|name| count(&runner, name));
+    assert_eq!(got, [6, 1, 3]);
 }
 
 #[test]

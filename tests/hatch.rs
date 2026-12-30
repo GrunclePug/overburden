@@ -274,16 +274,10 @@ fn ducts_take_storage_along() {
     assert_eq!(runner.game.hold.count(item(&runner, "duct")), 16);
     assert!(collect(&mut runner, far.offset(0, -4), 300).len() > 9);
 
-    // Conveyors pass before them, and a pickaxe takes those up first.
+    // Conveyors pass before them, and the wrench takes those up first.
     let cross = pod.offset(10, 1);
     lay(&mut runner, cross.offset(0, -1), Way::Down, 3);
-    hold(
-        &mut runner,
-        Held::Tool(match KIT[0].1 {
-            Held::Tool(tool) => tool,
-            _ => unreachable!("the pickaxe comes first"),
-        }),
-    );
+    hold(&mut runner, Held::Wrench);
     place(&mut runner, cross);
     assert!(!runner.game.base.belts.has(cross) && runner.game.base.ducts.has(cross));
     assert!(is_joined(&runner, hatch));

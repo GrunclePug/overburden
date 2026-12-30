@@ -164,7 +164,7 @@ pub(crate) fn behind(stations: &[Station], pos: TilePos) -> Result<Option<usize>
 }
 
 /// A tile and those on its sides.
-fn around(pos: TilePos) -> impl Iterator<Item = TilePos> {
+pub(crate) fn around(pos: TilePos) -> impl Iterator<Item = TilePos> {
     let beside = Way::ALL.map(|way| way.after(pos));
     beside.into_iter().chain([pos])
 }
@@ -339,7 +339,7 @@ impl Mine {
         let there = self.base.ducts.take_up(pos);
         if there {
             self.join();
-            self.give(pos.center(), self.duct);
+            self.give(self.duct);
             self.say(Noise::Place, pos.center(), Kind::AIR);
         }
         there

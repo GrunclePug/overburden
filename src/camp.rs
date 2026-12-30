@@ -11,7 +11,7 @@ use crate::base::{
     BURN, Desk, FLIGHT, FUEL, IMPACT, IN, Machine, OUT, Order, Page, Rocket, Station,
 };
 use crate::belts::SPAN;
-use crate::game::{Act, Drop, Held, KIT, Mine, Noise, TOOLS};
+use crate::game::{Act, Held, KIT, Mine, Noise, TOOLS};
 use crate::items::Product;
 use crate::lift::TALL;
 use crate::research::Standing;
@@ -571,7 +571,7 @@ impl Mine {
 
     /// How many the hold has of this thing in [`KIT`], if it runs out.
     pub fn stock(&self, index: usize) -> Option<u64> {
-        if let Held::Tool(_) | Held::Torch = KIT.get(index)?.1 {
+        if let Held::Tool(_) | Held::Wrench | Held::Torch = KIT.get(index)?.1 {
             return None;
         }
         let item = self.item_of(index);
@@ -581,7 +581,7 @@ impl Mine {
     /// The item that putting down this thing in [`KIT`] takes, if any.
     pub fn item_of(&self, index: usize) -> Option<ItemId> {
         match KIT.get(index)?.1 {
-            Held::Tool(_) | Held::Torch | Held::Nothing => None,
+            Held::Tool(_) | Held::Wrench | Held::Torch | Held::Nothing => None,
             Held::Charge => Some(self.charge),
             Held::Machine(machine) => self.kit(machine),
             Held::Belt => Some(self.belt),
@@ -600,7 +600,7 @@ impl Mine {
     }
 
     /// What is at hand, as indices into [`KIT`]: the pickaxe, a place for the
-    /// mining tool, the torches, one for blocks, and what else there is to put
+    /// mining tool, the wrench, the torches, one for blocks, and what else there is to put
     /// down. [`KEYS`] take them in this order.
     pub fn bar(&self) -> Vec<usize> {
         let stays = |index: usize| KIT[index].1 == Held::Block;
@@ -649,7 +649,7 @@ impl Mine {
         true
     }
 
-    /// Takes a machine down. What doesn't fit in the hold falls to the ground.
+    /// Takes a machine down. What doesn't fit in the hold goes to storage.
     pub(crate) fn pack_up(&mut self, index: usize) -> bool {
         if self.base.riding == Some(index) {
             return false;
@@ -661,19 +661,11 @@ impl Mine {
         self.base.riding = self.base.riding.map(|i| i - usize::from(i > index));
         let kit = self.kit(station.machine).map(|kit| Stack::new(kit, 1));
         let inside = station.store.stacks().copied();
-        // Beside the shaft, if it stood over one.
-        let left = match station.machine {
-            Machine::Winch => f64::from(station.at.x) + 0.5,
-            _ => station.middle().x,
-        };
-        let at = DVec2::new(left, station.middle().y);
         let spent = self.spent(&station);
         for stack in kit.into_iter().chain(inside).chain(spent) {
             let left = stack.count - self.hold.put_some(&self.items, stack);
-            for _ in 0..left {
-                let body = Body::standing(at, DVec2::splat(0.5));
-                let item = stack.item;
-                self.drops.push(Drop { item, body });
+            if left > 0 {
+                self.put_away(Stack::new(stack.item, left));
             }
         }
         true

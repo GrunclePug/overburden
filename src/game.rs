@@ -28,6 +28,7 @@ use crate::research::{self, Perks, Topic};
 use crate::setup::Passed;
 use crate::stores::{has_room, stow};
 use crate::world::{self, SURFACE, Stratum, WIDTH};
+use crate::wrench::Part;
 
 /// How far the robot reaches, in tiles.
 pub(crate) const REACH: f64 = 5.5;
@@ -103,15 +104,14 @@ pub enum Act {
     Pick,
     /// Take the best mining tool: see [`Mine::digger`].
     Drill,
-    /// Take the third thing of [`Mine::bar`]. What there is to put down comes
-    /// after the torches.
+    /// Take the third thing of [`Mine::bar`], the wrench.
     #[serde(alias = "Laser")]
     Third,
     /// Take the next thing in [`KIT`].
     Next,
     /// Take the one before.
     Back,
-    /// Take the fourth.
+    /// Take the fourth. What there is to put down comes after the torches.
     #[serde(alias = "Torches")]
     Fourth,
     /// Throw out all the dirt in the hold.
@@ -143,6 +143,8 @@ pub enum Act {
     Copy,
     /// Give those settings to what is under the pointer, for as long as it is held.
     Paste,
+    /// Take the whole line with the wrench: see [`crate::wrench`].
+    Whole,
 }
 
 /// What takes the things in [`Mine::bar`], from the left.
@@ -187,6 +189,7 @@ impl Action for Act {
         Self::Precise,
         Self::Copy,
         Self::Paste,
+        Self::Whole,
     ];
 
     fn index(self) -> u32 {
@@ -199,6 +202,8 @@ impl Action for Act {
 pub enum Held {
     /// It digs.
     Tool(Tool),
+    /// It takes up what was built: see [`crate::wrench`].
+    Wrench,
     /// It can be placed and shines.
     Torch,
     /// It can be placed, and blows up.
@@ -225,12 +230,13 @@ const fn tool(power: f64, tier: u32) -> Held {
     })
 }
 
-/// What the robot has at hand: the tools, weakest first, what it can place, and
-/// nothing.
-pub const KIT: [(&str, Held); 17] = [
+/// What the robot has at hand: the tools, weakest first, the wrench, what it can
+/// place, and nothing.
+pub const KIT: [(&str, Held); 18] = [
     ("Pickaxe", tool(3.0, 0)),
     ("Drill", tool(16.0, 1)),
     ("Laser", tool(160.0, 2)),
+    ("Wrench", Held::Wrench),
     ("Torch", Held::Torch),
     ("Block", Held::Block),
     ("Blasting charge", Held::Charge),
@@ -375,6 +381,8 @@ pub struct Mine {
     pub base: Base,
     /// Whether a piece near the robot didn't fit in the hold this tick.
     pub full: bool,
+    /// What the wrench in hand would take now, first what the player points at.
+    pub marks: Vec<Part>,
     /// What the player did this tick with the settings of a loader or a splitter.
     pub passed: Option<Passed>,
     /// The deepest it has been, in tiles below the grass.
@@ -389,7 +397,7 @@ pub struct Mine {
     pub money: u64,
     /// What happened in the last tick.
     pub events: Vec<Event>,
-    torch: Kind,
+    pub(crate) torch: Kind,
     pub(crate) dirt: ItemId,
     pub(crate) charge: ItemId,
     pub(crate) belt: ItemId,
@@ -739,6 +747,7 @@ impl Game for Mine {
             charges: Vec::new(),
             hold: Container::loose(Some(CAPACITY)),
             full: false,
+            marks: Vec::new(),
             passed: None,
             deepest: 0,
             seen: Seen::default(),
@@ -811,6 +820,7 @@ impl Game for Mine {
                     self.dig(tool, sim.tick.0);
                 }
             }
+            Held::Wrench => self.work_wrench(input),
             Held::Torch if input.pressed(Act::Dig) => self.place(self.torch),
             Held::Charge if input.pressed(Act::Dig) => self.light(),
             Held::Block => self.place_blocks(input),
@@ -835,6 +845,7 @@ impl Game for Mine {
         self.run_base();
         self.run_charges(sim.tick.0);
         self.collect();
+        self.mark(input);
         self.grass.grow(&mut self.grid, &self.tiles, &mut sim.rng);
         Ok(())
     }

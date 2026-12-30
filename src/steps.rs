@@ -42,6 +42,8 @@ pub enum Step {
     Study,
     /// Place the blasting charge that is in hand.
     Blast,
+    /// Take something up with the wrench that is in hand.
+    Wrench,
     /// Lay the conveyor that is in hand.
     Lay,
     /// Cross one conveyor with another.
@@ -85,6 +87,8 @@ pub struct Known {
     pub laid: bool,
     /// How to cross them.
     pub crossed: bool,
+    /// How to take up a whole line of them.
+    pub wrenched: bool,
     /// How to place blocks.
     pub stacked: bool,
     /// What a loader does.
@@ -195,7 +199,11 @@ pub fn next(game: &Mine, known: Known) -> Option<Step> {
     if KIT[game.held].1 == Held::Charge && !known.blasted {
         return Some(Step::Blast);
     }
-    if game.fixture().is_some() && !(known.set_up && known.passed) {
+    let wrench = KIT[game.held].1 == Held::Wrench;
+    if wrench && !known.wrenched {
+        return Some(Step::Wrench);
+    }
+    if game.fixture().is_some() && !wrench && !(known.set_up && known.passed) {
         return Some(if known.set_up {
             Step::Pass
         } else {
@@ -412,6 +420,10 @@ impl Step {
                 };
                 format!("{click} to place a charge, and get away")
             }
+            Self::Wrench => {
+                let (click, whole) = (goods.click()?, goods.key(Act::Whole)?);
+                format!("{click} what you built to take it up. Hold {whole} for the whole line.")
+            }
             Self::Lay => {
                 let (lay, turn) = (goods.key(Act::Dig)?, goods.key(Act::Other)?);
                 let lift = goods.key(Act::Torch)?;
@@ -476,6 +488,7 @@ mod tests {
         nodes: false,
         laid: false,
         crossed: false,
+        wrenched: false,
         stacked: false,
         loaded: false,
         hatched: false,
@@ -661,13 +674,13 @@ mod tests {
         let step = next(&game, DUG).unwrap();
         assert_eq!(step, Step::Hold(Machine::Lab));
         // What there is to put down comes after the torches and the blocks.
-        let five = vec![Input::Key(KeyCode::Digit5)];
-        let keys = [(Act::Fifth, five)].into_iter().collect();
+        let six = vec![Input::Key(KeyCode::Digit6)];
+        let keys = [(Act::Sixth, six)].into_iter().collect();
         goods.set_options(&Options::default(), &keys);
         let text = step.text(&game, &goods);
         assert_eq!(
             text.as_deref(),
-            Some("Press 5 to take the research station")
+            Some("Press 6 to take the research station")
         );
         hold(&mut game, Machine::Lab);
         assert_eq!(next(&game, DUG), Some(Step::Place(Machine::Lab)));

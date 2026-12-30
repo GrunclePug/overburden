@@ -8,11 +8,10 @@
 use oxel_core::InputFrame;
 use oxel_inventory::ItemId;
 use oxel_inventory::container::Stack;
-use oxel_tiles::glam::DVec2;
-use oxel_tiles::{Belts, Body, Kind, Lane, Shape, TilePos, Way};
+use oxel_tiles::{Belts, Kind, Lane, Shape, TilePos, Way};
 
 use crate::base::{FUEL, IN, Machine, OUT, Station};
-use crate::game::{Act, Drop, Held, KIT, Mine, Noise};
+use crate::game::{Act, Held, KIT, Mine, Noise};
 use crate::hatch::{after, behind};
 use crate::items::{Items, Recipe};
 use crate::rig::{STASH, TANK};
@@ -29,7 +28,7 @@ pub(crate) const SPAN: f64 = 16.0;
 /// The rest goes on to the next one.
 const FEW: [u64; 2] = [10, 20];
 /// The most tiles that a drag goes on in a tick.
-const FAST: usize = 40;
+pub(crate) const FAST: usize = 40;
 
 /// What the button that is held down is up to.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -48,6 +47,9 @@ pub(crate) enum Stroke {
         from: TilePos,
         upright: Option<bool>,
     },
+    /// It takes off things of this kind with the wrench, or of the first one that it
+    /// comes to. It was here last.
+    Wrench { last: TilePos, kit: Option<Held> },
     /// Nothing until it is let go.
     Spent,
 }
@@ -124,14 +126,14 @@ impl Station {
 }
 
 /// The station on a tile.
-fn on(stations: &[Station], pos: TilePos) -> Option<usize> {
+pub(crate) fn on(stations: &[Station], pos: TilePos) -> Option<usize> {
     stations.iter().position(|station| station.covers(pos))
 }
 
 impl Mine {
     /// The tile that a conveyor in hand would go on: the one under the pointer,
     /// or on the way to it as far as the robot reaches.
-    fn aimed(&self) -> TilePos {
+    pub(crate) fn aimed(&self) -> TilePos {
         TilePos::at(self.body.pos + self.aim.offset().clamp_length_max(SPAN))
     }
 
@@ -219,12 +221,11 @@ impl Mine {
             let small = || self.base.belts.has(pos) || self.small().is_some();
             match held {
                 Held::Duct => self.base.ducts.has(pos),
-                Held::Tool(_) => small() || self.base.ducts.has(pos),
                 _ => small(),
             }
         });
-        let careful = self.held == 0 && begins;
-        if (parts && input.pressed(Act::Torch) || careful)
+        if parts
+            && input.pressed(Act::Torch)
             && let Some(pos) = there
         {
             self.stroke = Stroke::Clear(pos);
@@ -513,40 +514,38 @@ impl Mine {
                 if let Some(ride) = lane.ride
                     && !self.base.belts.put(laid.pos, ride.item)
                 {
-                    self.give(laid.pos.center(), ride.item);
+                    self.give(ride.item);
                 }
             } else {
-                self.keep(laid.pos, &lane);
+                self.keep(&lane);
             }
         }
     }
 
     /// Gives the robot a belt that was taken up, with what was on it.
-    fn keep(&mut self, pos: TilePos, lane: &Lane<ItemId>) {
+    pub(crate) fn keep(&mut self, lane: &Lane<ItemId>) {
         let part = if lane.splits {
             self.splitter
         } else {
             self.belt
         };
-        self.give(pos.center(), part);
+        self.give(part);
         if let Some(ride) = lane.ride {
-            self.give(pos.center(), ride.item);
+            self.give(ride.item);
         }
     }
 
-    /// Puts an item in the hold, or on the ground if it is full.
-    pub(crate) fn give(&mut self, at: DVec2, item: ItemId) {
+    /// Puts an item in the hold, or in storage if that is full.
+    pub(crate) fn give(&mut self, item: ItemId) {
         if !stow(&mut self.hold, &self.items, item) {
-            let body = Body::standing(at, DVec2::splat(0.5));
-            self.drops.push(Drop { item, body });
+            self.put_away(Stack::new(item, 1));
         }
     }
 
-    /// Takes up what is on a tile: belts, a splitter, a loader or a hatch. A tool
-    /// takes up the duct behind them next, and with ducts in hand only that goes.
+    /// Takes up what is on a tile: belts, a splitter, a loader or a hatch. With ducts
+    /// in hand only those go.
     fn strip(&mut self, pos: TilePos) {
-        let held = KIT[self.held].1;
-        if held == Held::Duct {
+        if KIT[self.held].1 == Held::Duct {
             self.take_duct(pos);
             return;
         }
@@ -556,15 +555,13 @@ impl Mine {
         let some = small.is_some() || !lanes.is_empty();
         self.base.sorts.remove(&pos);
         for lane in lanes {
-            self.keep(pos, &lane);
+            self.keep(&lane);
         }
         if let Some(small) = small {
             self.pack_up(small);
         }
         if some {
             self.say(Noise::Place, pos.center(), Kind::AIR);
-        } else if matches!(held, Held::Tool(_)) {
-            self.take_duct(pos);
         }
     }
 
@@ -577,12 +574,12 @@ impl Mine {
             return;
         };
         if self.base.belts.has(pos) {
-            self.give(pos.center(), self.belt);
+            self.give(self.belt);
         } else {
             self.base.belts.lay(pos, self.base.way);
         }
         if let Some(item) = self.base.belts.split(pos) {
-            self.give(pos.center(), item);
+            self.give(item);
         }
         if let Some(Copied::Splitter(sides)) = self.base.stamp(Held::Splitter).cloned() {
             self.set_sides(pos, sides);

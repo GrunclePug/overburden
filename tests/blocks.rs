@@ -106,7 +106,7 @@ fn a_click_on_the_hold_takes_in_hand_what_can_be_put_down() {
     assert_eq!(again.game.held, runner.game.held);
 
     // The toolbar does the same by its places, with one that stays for blocks.
-    for (at, held) in [(0, "Pickaxe"), (2, "Torch"), (3, "Block"), (4, "Conveyor")] {
+    for (at, held) in [(0, "Pickaxe"), (2, "Wrench"), (4, "Block"), (5, "Conveyor")] {
         let frame = InputFrame::default().with_command(Some(Order::Hand(at).into()));
         runner.step(&frame).unwrap();
         assert_eq!(KIT[runner.game.held].0, held);

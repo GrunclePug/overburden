@@ -26,6 +26,7 @@ Overburden is a 2D mining game for Linux in the spirit of Terraria. A robot land
 * **Ducts**: Later on, ducts take storage along to hatches anywhere, even down beside the elevator. They run behind everything else, need no power, and only work as long as they are joined to the pod.
 * **Sorting**: Each side of a splitter can go first, take turns or only take what is left over, and can be kept for the things you pick. Lights on the splitter show how it is set.
 * **Groups in every filter**: Loaders, splitters, hatches and furnaces take single items or whole groups of them: ground, ore, fuel, bars and goods.
+* **Wrench**: Always at hand to take up what you built. What a click would take shines red, and with Shift held that is the whole line: every conveyor of it, but not the loaders beside it. Nothing is lost, and what doesn't fit in your hold goes to storage.
 * **Copied settings**: Copy how one loader, splitter or hatch is set up, place more like it, or paste it onto those that stand already.
 * **Charging posts**: Burn coal underground to charge the battery far from the pod.
 * **Blasting charges**: Place one, light it and get away. It breaks everything within a few tiles.
@@ -78,13 +79,15 @@ An installed game starts with `overburden`.
 | W, S | Climb up or down the wall beside you |
 | Mouse | Aim |
 | W, S in an elevator | Drive it up or down. It stops where you let go |
-| Left button | Dig, or place what is in hand. Hold it to draw a line of blocks, conveyors or ducts. The pickaxe takes them up again |
+| Left button | Dig, or place what is in hand. Hold it to draw a line of blocks, conveyors or ducts |
+| Left button with the wrench | Take up what shines red. Hold it to take more of the same kind |
+| Shift with the wrench | Take the whole line: conveyors up to the next splitter, a duct up to its next branch, or all the loaders along a conveyor |
 | Left button with an empty hand | Open the loader, splitter or hatch under the pointer |
 | Left button on the hold or the toolbar | Take that in hand |
 | Right button or F | Place a torch, or take up conveyors, loaders, hatches and ducts with one of those in hand |
-| 1, 2, 3 or the wheel | Take the pickaxe, your best mining tool or torches |
-| 4 or the wheel | Take blocks to build with: dirt, or what you last clicked in the hold |
-| 5 to 0 or the wheel | Take what else there is to put down: blasting charges, conveyors and machines, as the toolbar shows them |
+| 1, 2, 3, 4 or the wheel | Take the pickaxe, your best mining tool, the wrench or torches |
+| 5 or the wheel | Take blocks to build with: dirt, or what you last clicked in the hold |
+| 6 to 0 or the wheel | Take what else there is to put down: blasting charges, conveyors and machines, as the toolbar shows them |
 | The key of what is in hand | Put it away. With an empty hand nothing gets dug or placed |
 | E | Open the pod or a machine, then the orange button. In a shaft, call the elevator |
 | Ctrl | Switch between smart digging and precise digging, which takes only the block under the pointer |
@@ -147,7 +150,7 @@ make build      # release build
 make clean      # remove build output
 ```
 
-The rules are in `src/game.rs` and `src/world.rs`, the picture is in `src/scene.rs`, the pod and the machines are in `src/base.rs`, `src/camp.rs`, `src/stores.rs`, `src/lift.rs`, `src/rig.rs`, `src/node.rs`, `src/blocks.rs`, `src/belts.rs`, `src/hatch.rs` and `src/setup.rs`, research is in `src/research.rs`, and the interface is in `src/hud.rs`, `src/windows.rs`, `src/tree.rs`, `src/menu.rs` and `src/panel.rs`. Tiles, layers, items, art and the font are RON files in `assets/`.
+The rules are in `src/game.rs` and `src/world.rs`, the picture is in `src/scene.rs`, the pod and the machines are in `src/base.rs`, `src/camp.rs`, `src/stores.rs`, `src/lift.rs`, `src/rig.rs`, `src/node.rs`, `src/blocks.rs`, `src/belts.rs`, `src/hatch.rs`, `src/setup.rs` and `src/wrench.rs`, research is in `src/research.rs`, and the interface is in `src/hud.rs`, `src/windows.rs`, `src/tree.rs`, `src/menu.rs` and `src/panel.rs`. Tiles, layers, items, art and the font are RON files in `assets/`.
 
 ### With a local Oxel
 

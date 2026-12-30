@@ -81,8 +81,8 @@ impl Goods {
         let layers = game.strata.iter();
         let layers = layers.map(|layer| ground(&game.tiles.get(layer.rock).name));
         let kit = [
-            "pick", "drill", "laser", "torch", "block", "charge", "belt", "loader", "splitter",
-            "hatch", "duct", "furnace", "winch", "lab", "rig", "post",
+            "pick", "drill", "laser", "wrench", "torch", "block", "charge", "belt", "loader",
+            "splitter", "hatch", "duct", "furnace", "winch", "lab", "rig", "post",
         ];
         let kit = kit.iter().map(|name| art.sprite(&format!("icon_{name}")));
         Ok(Self {
@@ -104,6 +104,16 @@ impl Goods {
     /// The name of the first key for `act`, if it has any.
     pub fn key(&self, act: Act) -> Option<String> {
         self.keys.get(&act)?.first().map(Input::to_string)
+    }
+
+    /// What the player presses to use what is in hand.
+    pub fn click(&self) -> Option<String> {
+        let key = self.key(Act::Dig)?;
+        Some(if key == "Mouse 1" {
+            "Click".to_owned()
+        } else {
+            key
+        })
     }
 
     /// A number as the player wants it.
