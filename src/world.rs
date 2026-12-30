@@ -51,6 +51,8 @@ struct Layer {
 
 struct Ore {
     tile: Kind,
+    /// What the nodes in it are made of.
+    node: Kind,
     vein: f64,
     cutoff: f64,
     nodes: usize,
@@ -125,6 +127,7 @@ fn layers(tiles: &TileSet, noise: Noise) -> anyhow::Result<Vec<Layer>> {
             let ores = def.ores.into_iter().zip(&mut streams).map(|(ore, id)| {
                 Ok(Ore {
                     tile: kind(tiles, &ore.tile)?,
+                    node: kind(tiles, &format!("{}_node", ore.tile))?,
                     vein: ore.vein,
                     cutoff: ore.cutoff,
                     nodes: ore.nodes,
@@ -194,7 +197,11 @@ fn nodes(layers: &[Layer], noise: Noise, tops: &[i32]) -> Vec<Node> {
                 if left == 0 {
                     break;
                 }
-                let node = Node { at, ore: ore.tile };
+                let node = Node {
+                    at,
+                    ore: ore.tile,
+                    tile: ore.node,
+                };
                 let far = |other: &Node| other.middle().distance(node.middle()) >= APART;
                 if nodes.iter().all(far) {
                     nodes.push(node);
@@ -214,7 +221,6 @@ pub(crate) fn generate(tiles: &TileSet, seed: u64) -> anyhow::Result<(Grid, Vec<
     let first = layers.first().context("layers.ron has no layers")?;
     let grass = kind(tiles, "grass")?;
     let tops: Vec<i32> = (0..i32::from(WIDTH)).map(|x| surface(noise, x)).collect();
-    let heart = kind(tiles, "node")?;
     let nodes = nodes(&layers, noise, &tops);
     let grid = Grid::generate(WIDTH, HEIGHT, |p| {
         let depth = p.y - tops[p.x as usize];
@@ -235,8 +241,9 @@ pub(crate) fn generate(tiles: &TileSet, seed: u64) -> anyhow::Result<(Grid, Vec<
             let away = node.middle().distance(p.center());
             (away < RICH).then_some((node, away))
         });
-        if near.is_some_and(|(node, _)| node.covers(p)) {
-            return Cell { front: heart, back };
+        if let Some((node, _)) = near.filter(|(node, _)| node.covers(p)) {
+            let front = node.tile;
+            return Cell { front, back };
         }
         let firm = near.is_some_and(|(_, away)| away < FIRM);
         if depth > 6 && !firm && hollow(noise, x, y) {
@@ -318,7 +325,8 @@ mod tests {
             }
             for (i, node) in nodes.iter().enumerate() {
                 let name = &tiles.get(node.ore).name;
-                assert!(node.tiles().all(|pos| front(pos) == tiles.find("node")));
+                assert_eq!(tiles.get(node.tile).name, format!("{name}_node"));
+                assert!(node.tiles().all(|pos| front(pos) == Some(node.tile)));
                 let around = (-6..=6).flat_map(|y| (-6..=6).map(move |x| node.at.offset(x, y)));
                 let rich = around.filter(|&pos| front(pos) == Some(node.ore)).count();
                 assert!(rich >= 30, "{seed}: only {rich} {name} at {:?}", node.at);

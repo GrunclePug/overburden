@@ -19,6 +19,8 @@ pub struct Node {
     pub at: TilePos,
     /// The ore there, as a tile.
     pub ore: Kind,
+    /// What its own tiles are.
+    pub tile: Kind,
 }
 
 impl Node {
@@ -81,9 +83,9 @@ impl Mine {
     /// Forgets the nodes in ground that was dug up in an older version, and
     /// makes ore of what is left of them.
     pub(crate) fn check_nodes(&mut self) {
-        let (tile, grid) = (self.node, &mut self.grid);
+        let grid = &mut self.grid;
         self.nodes.retain(|node| {
-            let whole = |pos| grid.get(pos).is_some_and(|cell| cell.front == tile);
+            let whole = |pos| grid.get(pos).is_some_and(|cell| cell.front == node.tile);
             if node.tiles().all(whole) {
                 return true;
             }

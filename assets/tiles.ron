@@ -12,6 +12,10 @@
     (name: "iron", hardness: 7.5, tier: 1),
     (name: "gold", hardness: 9.0, tier: 1),
     (name: "crystal", hardness: 26.0, tier: 2, glow: (0.25, 0.1, 0.42)),
-    (name: "node", hardness: 60.0, tier: 9),
+    (name: "coal_node", hardness: 60.0, tier: 9),
+    (name: "copper_node", hardness: 60.0, tier: 9),
+    (name: "iron_node", hardness: 60.0, tier: 9),
+    (name: "gold_node", hardness: 60.0, tier: 9),
+    (name: "crystal_node", hardness: 60.0, tier: 9, glow: (0.25, 0.1, 0.42)),
     (name: "torch", shape: Open, hardness: 0.1, glow: (1.0, 0.72, 0.36)),
 ]

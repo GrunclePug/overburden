@@ -438,8 +438,7 @@ fn nothing_but_an_auto_drill_gets_anything_out_of_a_node() {
     runner.game.charges.push(Charge { at, left: 1 });
     play(&mut runner, 10, "[]");
     let whole = node.tiles().all(|pos| runner.game.node_at(pos).is_some());
-    let tile = runner.game.tiles.find("node").unwrap();
-    assert!(whole && node.tiles().all(|pos| front(&runner, pos) == tile));
+    assert!(whole && node.tiles().all(|pos| front(&runner, pos) == node.tile));
 }
 
 /// Puts an auto drill on the node and opens it.

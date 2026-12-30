@@ -1,305 +1,52 @@
-//! Nodes: what bursts out of the rock where an ore never runs out.
+//! Nodes: the thick of a vein, where an ore never runs out.
 
 use oxel_2d::glam::{DVec2, Vec2};
 use oxel_2d::{Art, Frame, Sprite, SpriteId};
-use oxel_core::libm;
-use oxel_tiles::{Kind, Lamp, Noise as Dice, Shape, TilePos};
+use oxel_tiles::Kind;
 
 use overburden::game::Mine;
 use overburden::node::{Node, SIZE};
 
-use super::boom::ring;
-use crate::smoke::{PIXEL, Smoke, Stuff, dot};
+use crate::smoke::{PIXEL, dot};
 
-/// Ticks that a glint takes to flare up and die away.
-const GLINT: u64 = 20;
-/// Ticks that a mote rises for.
-const RISE: u64 = 90;
-/// Ticks that one shines for when it is found.
-const FOUND: u32 = 70;
-/// How much of its light one gives that is still in the ground, and how much the
-/// dark there matters to its picture. It is seen from anywhere.
-const BURIED: f32 = 0.85;
-const DARK: f32 = 0.3;
+/// How much the light around it matters to a node. It is lit like the rock, but
+/// can still be made out in the dark. Coal is black, so it needs more help.
+const LIT: f32 = 0.9;
+const COAL: f32 = 0.72;
 
-/// How the node of one ore looks, and what goes on in it.
-struct Ore {
-    name: &'static str,
-    /// The colour of its light, and how bright that is.
-    light: [f32; 3],
-    bright: f32,
-    /// How much what shines in it does at least, how much more at most, and
-    /// how fast it goes from one to the other.
-    glow: [f32; 2],
-    pace: f64,
-    /// Ticks from one glint to the next, and their colour.
-    every: u64,
-    glint: [f32; 3],
-    /// Where they can be, in pixels of the picture.
-    spots: &'static [(u8, u8)],
-    /// What rises out of it.
-    motes: Option<[f32; 3]>,
-}
-
-const ORES: [Ore; 5] = [
-    Ore {
-        name: "coal",
-        light: [1.0, 0.44, 0.16],
-        bright: 0.5,
-        glow: [0.35, 0.65],
-        pace: 0.045,
-        every: 150,
-        glint: [0.72, 0.86, 1.0],
-        spots: &[(6, 4), (16, 3), (10, 9), (23, 11), (3, 11)],
-        motes: Some([1.0, 0.5, 0.14]),
-    },
-    Ore {
-        name: "copper",
-        light: [1.0, 0.6, 0.32],
-        bright: 0.5,
-        glow: [0.0, 0.16],
-        pace: 0.035,
-        every: 64,
-        glint: [1.0, 0.93, 0.8],
-        spots: &[
-            (4, 3),
-            (10, 7),
-            (20, 3),
-            (23, 11),
-            (3, 12),
-            (14, 5),
-            (19, 13),
-        ],
-        motes: None,
-    },
-    Ore {
-        name: "iron",
-        light: [0.86, 0.9, 1.0],
-        bright: 0.45,
-        glow: [0.0, 0.12],
-        pace: 0.03,
-        every: 58,
-        glint: [1.0, 1.0, 1.0],
-        spots: &[
-            (4, 3),
-            (10, 8),
-            (14, 5),
-            (20, 1),
-            (2, 13),
-            (18, 13),
-            (24, 9),
-        ],
-        motes: None,
-    },
-    Ore {
-        name: "gold",
-        light: [1.0, 0.8, 0.32],
-        bright: 0.6,
-        glow: [0.05, 0.25],
-        pace: 0.05,
-        every: 26,
-        glint: [1.0, 0.97, 0.72],
-        spots: &[
-            (4, 4),
-            (11, 6),
-            (15, 3),
-            (21, 4),
-            (17, 10),
-            (3, 13),
-            (9, 13),
-            (23, 14),
-        ],
-        motes: Some([1.0, 0.86, 0.36]),
-    },
-    Ore {
-        name: "crystal",
-        light: [0.72, 0.42, 1.0],
-        bright: 0.95,
-        glow: [0.25, 0.55],
-        pace: 0.04,
-        every: 70,
-        glint: [0.98, 0.92, 1.0],
-        spots: &[(13, 4), (8, 5), (18, 7), (9, 13), (17, 14), (4, 9)],
-        motes: Some([0.82, 0.6, 1.0]),
-    },
-];
-
-/// How much of a node is out of the ground.
-struct Shown {
-    /// The open tiles right next to it.
-    open: Vec<TilePos>,
-    /// Ticks since there are any, up to `FOUND`.
-    age: u32,
-}
-
-impl Shown {
-    /// How much it shines because it was just found, from 1 to 0.
-    fn burst(&self) -> f64 {
-        let left = 1.0 - f64::from(self.age) / f64::from(FOUND);
-        left * left
-    }
-}
-
-/// The pictures of all nodes.
+/// The pictures of all nodes: the pieces of ore, over the rock of their tiles.
 pub struct Hearts {
-    /// For each ore its tile, the whole picture and what shines in it.
-    looks: Vec<(Kind, [SpriteId; 2], &'static Ore)>,
-    /// One for every node of the game, in the same order.
-    shown: Vec<Shown>,
-    dice: Dice,
+    /// For each ore its picture, and how much the light matters to it.
+    looks: Vec<(Kind, SpriteId, f32)>,
 }
 
 impl Hearts {
     pub fn new(art: &Art, game: &Mine) -> anyhow::Result<Self> {
         let mut looks = Vec::new();
-        for ore in &ORES {
-            let whole = art.sprite(&format!("node_{}", ore.name))?;
-            let glow = art.sprite(&format!("node_{}_glow", ore.name))?;
-            if let Some(tile) = game.tiles.find(ore.name) {
-                looks.push((tile, [whole, glow], ore));
-            }
+        for ore in game.strata.iter().flat_map(|layer| &layer.ores) {
+            let name = &game.tiles.get(*ore).name;
+            let lit = if name == "coal" { COAL } else { LIT };
+            looks.push((*ore, art.sprite(&format!("node_{name}"))?, lit));
         }
-        let dice = Dice::new(47);
-        let shown = Vec::new();
-        Ok(Self { looks, shown, dice })
+        Ok(Self { looks })
     }
 
-    fn look(&self, node: &Node) -> Option<(&[SpriteId; 2], &'static Ore)> {
-        let look = self.looks.iter().find(|(tile, ..)| *tile == node.ore)?;
-        Some((&look.1, look.2))
-    }
-
-    /// Follows the game, once after every tick.
-    pub fn tick(&mut self, game: &Mine, smoke: &mut Smoke) {
-        // At first, and in another world, nothing was just found, however far.
-        let fresh = self.shown.len() != game.nodes.len();
-        if fresh {
-            let none = |_| Shown {
-                open: Vec::new(),
-                age: FOUND,
-            };
-            self.shown = game.nodes.iter().map(none).collect();
-        }
-        for (node, shown) in game.nodes.iter().zip(&mut self.shown) {
-            shown.age = (shown.age + 1).min(FOUND);
-            if !fresh && !is_near(game, node) {
-                continue;
-            }
-            let hidden = shown.open.is_empty();
-            shown.open.clear();
-            shown.open.extend(open(game, node));
-            if let (true, false, Some(tile)) = (hidden, fresh, shown.open.first()) {
-                shown.age = 0;
-                smoke.sparks(tile.center(), 16, 11.0, tile.center().y + 0.5);
-                for side in [-1.0, 1.0] {
-                    let out = DVec2::new(side * 4.0, -1.5);
-                    smoke.puff(Stuff::Dust, tile.center(), out, 2);
-                }
-            }
-        }
-    }
-
-    /// The light of all nodes. One in the ground shines through the rock.
-    pub fn lamps(&self, game: &Mine, tick: u64, lamps: &mut Vec<Lamp>) {
-        for (node, shown) in game.nodes.iter().zip(&self.shown) {
-            let Some((_, ore)) = self.look(node).filter(|_| is_near(game, node)) else {
-                continue;
-            };
-            let bright = ore.bright * (0.8 + 0.2 * wave(ore, node, tick));
-            let bright = bright + 1.4 * shown.burst() as f32;
-            let color = ore.light.map(|part| part * bright);
-            if shown.open.is_empty() {
-                lamps.push(Lamp {
-                    pos: node.middle(),
-                    color: color.map(|part| part * BURIED),
-                });
-            }
-            lamps.extend(shown.open.iter().map(|tile| Lamp {
-                pos: tile.center(),
-                color,
-            }));
-        }
-    }
-
-    /// Draws them over the ground, `lit` the one that shines for an auto drill
-    /// in hand, and how much.
-    pub fn draw(&self, game: &Mine, tick: u64, lit: Option<(TilePos, f32)>, frame: &mut Frame<'_>) {
+    /// Draws them over the ground.
+    pub fn draw(&self, game: &Mine, frame: &mut Frame<'_>) {
         let (first, last) = frame.view.tiles();
         let [w, h] = SIZE;
-        for (node, shown) in game.nodes.iter().zip(&self.shown) {
+        for node in &game.nodes {
             let at = node.at;
-            let inside = at.x + w >= first.x
-                && at.x <= last.x + 1
-                && at.y + h >= first.y
-                && at.y <= last.y + 1;
-            let Some((&[whole, glow], ore)) = self.look(node).filter(|_| inside) else {
-                continue;
-            };
-            let mid = node.middle();
-            let buried = shown.open.is_empty();
-            let how = Sprite {
-                lit: if buried { DARK } else { 1.0 },
-                ..Sprite::default()
-            };
-            frame.sprite(whole, mid, how);
-            let burst = shown.burst() as f32;
-            let more = lit.map_or(0.0, |(at, more)| if at == node.at { more } else { 0.0 });
-            let more = more.max(burst);
-            let shine = ore.glow[0] + ore.glow[1] * wave(ore, node, tick);
-            let hot = 1.0 + 0.35 * more + 0.5 * burst;
-            let how = Sprite {
-                tint: [hot, hot, hot, shine.max(more)],
-                lit: 0.0,
-                ..Sprite::default()
-            };
-            frame.sprite(glow, mid, how);
-            if shown.age < FOUND {
-                found(node, ore, shown, frame);
+            let inside =
+                at.x + w >= first.x && at.x <= last.x && at.y + h >= first.y && at.y <= last.y;
+            let look = self.looks.iter().find(|(ore, ..)| *ore == node.ore);
+            if let Some(&(_, look, lit)) = look.filter(|_| inside) {
+                let how = Sprite {
+                    lit,
+                    ..Sprite::default()
+                };
+                frame.sprite(look, node.middle(), how);
             }
-            self.glints(node, ore, tick, frame);
-            if !buried {
-                self.motes(node, ore, tick, frame);
-            }
-        }
-    }
-
-    /// Glints that wander over it.
-    fn glints(&self, node: &Node, ore: &Ore, tick: u64, frame: &mut Frame<'_>) {
-        let dice = self.dice.fork(1);
-        let now = tick + node.at.x.unsigned_abs() as u64 * 13;
-        // The one before may still be there.
-        for turn in [now / ore.every, (now / ore.every).saturating_sub(1)] {
-            let Some(age) = now.checked_sub(turn * ore.every).filter(|&age| age < GLINT) else {
-                continue;
-            };
-            let roll = dice.unit(node.at.x, turn as i32);
-            let spot = ore.spots[(roll * ore.spots.len() as f64) as usize % ore.spots.len()];
-            star(frame, pixel(node, spot), age, ore.glint);
-        }
-    }
-
-    /// What rises out of it and fades.
-    fn motes(&self, node: &Node, ore: &Ore, tick: u64, frame: &mut Frame<'_>) {
-        let Some([r, g, b]) = ore.motes else {
-            return;
-        };
-        for i in 0..4 {
-            let dice = self.dice.fork(2 + i);
-            let now = tick + i * RISE / 4 + node.at.y.unsigned_abs() as u64 * 7;
-            let roll = |salt: i32| dice.unit(node.at.x + salt, (now / RISE) as i32);
-            // Not every time.
-            if roll(0) > 0.6 {
-                continue;
-            }
-            let t = (now % RISE) as f64 / RISE as f64;
-            let sway = 1.5 * libm::sin(t * 7.0 + roll(1) * 6.3);
-            let x = 3.0 + 18.0 * roll(2) + sway;
-            let y = 5.0 * roll(3) - (9.0 + 9.0 * roll(4)) * t;
-            let thin = (4.0 * t.min(0.25) * (1.0 - t)) as f32;
-            let at = DVec2::new(f64::from(node.at.x), f64::from(node.at.y));
-            let at = at + (DVec2::new(x, y).floor() + 0.5) * PIXEL;
-            dot(frame, at, Vec2::splat(3.0), [r, g, b, 0.22 * thin]);
-            dot(frame, at, Vec2::ONE, [r, g, b, thin]);
         }
     }
 
@@ -325,134 +72,6 @@ impl Hearts {
             let tall = DVec2::new(0.5, 1.0 + (long - 1.0) / 2.0);
             dot(frame, place(flat), Vec2::new(long as f32, 1.0), color);
             dot(frame, place(tall), Vec2::new(1.0, long as f32 - 1.0), color);
-        }
-    }
-}
-
-/// Light that spreads from one that was just found, and a glint on all of it.
-fn found(node: &Node, ore: &Ore, shown: &Shown, frame: &mut Frame<'_>) {
-    let t = f64::from(shown.age) / f64::from(FOUND);
-    let left = shown.burst() as f32;
-    let [r, g, b] = ore.light;
-    let wide = 1.5 + 5.0 * (1.0 - (1.0 - t) * (1.0 - t));
-    for (off, thin) in [(0.0, 0.4), (0.25, 0.26), (0.5, 0.16), (0.75, 0.08)] {
-        let color = [r, g, b, thin * left];
-        ring(frame, node.middle(), wide - off, 0.25, color);
-    }
-    for (i, &spot) in (0..).zip(ore.spots) {
-        if let Some(age) = u64::from(shown.age).checked_sub(6 + i * 5)
-            && age < GLINT
-        {
-            star(frame, pixel(node, spot), age, ore.glint);
-        }
-    }
-}
-
-/// Whether the light of a node can reach into the picture.
-fn is_near(game: &Mine, node: &Node) -> bool {
-    let away = (node.middle() - game.body.pos).abs();
-    away.cmplt(super::SEEN * 1.5).all()
-}
-
-/// The open tiles right next to a node.
-fn open<'a>(game: &'a Mine, node: &Node) -> impl Iterator<Item = TilePos> + use<'a> {
-    let (at, [w, h]) = (node.at, SIZE);
-    let rows = (0..w).flat_map(move |x| [at.offset(x, -1), at.offset(x, h)]);
-    let sides = (0..h).flat_map(move |y| [at.offset(-1, y), at.offset(w, y)]);
-    let inside = |pos: &TilePos| game.grid.get(*pos).is_some();
-    let open = |pos: &TilePos| game.grid.shape(&game.tiles, *pos) == Shape::Open;
-    rows.chain(sides)
-        .filter(move |pos| inside(pos) && open(pos))
-}
-
-/// Up and down from 0 to 1, each node in its own time.
-fn wave(ore: &Ore, node: &Node, tick: u64) -> f32 {
-    let beat = tick as f64 * ore.pace + f64::from(node.at.x);
-    // Two of them, so that it never looks like a machine.
-    let sum = libm::sin(beat) + 0.5 * libm::sin(beat * 2.7 + 1.0);
-    (0.5 + sum / 3.0) as f32
-}
-
-/// The middle of a pixel of a node's picture, which reaches two over its tiles.
-fn pixel(node: &Node, (x, y): (u8, u8)) -> DVec2 {
-    let corner = DVec2::new(f64::from(node.at.x), f64::from(node.at.y));
-    corner + DVec2::new(f64::from(x) - 1.5, f64::from(y) - 1.5) * PIXEL
-}
-
-/// A star of light that opens and closes.
-fn star(frame: &mut Frame<'_>, at: DVec2, age: u64, [r, g, b]: [f32; 3]) {
-    let long = match age {
-        4..6 | 15..17 => 3.0,
-        6..8 | 12..15 => 5.0,
-        8..12 => 7.0,
-        _ => 1.0,
-    };
-    if long > 3.0 {
-        dot(frame, at, Vec2::splat(3.0), [r, g, b, 0.35]);
-    }
-    if long > 1.0 {
-        dot(frame, at, Vec2::new(long, 1.0), [r, g, b, 0.6]);
-        dot(frame, at, Vec2::new(1.0, long), [r, g, b, 0.6]);
-    }
-    dot(frame, at, Vec2::ONE, [r, g, b, 1.0]);
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use overburden::world;
-    use oxel_core::SimRunner;
-
-    #[test]
-    fn a_node_is_found_once() {
-        let sheet = include_str!("../../assets/sheet.ron");
-        let art = Art::from_ron(sheet, &world::tiles().unwrap()).unwrap();
-        let mut game = SimRunner::<Mine>::new(7).unwrap().game;
-        let mut hearts = Hearts::new(&art, &game).unwrap();
-        let mut smoke = Smoke::new(&art, 7).unwrap();
-        for node in game.nodes.clone() {
-            assert!(hearts.look(&node).is_some(), "{node:?} has no picture");
-        }
-        let node = game.nodes[0];
-        game.body.pos = node.middle() - DVec2::new(0.0, 6.0);
-        hearts.tick(&game, &mut smoke);
-        assert!(hearts.shown[0].open.is_empty());
-        assert_eq!(hearts.shown[0].age, FOUND);
-        let mut lamps = Vec::new();
-        hearts.lamps(&game, 0, &mut lamps);
-        let there = lamps.iter().filter(|lamp| lamp.pos == node.middle());
-        assert_eq!(there.count(), 1, "it shines in the ground");
-        lamps.clear();
-        for (x, open) in [(1, 1), (0, 2)] {
-            game.grid.set_front(node.at.offset(x, -1), Kind::AIR);
-            let age = hearts.shown[0].age;
-            hearts.tick(&game, &mut smoke);
-            assert_eq!(hearts.shown[0].open.len(), open);
-            assert_eq!(hearts.shown[0].age, if open == 1 { 0 } else { age + 1 });
-        }
-        hearts.lamps(&game, 0, &mut lamps);
-        let by = |lamp: &&Lamp| lamp.pos.distance(node.middle()) < 4.0;
-        assert_eq!(
-            lamps.iter().filter(by).count(),
-            2,
-            "it shines out of the holes"
-        );
-        // Back in this world from far away, it was found before.
-        let mut hearts = Hearts::new(&art, &game).unwrap();
-        for away in [500.0, 6.0] {
-            game.body.pos = node.middle() + DVec2::new(away, 0.0);
-            hearts.tick(&game, &mut smoke);
-            assert_eq!(hearts.shown[0].age, FOUND, "{away}");
-        }
-    }
-
-    #[test]
-    fn glints_are_on_the_picture() {
-        let [w, h] = SIZE.map(|side| side * 8 + 4);
-        for ore in &ORES {
-            for &(x, y) in ore.spots {
-                assert!(i32::from(x) < w && i32::from(y) < h, "{}", ore.name);
-            }
         }
     }
 }

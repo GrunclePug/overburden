@@ -219,7 +219,6 @@ impl Works {
     pub fn tick(&mut self, game: &Mine, hand: Option<Machine>, smoke: &mut Smoke) {
         self.tick += 1;
         self.snap(game, hand);
-        self.hearts.tick(game, smoke);
         self.looks(game, smoke);
         for boom in &mut self.booms {
             boom.tick(smoke);
@@ -320,7 +319,6 @@ impl Works {
     }
 
     pub fn lamps(&self, game: &Mine, alpha: f64, lamps: &mut Vec<Lamp>) {
-        self.hearts.lamps(game, self.tick, lamps);
         for (station, look) in self.known(game) {
             let waver = self.waver(f64::from(station.at.x));
             match station.machine {
@@ -363,12 +361,7 @@ impl Works {
 
     /// Draws the nodes over the ground.
     pub fn draw_nodes(&self, game: &Mine, frame: &mut Frame<'_>) {
-        let lit = self.snap.as_ref().map(|snap| {
-            let beat = f64::from(snap.age) * 0.11;
-            let more = snap.near() * (0.72 + 0.28 * libm::cos(beat));
-            (snap.at, if snap.fits { more } else { more * 0.4 } as f32)
-        });
-        self.hearts.draw(game, self.tick, lit, frame);
+        self.hearts.draw(game, frame);
     }
 
     /// Draws corners around a node that a tool points at.

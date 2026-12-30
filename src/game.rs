@@ -349,7 +349,6 @@ pub struct Mine {
     /// What happened in the last tick.
     pub events: Vec<Event>,
     torch: Kind,
-    pub(crate) node: Kind,
     dirt: ItemId,
     pub(crate) charge: ItemId,
     pub(crate) grass: Grass,
@@ -635,7 +634,6 @@ impl Game for Mine {
         let topics = research::topics(&items, &recipes, &plans)?;
         let mut game = Self {
             torch: world::kind(&tiles, "torch")?,
-            node: world::kind(&tiles, "node")?,
             grass: Grass::new(&tiles)?,
             dirt: items::item(&items, "dirt")?,
             charge: items::item(&items, "charge")?,
@@ -829,13 +827,10 @@ impl Game for Mine {
     ) -> anyhow::Result<Self> {
         let mut game = Self::new(sim, chunks)?;
         let names: Vec<String> = state.get("tiles")?;
-        let kinds = names
-            .iter()
-            .map(|name| world::kind(&game.tiles, name))
-            .collect::<anyhow::Result<Vec<Kind>>>()?;
         let now = |kind: Kind| {
-            let known = kinds.get(usize::from(kind.0)).copied();
-            known.with_context(|| format!("the save has no tile {}", kind.0))
+            let name = names.get(usize::from(kind.0));
+            let name = name.with_context(|| format!("the save has no tile {}", kind.0))?;
+            world::kind(&game.tiles, name)
         };
         let mut edits: Edits = state.get("edits")?;
         for run in &mut edits.0 {
