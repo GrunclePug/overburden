@@ -27,6 +27,8 @@ pub(crate) const SPAN: f64 = 16.0;
 const FEW: [u64; 2] = [10, 20];
 /// The most tiles that a drag goes on in a tick.
 const FAST: usize = 40;
+/// How far off its line a drag may stray before it turns, in tiles.
+const STRAY: f64 = 0.8;
 
 /// What the button that is held down is up to.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -38,6 +40,8 @@ pub(crate) enum Stroke {
     Lay(Vec<Laid>),
     /// It takes up whatever the pointer passes. It was here last.
     Clear(TilePos),
+    /// It places blocks along the way of the pointer, which was here last.
+    Build(TilePos),
     /// Nothing until it is let go.
     Spent,
 }
@@ -262,22 +266,80 @@ impl Mine {
         self.stroke = Stroke::Lay(vec![Laid { pos, from, new }]);
     }
 
+    /// The tile that a drag goes to from its last one. An unsteady hand doesn't
+    /// bend a line: it goes on straight until the pointer is well off it.
+    fn steady(&self, last: Laid) -> TilePos {
+        let to = self.body.pos + self.aim.offset().clamp_length_max(SPAN);
+        let (tile, off) = (TilePos::at(to), to - last.pos.center());
+        match last.from {
+            Some(way) if way.upright() && off.x.abs() < STRAY => TilePos {
+                x: last.pos.x,
+                ..tile
+            },
+            Some(way) if !way.upright() && off.y.abs() < STRAY => TilePos {
+                y: last.pos.y,
+                ..tile
+            },
+            _ => tile,
+        }
+    }
+
+    /// The way that a drag came over a belt that was there before and runs across
+    /// it. It either ends here and joins that one, or goes on straight.
+    fn over(&self, last: Laid) -> Option<Way> {
+        let from = last.from.filter(|_| !last.new)?;
+        let across = |lane: &Lane<ItemId>| !lane.splits && lane.way.upright() != from.upright();
+        self.alone(last.pos).is_some_and(across).then_some(from)
+    }
+
+    /// Whether the player draws a conveyor that would join another one if it ended
+    /// now.
+    pub fn joins(&self) -> bool {
+        match &self.stroke {
+            Stroke::Lay(path) => path.last().is_some_and(|&last| self.over(last).is_some()),
+            _ => false,
+        }
+    }
+
     /// Goes on with a drag, up to the pointer.
     fn lay(&mut self, mut path: Vec<Laid>) {
-        let to = self.aimed();
-        if let Some(at) = path.iter().position(|laid| laid.pos == to) {
+        let to = path.last().map(|&last| self.steady(last));
+        if let Some(at) = path.iter().position(|laid| Some(laid.pos) == to) {
             // Going back takes up what came after.
-            for laid in path.drain(at + 1..).rev().collect::<Vec<_>>() {
+            let after: Vec<_> = path.drain(at + 1..).rev().collect();
+            let back = !after.is_empty();
+            for laid in after {
                 self.undo(laid);
+            }
+            if let Some(last) = path.last_mut()
+                && back
+                && last.new
+                && self.base.belts.lanes(last.pos).count() > 1
+            {
+                // It doesn't cross here any more.
+                self.undo(*last);
+                last.new = false;
             }
         }
         for _ in 0..FAST {
-            let Some(&last) = path.last().filter(|last| last.pos != to) else {
+            let Some(&last) = path.last() else {
                 break;
             };
+            let to = self.steady(last);
+            if last.pos == to {
+                break;
+            }
             let here = on(&self.base.stations, last.pos);
             let goal = on(&self.base.stations, to);
-            let ways = towards(last.pos, to);
+            let mut ways = towards(last.pos, to);
+            if let Some(from) = self.over(last) {
+                // Only straight on, and not against one that comes from there.
+                let mut ahead = self.base.belts.lanes(from.after(last.pos));
+                if ahead.any(|lane| lane.way == from.back()) {
+                    break;
+                }
+                ways = [ways.into_iter().flatten().find(|&way| way == from), None];
+            }
             let way = ways.into_iter().flatten().find(|way| {
                 let next = way.after(last.pos);
                 let machine = on(&self.base.stations, next);
@@ -446,7 +508,7 @@ impl Mine {
     /// Runs a loader for a tick. [`Station::done`] is how far its arm has swung.
     fn run_loader(&mut self, index: usize, belts: &mut Belts<ItemId>) {
         let station = &self.base.stations[index];
-        let [from, to] = station.ends();
+        let ([from, to], way) = (station.ends(), station.way);
         let (grips, done) = (station.grips(), station.done);
         let (done, grips) = match grips {
             None if done > 0 => (done - 1, None),
@@ -456,7 +518,7 @@ impl Mine {
                 let stations = &mut self.base.stations;
                 let gone = match on(stations, to) {
                     Some(i) => stations[i].feed(&self.items, item, u64::MAX),
-                    None => belts.put(to, item),
+                    None => belts.put_along(to, way, item),
                 };
                 (done, (!gone).then_some(item))
             }
@@ -532,7 +594,7 @@ fn unload(station: &mut Station, belts: &mut Belts<ItemId>) {
     let ends = (0..w).flat_map(|x| [(x, -1, Way::Up), (x, h, Way::Down)]);
     for (x, y, way) in sides.chain(ends) {
         let pos = station.at.offset(x, y);
-        if belts.lanes(pos).any(|lane| lane.way == way) && belts.put(pos, item) {
+        if belts.lanes(pos).any(|lane| lane.way == way) && belts.put_along(pos, way, item) {
             station.store.take_from(STASH, 1);
             return;
         }
@@ -552,7 +614,7 @@ fn towards(from: TilePos, to: TilePos) -> [Option<Way>; 2] {
 }
 
 /// The tiles after one on the way to another.
-fn walk(from: TilePos, to: TilePos) -> impl Iterator<Item = TilePos> {
+pub(crate) fn walk(from: TilePos, to: TilePos) -> impl Iterator<Item = TilePos> {
     std::iter::successors(Some(from), move |&pos| {
         Some(towards(pos, to)[0]?.after(pos))
     })

@@ -44,6 +44,10 @@ pub enum Step {
     Blast,
     /// Lay the conveyor that is in hand.
     Lay,
+    /// Cross one conveyor with another.
+    Cross,
+    /// Place the block that is in hand.
+    Stack,
     /// Place the loader that is in hand.
     Load,
     /// Place the splitter that is in hand.
@@ -69,6 +73,10 @@ pub struct Known {
     pub nodes: bool,
     /// How to lay conveyors, and turn them and take them up.
     pub laid: bool,
+    /// How to cross them.
+    pub crossed: bool,
+    /// How to place blocks.
+    pub stacked: bool,
     /// What a loader does.
     pub loaded: bool,
     /// What a splitter does.
@@ -159,6 +167,8 @@ pub fn next(game: &Mine, known: Known) -> Option<Step> {
     }
     match KIT[game.held].1 {
         Held::Belt if !known.laid => return Some(Step::Lay),
+        Held::Belt if !known.crossed => return Some(Step::Cross),
+        Held::Block if !known.stacked => return Some(Step::Stack),
         Held::Machine(Machine::Loader) if !known.loaded => return Some(Step::Load),
         Held::Splitter if !known.split => return Some(Step::Split),
         _ => {}
@@ -364,6 +374,11 @@ impl Step {
                 let lift = goods.key(Act::Torch)?;
                 format!("Hold {lay} and draw a line. {turn} turns a conveyor, {lift} takes it up.")
             }
+            Self::Cross => "Draw straight over a conveyor to cross it. They don't mix.".to_owned(),
+            Self::Stack => {
+                let dig = goods.key(Act::Dig)?;
+                format!("Hold {dig} to build. Click something in your hold to build with that.")
+            }
             Self::Load => {
                 let turn = goods.key(Act::Other)?;
                 format!("It takes from behind and puts in front. {turn} turns it.")
@@ -403,6 +418,8 @@ mod tests {
         blasted: false,
         nodes: false,
         laid: false,
+        crossed: false,
+        stacked: false,
         loaded: false,
         split: false,
     };
@@ -581,14 +598,14 @@ mod tests {
         game.hold.put(&game.items, Stack::new(kit, 1)).unwrap();
         let step = next(&game, DUG).unwrap();
         assert_eq!(step, Step::Hold(Machine::Lab));
-        // What there is to put down comes right after the torches.
-        let four = vec![Input::Key(KeyCode::Digit4)];
-        let keys = [(Act::Fourth, four)].into_iter().collect();
+        // What there is to put down comes after the torches and the blocks.
+        let five = vec![Input::Key(KeyCode::Digit5)];
+        let keys = [(Act::Fifth, five)].into_iter().collect();
         goods.set_options(&Options::default(), &keys);
         let text = step.text(&game, &goods);
         assert_eq!(
             text.as_deref(),
-            Some("Press 4 to take the research station")
+            Some("Press 5 to take the research station")
         );
         hold(&mut game, Machine::Lab);
         assert_eq!(next(&game, DUG), Some(Step::Place(Machine::Lab)));

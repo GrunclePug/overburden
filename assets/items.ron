@@ -1,6 +1,7 @@
 // Everything the robot can carry, lowest tier first. What comes out of the
 // ground names its tile, in the order of layers.ron: every layer's rock and
 // then its ores. What is made comes after that. `kg` and `worth` are for one.
+// Pieces of the ground can be placed again, and so can what names a `block`.
 [
     (name: "dirt", label: "Dirt", tile: Some("dirt"), kg: 1, worth: 0),
     (name: "stone", label: "Stone", tile: Some("stone"), kg: 2, worth: 1),
@@ -11,7 +12,7 @@
     (name: "gold", label: "Gold ore", tile: Some("gold"), kg: 8, worth: 60),
     (name: "granite", label: "Granite", tile: Some("granite"), kg: 4, worth: 3),
     (name: "crystal", label: "Crystal", tile: Some("crystal"), kg: 4, worth: 140),
-    (name: "brick", label: "Brick", kg: 3, worth: 3),
+    (name: "brick", label: "Brick", block: Some("brick"), kg: 3, worth: 3),
     (name: "copper_bar", label: "Copper bar", kg: 5, worth: 14),
     (name: "iron_bar", label: "Iron bar", kg: 6, worth: 38),
     (name: "gold_bar", label: "Gold bar", kg: 12, worth: 190),

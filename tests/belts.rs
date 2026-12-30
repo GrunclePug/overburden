@@ -6,7 +6,7 @@ use overburden::rig::{STASH, TANK};
 use oxel_core::{InputFrame, InputScript, SimRunner};
 use oxel_inventory::ItemId;
 use oxel_inventory::container::Stack;
-use oxel_tiles::{Aim, Kind, TilePos, Way};
+use oxel_tiles::{Aim, Kind, Lane, TilePos, Way};
 
 type Runner = SimRunner<Mine>;
 
@@ -248,6 +248,167 @@ fn a_drag_joins_a_belt_from_the_side_or_crosses_it() {
     let end = from.offset(6, 2);
     drag(&mut runner, Act::Dig, &[end, end.offset(-2, 0)]);
     assert_eq!(ways(&runner, end), [Way::Left]);
+}
+
+#[test]
+fn a_shaky_hand_still_crosses_a_belt() {
+    let mut runner = start();
+    give(&mut runner, "belt", 40);
+    hold(&mut runner, Held::Belt);
+    let from = sky(&runner);
+    line(&mut runner, from, 7, &[]);
+    let up = |x, y| from.offset(x, y);
+
+    // Up from below, along the other belt for two tiles, and on up.
+    let over = [up(2, 3), up(2, 0), up(4, 0)];
+    let bit = 1 << Act::Dig as u64;
+    for (tick, &at) in over.iter().enumerate() {
+        point(&mut runner, at);
+        let pressed = if tick == 0 { bit } else { 0 };
+        tell(&mut runner, &InputFrame::new(bit, pressed, [0, 0]));
+    }
+    assert!(runner.game.joins(), "it could end there");
+    assert_eq!(ways(&runner, up(2, 0)), [Way::Right]);
+    assert_eq!(count(&runner, "belt"), 37);
+    point(&mut runner, up(4, -2));
+    tell(&mut runner, &InputFrame::new(bit, 0, [0, 0]));
+    assert!(!runner.game.joins());
+    assert_eq!(
+        ways(&runner, up(2, 0)),
+        [Way::Right, Way::Up],
+        "straight on"
+    );
+    assert_eq!(ways(&runner, up(4, -2)), [Way::Up]);
+    let laid = 40 - count(&runner, "belt");
+
+    // Back to the other belt, and it doesn't cross any more.
+    point(&mut runner, up(2, 0));
+    tell(&mut runner, &InputFrame::new(bit, 0, [0, 0]));
+    assert_eq!(ways(&runner, up(2, 0)), [Way::Right]);
+    assert_eq!((laid, count(&runner, "belt")), (8, 37));
+
+    // A little off the line is still on it, and a tile off it isn't.
+    for (off, bends) in [(0.75, false), (0.95, true)] {
+        let start = up(1, -4);
+        drag(&mut runner, Act::Dig, &[start]);
+        let to = start.offset(4, 0).center() - runner.game.body.pos;
+        point(&mut runner, start);
+        tell(&mut runner, &InputFrame::new(bit, bit, [0, 0]));
+        for across in [0.0, off] {
+            runner.game.aim = Aim::from_offset(to + oxel_tiles::glam::DVec2::new(0.0, across));
+            tell(&mut runner, &InputFrame::new(bit, 0, [0, 0]));
+        }
+        assert_eq!(
+            runner.game.base.belts.has(start.offset(4, 1)),
+            bends,
+            "{off}"
+        );
+        step(&mut runner, None);
+        for x in 0..5 {
+            for y in 0..2 {
+                runner.game.base.belts.take_up(start.offset(x, y));
+            }
+        }
+    }
+}
+
+#[test]
+fn a_line_crosses_right_behind_a_loader_and_not_at_a_corner() {
+    let mut runner = start();
+    give(&mut runner, "belt", 40);
+    hold(&mut runner, Held::Belt);
+    let at = sky(&runner);
+    // What a furnace makes goes up and to the left.
+    put(&mut runner, Machine::Furnace, at.offset(-1, 1));
+    load(&mut runner, at, Way::Up, None);
+    let belts = &mut runner.game.base.belts;
+    for (x, y, way) in [(0, -1, Way::Up), (0, -2, Way::Up), (0, -3, Way::Left)] {
+        belts.lay(at.offset(x, y), way);
+    }
+    belts.lay(at.offset(-1, -3), Way::Left);
+    drag(
+        &mut runner,
+        Act::Dig,
+        &[at.offset(-3, -1), at.offset(3, -1)],
+    );
+    let crossing = at.offset(0, -1);
+    assert_eq!(ways(&runner, crossing), [Way::Right, Way::Up]);
+    assert_eq!(count(&runner, "belt"), 33);
+    let bar = Stack::new(item(&runner, "copper_bar"), 1);
+    let game = &mut runner.game;
+    let furnace = game.base.stations.len() - 2;
+    let store = &mut game.base.stations[furnace].store;
+    store.make(&game.items, bar).unwrap();
+    play(&mut runner, 300, "[]");
+    let carries = |(pos, lane): (TilePos, &Lane<ItemId>)| lane.ride.is_some().then_some(pos);
+    let bar = runner.game.base.belts.iter().find_map(carries);
+    assert_eq!(bar, Some(at.offset(-1, -3)), "it got through");
+
+    // Going against what comes round a corner would cut that off.
+    let corner = at.offset(0, -3);
+    drag(
+        &mut runner,
+        Act::Dig,
+        &[at.offset(-1, -6), at.offset(-1, -3), at.offset(-1, 0)],
+    );
+    assert_eq!(ways(&runner, at.offset(-1, -3)), [Way::Left, Way::Down]);
+    drag(
+        &mut runner,
+        Act::Dig,
+        &[corner.offset(0, -2), corner.offset(0, 1)],
+    );
+    assert_eq!(ways(&runner, corner), [Way::Left], "it joins");
+}
+
+#[test]
+fn lines_that_cross_dont_mix() {
+    let mut runner = start();
+    let at = sky(&runner);
+    line(&mut runner, at.offset(-3, 0), 6, &["coal"]);
+    for y in -3..4 {
+        runner.game.base.belts.lay(at.offset(0, y), Way::Up);
+    }
+    for y in [1, 3] {
+        let ore = item(&runner, "copper");
+        runner.game.base.belts.put(at.offset(0, y), ore);
+    }
+    play(&mut runner, 600, "[]");
+    let on = |pos: TilePos| {
+        let mut lanes = runner.game.base.belts.lanes(pos);
+        lanes.find_map(|lane| Some(lane.ride?.item))
+    };
+    assert_eq!(on(at.offset(2, 0)), Some(item(&runner, "coal")));
+    assert_eq!(on(at.offset(1, 0)), Some(item(&runner, "coal")));
+    assert_eq!(on(at.offset(0, -3)), Some(item(&runner, "copper")));
+    assert_eq!(on(at.offset(0, -2)), Some(item(&runner, "copper")));
+}
+
+#[test]
+fn a_furnace_is_fed_from_below_through_the_ground_under_its_middle() {
+    let mut runner = start();
+    let feet = TilePos::at(runner.game.body.feet());
+    let (dirt, at) = (runner.game.tiles.find("dirt").unwrap(), feet.offset(6, -4));
+    for (x, y) in (-4..8).flat_map(|x| (3..6).map(move |y| (x, y))) {
+        runner.game.grid.set_front(at.offset(x, y), dirt);
+    }
+    let furnace = put(&mut runner, Machine::Furnace, at);
+    let under = at.offset(1, 3);
+    assert!(!runner.game.holds_up(under));
+    // The coal runs along below, and one splitter sends it up.
+    for y in 3..5 {
+        runner.game.grid.set_front(at.offset(1, y), Kind::AIR);
+    }
+    for x in -4..8 {
+        runner.game.grid.set_front(at.offset(x, 4), Kind::AIR);
+    }
+    line(&mut runner, at.offset(-4, 4), 12, &["coal"]);
+    runner.game.base.belts.lay(under, Way::Up);
+    runner.game.base.belts.split(at.offset(1, 4));
+    // The ore comes in at the side.
+    line(&mut runner, at.offset(-4, 2), 4, &["copper"]);
+    play(&mut runner, 400, "[]");
+    assert!(inside(&runner, furnace, FUEL) + inside(&runner, furnace, OUT) > 1);
+    assert_eq!(inside(&runner, furnace, OUT), 1, "of two pieces of ore");
 }
 
 #[test]

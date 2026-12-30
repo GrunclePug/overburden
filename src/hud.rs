@@ -6,7 +6,7 @@ use oxel_2d::{Art, ArtError, Canvas, Hud, Keys, SpriteId, View};
 use oxel_core::libm;
 use oxel_tiles::{Kind, TilePos};
 
-use overburden::base::{Machine, Station};
+use overburden::base::{Machine, Order, Station};
 use overburden::game::{Act, Held, KIT, Mine, Noise, TOOLS};
 use overburden::items::Item;
 use overburden::lift::{TALL, Trip};
@@ -21,7 +21,7 @@ use crate::steps::{self, Known, Step};
 pub use crate::stock::color;
 use crate::stock::{Goods, Line, Purse, label};
 use crate::widgets::{Cells, DIM, Hand, wrap};
-use crate::windows::{Touch, Windows, give};
+use crate::windows::{Touch, Windows, give, wield};
 
 /// The least room the interface needs. It is a little under a ninth of a
 /// 1080p screen, so that title bars and gaps between windows don't shrink it.
@@ -52,6 +52,12 @@ const TIP: [u32; 2] = [40 * 60, 100 * 60];
 const TURN: u32 = 9 * 60;
 /// How long the one about nodes shows, and how much of it is enough.
 const NODES: [u32; 2] = [12 * 60, 4 * 60];
+/// How long the one about crossings shows.
+const CROSSED: u32 = 20 * 60;
+/// Ticks that a drag has to stop on another conveyor to say what it can do there.
+const STOPS: u32 = 12;
+/// How many blocks the player has placed once they know how to.
+const WALL: u32 = 6;
 /// Ticks of climbing or flying after which the player knows how.
 const LEARNT: u32 = 120;
 /// Ticks that the sun stays by the battery after it was last of use.
@@ -265,8 +271,13 @@ pub struct Board {
     near: Option<(Near, u32)>,
     /// The node that the player points at, and ticks since then.
     node: Option<(usize, u32)>,
-    /// Ticks that the tip about nodes has shown.
+    /// Ticks that the tip about nodes has shown, and that about crossings.
     noded: u32,
+    crossed: u32,
+    /// Ticks that a drag has stopped on another conveyor.
+    joins: u32,
+    /// Blocks placed.
+    stacked: u32,
     /// What to do next, and ticks since that came up.
     step: (Option<Step>, u32),
     /// Whether the menu is over it, which has the mouse.
@@ -311,6 +322,9 @@ impl Board {
             known: Known::default(),
             node: None,
             noded: 0,
+            crossed: 0,
+            joins: 0,
+            stacked: 0,
             aboard: 0,
             out: if game.landing() { 0 } else { u32::MAX },
             prices: 0.0,
@@ -353,6 +367,12 @@ impl Board {
         self.known.blasted |= !game.charges.is_empty();
         let belts = &game.base.belts;
         self.known.laid |= belts.len() >= LINE;
+        let crosses = belts.iter().zip(belts.iter().skip(1));
+        self.known.crossed |= crosses.into_iter().any(|(a, b)| a.0 == b.0);
+        self.crossed += u32::from(self.step.0 == Some(Step::Cross));
+        self.known.crossed |= self.crossed >= CROSSED;
+        self.joins = if game.joins() { self.joins + 1 } else { 0 };
+        self.known.stacked |= self.stacked >= WALL;
         self.known.split |= belts.iter().any(|(_, lane)| lane.splits);
         let loader = |station: &Station| station.machine == Machine::Loader;
         self.known.loaded |= game.base.stations.iter().any(loader);
@@ -411,6 +431,8 @@ impl Board {
             if event.noise == Noise::Dump {
                 self.full = 0;
             }
+            let block = KIT[game.held].1 == Held::Block;
+            self.stacked += u32::from(block && event.noise == Noise::Place);
             let Some((id, item)) = event.item.and_then(|id| Some((id, game.items.get(id)?))) else {
                 continue;
             };
@@ -490,7 +512,7 @@ impl Board {
             self.prompt(&mut panel, game, view);
         }
         let (places, low) = self.hold(&mut panel, game, &mut touch, slide(200));
-        self.hotbar(&mut panel, game, slide(70), low);
+        self.hotbar(&mut panel, game, &mut touch, slide(70), low);
         let numbers = (&*self.lines, &self.purse);
         self.windows
             .draw(&mut panel, &self.goods, numbers, game, &mut touch, hold);
@@ -763,8 +785,8 @@ impl Board {
         }
     }
 
-    /// Everything the robot carries. While a window is open a click on a row
-    /// does something with it. Returns where each item's icon is, and how far
+    /// Everything the robot carries. A click on a row takes it in hand, or does
+    /// something with it in the window that is open. Returns where each item's icon is, and how far
     /// down it reaches.
     fn hold(
         &self,
@@ -833,23 +855,32 @@ impl Board {
             let at = places(&rows, left, top, tall);
             for ((&(item, id), &at), row) in shown.iter().zip(&at).zip(&mut rows) {
                 found[item] = Some(at);
-                if let Some(offer) = give(game, &self.goods, id) {
-                    // What goes in the furnace has an edge of gold.
-                    row.mark = !self.windows.sells() && !self.windows.stores() && offer.is_ok();
+                let open = self.windows.is_open();
+                let offer = if open {
+                    give(game, &self.goods, id)
+                } else {
+                    wield(game, id)
+                };
+                if let Some(offer) = offer {
+                    // What goes in the furnace has an edge of gold, and so does
+                    // what is in hand.
+                    row.mark = if open {
+                        !self.windows.sells() && !self.windows.stores() && offer.is_ok()
+                    } else {
+                        game.item_of(game.held) == Some(id)
+                    };
                     row.picked |= touch.take_up([left, at[1] - 1, wide - 14, tall], offer);
                 }
             }
             panel.rows(left, top, wide - 14, &rows, tall);
         }
-        if self.windows.is_open() {
-            touch.claims.push([x, y, wide, h]);
-        }
+        touch.claims.push([x, y, wide, h]);
         (found, y + h)
     }
 
     /// What the robot has at hand, along the bottom. `low` is how far down the
     /// hold reaches.
-    fn hotbar(&self, panel: &mut Panel<'_>, game: &Mine, slide: i32, low: i32) {
+    fn hotbar(&self, panel: &mut Panel<'_>, game: &Mine, touch: &mut Touch, slide: i32, low: i32) {
         let [width, height] = panel.canvas().size();
         let bar = game.bar();
         let steps: f32 = self.places.iter().map(|place| ease(place.open)).sum();
@@ -859,6 +890,9 @@ impl Board {
         let x = ((width - wide) / 2).min(hold - wide).max(STRIP_END);
         let y = height - 49 + slide;
         panel.frame(x, y, wide, 44);
+        if !self.windows.is_open() {
+            touch.claims.push([x, y, wide, 44]);
+        }
         let calm = self.full == 0 && !game.low && !self.windows.is_open();
         let mut at = (x + 9) as f32;
         for (i, place) in self.places.iter().enumerate() {
@@ -876,12 +910,19 @@ impl Board {
             let (held, ticks) = self.held;
             let hops = held == i && (1..6).contains(&ticks) || (1..5).contains(&place.since);
             let stock = game.stock(i);
+            let block = KIT[i].1 == Held::Block;
+            let icon = if block {
+                self.goods.icon(game.block())
+            } else {
+                self.goods.kit[i]
+            };
+            let at_hand = bar.iter().position(|&index| index == i);
+            if let Some(at) = at_hand.filter(|_| game.owns(i) && !self.windows.is_open()) {
+                touch.press([left, y + 9, 26, 26], Order::Hand(at));
+            }
             let slot = Slot {
-                icon: game.owns(i).then_some(self.goods.kit[i]),
-                number: bar
-                    .iter()
-                    .position(|&index| index == i)
-                    .map(|at| (at + 1) % 10),
+                icon: (block || game.owns(i)).then_some(icon),
+                number: at_hand.map(|at| (at + 1) % 10),
                 picked: game.held == i,
                 open: ease(place.open),
                 glow: place.glow(),
@@ -893,6 +934,10 @@ impl Board {
             if game.held == i && ticks < NAMED && calm {
                 let name = match KIT[i] {
                     (name, Held::Charge | Held::Belt) => {
+                        format!("{name} ×{}", self.goods.number(place.stock))
+                    }
+                    (_, Held::Block) => {
+                        let name = label(game, game.block());
                         format!("{name} ×{}", self.goods.number(place.stock))
                     }
                     (name, _) => name.to_owned(),
@@ -921,6 +966,10 @@ impl Board {
             let tips = self.goods.options.tips && !named;
             let (text, color) = match trouble(game) {
                 Some(text) => (Some(text.to_owned()), GOLD),
+                None if self.joins > STOPS => {
+                    let text = "Let go to join it, or go straight on to cross it";
+                    (Some(text.to_owned()), GOLD)
+                }
                 None => (self.tip(game).filter(|_| tips), CREAM),
             };
             // Beside a long hold it takes more lines.

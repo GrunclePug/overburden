@@ -345,6 +345,17 @@ impl MineScene {
             Held::Tool(_) => None,
             Held::Torch => Some((self.torch, 0.75)),
             Held::Charge => Some((self.works.charge(), 1.0)),
+            Held::Block => {
+                let how = Sprite {
+                    tint: self.pieces[game.block().0 as usize],
+                    scale: 1.3,
+                    ..Sprite::default()
+                };
+                if game.hold.count(game.block()) > 0 {
+                    frame.sprite(self.chunk, hand + look * 0.95, how);
+                }
+                return;
+            }
             held @ (Held::Belt | Held::Splitter | Held::Machine(Machine::Loader)) => {
                 Some((self.lines.small(held), 1.0))
             }
@@ -602,6 +613,18 @@ impl Scene for MineScene {
                 self.furnaces.ghost(game, machine, frame);
             }
             Held::Machine(machine) => self.works.ghost(game, machine, frame),
+            Held::Block => {
+                let kind = game.block_kind().unwrap_or(Kind::AIR);
+                if let Some((spot, fits)) = game.block_spot() {
+                    let fits = fits && game.hold.count(game.block()) > 0;
+                    let tint = if fits {
+                        [1.0, 1.0, 1.0, 0.75]
+                    } else {
+                        [1.0, 0.25, 0.2, 0.3]
+                    };
+                    frame.preview(grid, tiles, spot, kind, tint);
+                }
+            }
             held @ (Held::Torch | Held::Charge) => {
                 let spot = match held {
                     Held::Charge => game.charge_spot(),

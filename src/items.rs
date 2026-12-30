@@ -18,6 +18,8 @@ struct ItemDef {
     label: String,
     #[serde(default)]
     tile: Option<String>,
+    #[serde(default)]
+    block: Option<String>,
     kg: u64,
     worth: u64,
     #[serde(default)]
@@ -31,6 +33,9 @@ pub struct Item {
     pub label: String,
     /// The tile it is a piece of, if it comes out of the ground.
     pub tile: Option<Kind>,
+    /// The tile that it is placed as, if it can be. For a piece of the ground that
+    /// is the same.
+    pub block: Option<Kind>,
     /// The layer it comes from, as an index into [`crate::game::Mine::strata`],
     /// or `None` if it is made.
     pub layer: Option<usize>,
@@ -63,6 +68,8 @@ pub fn items(tiles: &TileSet, strata: &[Stratum]) -> anyhow::Result<Items> {
         ensure!(def.kg > 0, "{:?} weighs nothing", def.name);
         let tile = def.tile.as_deref();
         let tile = tile.map(|name| world::kind(tiles, name)).transpose()?;
+        let block = def.block.as_deref();
+        let block = block.map(|name| world::kind(tiles, name)).transpose()?;
         let from = found.next();
         ensure!(
             tile == from.map(|(_, kind, _)| kind),
@@ -76,6 +83,7 @@ pub fn items(tiles: &TileSet, strata: &[Stratum]) -> anyhow::Result<Items> {
             kind: Item {
                 label: def.label,
                 tile,
+                block: block.or(tile),
                 layer: from.map(|(layer, _, _)| layer),
                 rock: from.is_some_and(|(_, _, rock)| rock),
                 worth: def.worth,

@@ -158,7 +158,8 @@ impl Mine {
         let aim = TilePos::at(self.body.pos + self.aim.offset());
         let mut at = aim.offset(-(w / 2), 1 - h);
         let solid = |pos| self.grid.shape(&self.tiles, pos) != Shape::Open;
-        let carried = |at: TilePos| (0..w).all(|x| solid(at.offset(x, h)));
+        let leg = |&x: &i32| machine.has_leg(x);
+        let carried = |at: TilePos| (0..w).filter(leg).all(|x| solid(at.offset(x, h)));
         // It drops a little way to the ground.
         for _ in 0..4 {
             if carried(at) || (0..w).any(|x| solid(at.offset(x, h - 1))) {
@@ -269,6 +270,11 @@ impl Mine {
             }
         };
         let said = input.command.and_then(Order::read);
+        match said {
+            Some(Order::Wield(item)) => self.wield(item),
+            Some(Order::Hand(at)) => self.take_in_hand(at),
+            _ => {}
+        }
         for order in [order, said].into_iter().flatten() {
             self.order(order);
         }
@@ -425,6 +431,8 @@ impl Mine {
                 }
                 None
             }
+            // Those are done already.
+            Order::Wield(_) | Order::Hand(_) => return,
         };
         if matches!(order, Order::Put(_) | Order::PutAll) && self.extend(desk.station) {
             return;
@@ -495,6 +503,7 @@ impl Mine {
             Held::Machine(machine) => self.kit(machine),
             Held::Belt => Some(self.belt),
             Held::Splitter => Some(self.splitter),
+            Held::Block => Some(self.block()),
         }
     }
 
@@ -507,10 +516,11 @@ impl Mine {
     }
 
     /// What is at hand, as indices into [`KIT`]: the pickaxe, a place for the
-    /// mining tool, the torches, and what there is to put down. [`KEYS`] take
-    /// them in this order.
+    /// mining tool, the torches, one for blocks, and what else there is to put
+    /// down. [`KEYS`] take them in this order.
     pub fn bar(&self) -> Vec<usize> {
-        let others = (TOOLS..KIT.len()).filter(|&index| self.owns(index));
+        let stays = |index: usize| KIT[index].1 == Held::Block;
+        let others = (TOOLS..KIT.len()).filter(|&index| self.owns(index) || stays(index));
         [0, self.digger()].into_iter().chain(others).collect()
     }
 

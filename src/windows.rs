@@ -7,7 +7,7 @@ use oxel_inventory::ItemId;
 use oxel_inventory::container::{Slot, Stack};
 
 use overburden::base::{BURN, Desk, FLIGHT, FUEL, IN, Machine, OUT, Order, Page, Station};
-use overburden::game::{Act, KIT, Mine};
+use overburden::game::{Act, Held, KIT, Mine};
 use overburden::items::{Plan, Product, Recipe};
 
 use crate::feeders::{self, Feeders};
@@ -162,6 +162,18 @@ pub fn give(game: &Mine, goods: &Goods, item: ItemId) -> Option<Offer> {
     } else {
         put(game, goods, desk.station, item)
     })
+}
+
+/// What a click on an item in the hold does while no window is open: it takes in
+/// hand what can be put down.
+pub fn wield(game: &Mine, item: ItemId) -> Option<Offer> {
+    let index = game.hand_for(item).filter(|_| game.hold.count(item) > 0)?;
+    let name = label(game, item).to_lowercase();
+    let text = match KIT[index].1 {
+        Held::Block => format!("Build with {name}"),
+        _ => format!("Take the {name}"),
+    };
+    Some(Ok((Order::Wield(item), text)))
 }
 
 /// What a click does that sells an item.

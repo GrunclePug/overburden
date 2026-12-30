@@ -171,7 +171,7 @@ impl Station {
 
     /// Whether it stands on this tile.
     pub fn stands_on(&self, pos: TilePos) -> bool {
-        let leg = self.has_leg(pos.x - self.at.x);
+        let leg = self.machine.has_leg(pos.x - self.at.x);
         leg && self.covers(pos.offset(0, -1)) && !self.covers(pos)
     }
 
@@ -255,6 +255,8 @@ pub struct Base {
     pub belts: Belts<ItemId>,
     /// The way that the next one goes, and the next loader.
     pub way: Way,
+    /// The item that is placed as blocks, unless it is dirt.
+    pub block: Option<ItemId>,
 }
 
 impl Base {
@@ -306,6 +308,12 @@ pub enum Order {
     Study(usize),
     /// Turn a loader.
     Twist,
+    /// Take an item out of the hold in hand, to put it down. Needs no window.
+    Wield(ItemId),
+    /// Take what is at this place of [`Mine::bar`] in hand. Needs no window.
+    ///
+    /// [`Mine::bar`]: crate::game::Mine::bar
+    Hand(usize),
 }
 
 impl From<Order> for Command {
@@ -327,6 +335,8 @@ impl From<Order> for Command {
             Order::Go(to) => (11, to),
             Order::Study(topic) => (12, small(topic)),
             Order::Twist => (15, 0),
+            Order::Wield(item) => (16, item.0),
+            Order::Hand(at) => (17, small(at)),
             Order::Keep(item, keep) => {
                 b = keep.map_or(0, |keep| keep.saturating_add(1));
                 (14, item.0)
@@ -361,6 +371,8 @@ impl Order {
             13 => Self::Lock((command.b == 1).then_some(ItemId(a))),
             14 => Self::Keep(ItemId(a), command.b.checked_sub(1)),
             15 => Self::Twist,
+            16 => Self::Wield(ItemId(a)),
+            17 => Self::Hand(a as usize),
             _ => return None,
         })
     }

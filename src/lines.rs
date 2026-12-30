@@ -29,6 +29,7 @@ pub struct Lines {
     /// Arrows, by [`Way`].
     arrow: [SpriteId; 4],
     splitter: SpriteId,
+    crossing: SpriteId,
     loader: SpriteId,
     arm: SpriteId,
     /// The picture of each item on a belt, a piece out of the ground or a bar, and
@@ -90,6 +91,7 @@ impl Lines {
                 art.sprite("belt_arrow_3")?,
             ],
             splitter: art.sprite("splitter")?,
+            crossing: art.sprite("crossing")?,
             loader: art.sprite("loader")?,
             arm: art.sprite("loader_arm")?,
             pieces: game.items.iter().map(look).collect(),
@@ -137,14 +139,10 @@ impl Lines {
             self.ride(pos, lane, true, alpha, frame);
         }
         for &(pos, lane) in &over {
-            let shade = [0.0, 0.0, 0.0, 0.4];
-            let edge = DVec2::new(f64::from(pos.x), f64::from(pos.y));
-            for y in [-PIXEL, 1.0] {
-                let size = DVec2::new(1.0, PIXEL);
-                frame.rect(edge + DVec2::new(0.0, y), size, shade, 0.0);
-            }
             self.belt(game, pos, lane, frame);
             self.arrows(game, pos, lane, alpha, frame);
+            // A bridge, with a tunnel under it.
+            frame.sprite(self.crossing, pos.center(), Sprite::default());
         }
         for &(pos, lane) in rides() {
             self.ride(pos, lane, false, alpha, frame);

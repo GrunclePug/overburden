@@ -18,7 +18,8 @@ Overburden is a 2D mining game for Linux in the spirit of Terraria. A robot land
 * **Elevators**: Build a winch over a shaft you dug and ride its car up and down. Open the winch and put in bars to make it go deeper.
 * **Research**: Build a research station and pick your way down a tree with four branches: robot, power, machines and processing. Each row takes money, things you made and pieces of a deeper layer.
 * **Nodes and auto drills**: The richest veins grow around a node, which never runs out. Put an auto drill on it with some coal, and it brings up ore while you do something else.
-* **Conveyors**: Draw a line with the mouse and it carries things up, down and sideways without any power. Whatever it ends at takes what it can use, and an auto drill drops its ore on a conveyor that leads away.
+* **Building**: Click dirt, stone, bricks or ore in your hold and place it as blocks. Machines stand on their edges, so you can dig out the middle and feed them from below.
+* **Conveyors**: Draw a line with the mouse and it carries things up, down and sideways without any power. Draw straight over another line to cross it, and the two don't mix. Whatever it ends at takes what it can use, and an auto drill drops its ore on a conveyor that leads away.
 * **Loaders and splitters**: Loaders lift things between conveyors, machines and storage, so one line of coal can feed a row of furnaces. A splitter shares a conveyor out over several, or joins several into one.
 * **Charging posts**: Burn coal underground to charge the battery far from the pod.
 * **Blasting charges**: Place one, light it and get away. It breaks everything within a few tiles.
@@ -71,10 +72,12 @@ An installed game starts with `overburden`.
 | W, S | Climb up or down the wall beside you |
 | Mouse | Aim |
 | W, S in an elevator | Drive it up or down. It stops where you let go |
-| Left button | Dig, or place what is in hand. Hold it to draw a line of conveyors. The pickaxe takes them up again |
+| Left button | Dig, or place what is in hand. Hold it to draw a line of blocks or conveyors. The pickaxe takes them up again |
+| Left button on the hold or the toolbar | Take that in hand |
 | Right button or F | Place a torch, or take up conveyors and loaders with one of those in hand |
 | 1, 2, 3 or the wheel | Take the pickaxe, your best mining tool or torches |
-| 4 to 0 or the wheel | Take what there is to put down: blasting charges and machines, as the toolbar shows them |
+| 4 or the wheel | Take blocks to build with: dirt, or what you last clicked in the hold |
+| 5 to 0 or the wheel | Take what else there is to put down: blasting charges, conveyors and machines, as the toolbar shows them |
 | E | Open the pod or a machine, then the orange button. In a shaft, call the elevator |
 | R | The blue button in a window. Outside, turn the conveyor or loader you point at or have in hand |
 | Tab | The pod's next page |
@@ -133,7 +136,7 @@ make build      # release build
 make clean      # remove build output
 ```
 
-The rules are in `src/game.rs` and `src/world.rs`, the picture is in `src/scene.rs`, the pod and the machines are in `src/base.rs`, `src/camp.rs`, `src/stores.rs`, `src/lift.rs`, `src/rig.rs`, `src/node.rs` and `src/belts.rs`, research is in `src/research.rs`, and the interface is in `src/hud.rs`, `src/windows.rs`, `src/tree.rs`, `src/menu.rs` and `src/panel.rs`. Tiles, layers, items, art and the font are RON files in `assets/`.
+The rules are in `src/game.rs` and `src/world.rs`, the picture is in `src/scene.rs`, the pod and the machines are in `src/base.rs`, `src/camp.rs`, `src/stores.rs`, `src/lift.rs`, `src/rig.rs`, `src/node.rs`, `src/blocks.rs` and `src/belts.rs`, research is in `src/research.rs`, and the interface is in `src/hud.rs`, `src/windows.rs`, `src/tree.rs`, `src/menu.rs` and `src/panel.rs`. Tiles, layers, items, art and the font are RON files in `assets/`.
 
 ### With a local Oxel
 

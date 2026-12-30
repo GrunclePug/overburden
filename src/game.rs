@@ -11,7 +11,7 @@ use oxel_core::{
 use oxel_inventory::ItemId;
 use oxel_inventory::container::{Container, Stack};
 use oxel_tiles::{
-    Aim, Body, Dig, Digs, Edits, Grid, Kind, Legs, Shape, Steer, Stride, TilePos, TileSet, Tool,
+    Aim, Body, Dig, Digs, Edits, Grid, Kind, Legs, Steer, Stride, TilePos, TileSet, Tool,
     first_solid, in_the_way,
 };
 use ron::value::RawValue;
@@ -196,6 +196,8 @@ pub enum Held {
     Belt,
     /// It goes on a tile of its own or in place of a belt.
     Splitter,
+    /// It becomes ground again: see [`Mine::block`].
+    Block,
 }
 
 const fn tool(power: f64, tier: u32) -> Held {
@@ -207,11 +209,12 @@ const fn tool(power: f64, tier: u32) -> Held {
 }
 
 /// What the robot has at hand: the tools, weakest first, and what it can place.
-pub const KIT: [(&str, Held); 13] = [
+pub const KIT: [(&str, Held); 14] = [
     ("Pickaxe", tool(3.0, 0)),
     ("Drill", tool(16.0, 1)),
     ("Laser", tool(160.0, 2)),
     ("Torch", Held::Torch),
+    ("Block", Held::Block),
     ("Blasting charge", Held::Charge),
     ("Conveyor", Held::Belt),
     ("Loader", Held::Machine(Machine::Loader)),
@@ -361,7 +364,7 @@ pub struct Mine {
     /// What happened in the last tick.
     pub events: Vec<Event>,
     torch: Kind,
-    dirt: ItemId,
+    pub(crate) dirt: ItemId,
     pub(crate) charge: ItemId,
     pub(crate) belt: ItemId,
     pub(crate) splitter: ItemId,
@@ -448,7 +451,7 @@ impl Mine {
     pub(crate) fn piece(&self, kind: Kind) -> Option<ItemId> {
         let kind = self.grass.piece(kind);
         let mut items = self.items.iter();
-        items.find_map(|(id, item)| (item.kind.tile == Some(kind)).then_some(id))
+        items.find_map(|(id, item)| (item.kind.block == Some(kind)).then_some(id))
     }
 
     /// Moves the robot and runs its battery.
@@ -510,20 +513,36 @@ impl Mine {
         (to.distance(self.shoulder()) <= REACH).then(|| TilePos::at(to))
     }
 
-    /// What digging would hit: the tile under the pointer if nothing is before
-    /// it, or else whatever keeps the robot from going that way.
+    /// Whether nothing is before one of the sides of a tile.
+    fn sees(&self, from: DVec2, pos: TilePos) -> bool {
+        [(0, -1), (-1, 0), (1, 0), (0, 1)].iter().any(|&(dx, dy)| {
+            let side = pos.center() + DVec2::new(f64::from(dx), f64::from(dy)) * 0.51;
+            !self.grid.solid(&self.tiles, pos.offset(dx, dy))
+                && first_solid(&self.grid, &self.tiles, from, side).is_none_or(|hit| hit == pos)
+        })
+    }
+
+    /// What digging would hit: the tile under the pointer if the robot sees any
+    /// of it, or else whatever keeps the robot from going that way.
     fn reach(&self) -> Option<TilePos> {
         let from = self.shoulder();
         let way = (self.body.pos + self.aim.offset() - from).clamp_length_max(REACH);
         let first = first_solid(&self.grid, &self.tiles, from, from + way);
-        if let Some(pos) = self.pointed()
-            && let Some(cell) = self.grid.get(pos)
-            && cell.front != Kind::AIR
-            && (first == Some(pos) || !self.grid.solid(&self.tiles, pos))
-        {
+        let next = in_the_way(&self.grid, &self.tiles, &self.body, way);
+        let Some(pos) = self.pointed() else {
+            return next.or(first);
+        };
+        let seen = first.is_none_or(|hit| hit == pos) || self.sees(from, pos);
+        let front = self.grid.get(pos).map_or(Kind::AIR, |cell| cell.front);
+        if front != Kind::AIR && (seen || !self.grid.solid(&self.tiles, pos)) {
             return Some(pos);
         }
-        in_the_way(&self.grid, &self.tiles, &self.body, way).or(first)
+        if seen && way.x.abs() > self.body.half.x {
+            // The ground it stands on is not in the way of an open spot beside it.
+            let feet = TilePos::at(self.body.feet() - DVec2::new(0.0, 0.01));
+            return next.filter(|pos| pos.y <= feet.y);
+        }
+        next.or(first)
     }
 
     fn dig(&mut self, tool: Tool, tick: u64) {
@@ -561,17 +580,7 @@ impl Mine {
     /// Where a torch would go: the tile under the pointer, if it is
     /// free and there is something to hang it on.
     pub fn spot(&self) -> Option<TilePos> {
-        let pos = self.pointed()?;
-        if self.base.stations.iter().any(|station| station.covers(pos)) {
-            return None;
-        }
-        let cell = self.grid.get(pos)?;
-        // A wall holds it, or a tile beside it.
-        let hangs = cell.back != Kind::AIR
-            || [(0, 1), (1, 0), (-1, 0), (0, -1)]
-                .iter()
-                .any(|&(dx, dy)| self.grid.shape(&self.tiles, pos.offset(dx, dy)) != Shape::Open);
-        (cell.front == Kind::AIR && hangs).then_some(pos)
+        self.pointed().filter(|&pos| self.hangs(pos))
     }
 
     fn place(&mut self, kind: Kind) {
@@ -708,10 +717,7 @@ impl Game for Mine {
             return Ok(());
         }
         if let Some(at) = KEYS.into_iter().position(|act| input.pressed(act)) {
-            match self.bar().get(at) {
-                Some(&index) if self.owns(index) => self.held = index,
-                _ => self.say(Noise::Refuse, self.body.pos, Kind::AIR),
-            }
+            self.take_in_hand(at);
         }
         for (act, back) in [(Act::Next, false), (Act::Back, true)] {
             if input.pressed(act) {
@@ -726,8 +732,9 @@ impl Game for Mine {
             // A better one takes its place.
             self.held = self.digger();
         }
-        if !self.owns(self.held) {
-            // The last one was put down.
+        if !self.owns(self.held) && KIT[self.held].1 != Held::Block {
+            // The last one was put down. Blocks stay in hand, or else a tool would
+            // dig up what they built.
             self.held = (0..TOOLS).rev().find(|&i| self.owns(i)).unwrap_or(0);
         }
         self.drive(input);
@@ -748,6 +755,7 @@ impl Game for Mine {
             }
             Held::Torch if input.pressed(Act::Dig) => self.place(self.torch),
             Held::Charge if input.pressed(Act::Dig) => self.light(),
+            Held::Block => self.place_blocks(input),
             Held::Torch | Held::Charge | Held::Belt | Held::Splitter => {}
             Held::Machine(machine) if input.pressed(Act::Dig) => self.erect(machine),
             Held::Machine(_) => {}
@@ -896,6 +904,7 @@ impl Game for Mine {
             *id = now.unwrap_or(*id);
             now.is_some()
         });
+        game.base.block = game.base.block.and_then(item);
         let keeps = std::mem::take(&mut game.base.keeps);
         let keeps = keeps.into_iter();
         game.base.keeps = keeps.filter_map(|(id, n)| Some((item(id)?, n))).collect();

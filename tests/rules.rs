@@ -165,7 +165,10 @@ fn a_world_from_before_the_winches_loads() {
         ("(\"charges\", []),", ""),
         ("(\"studied\", []),", ""),
         (", lift: None, way: Right)", ")"),
-        (", riding: None, keeps: {}, belts: [], way: Right)", ")"),
+        (
+            ", riding: None, keeps: {}, belts: [], way: Right, block: None)",
+            ")",
+        ),
     ] {
         assert!(text.contains(new), "{new}");
         text = text.replace(new, old);
@@ -465,12 +468,14 @@ fn a_furnace_is_built_placed_run_and_packed_up() {
 
     // On the grass to the right, after a walk.
     play(&mut runner, 60, "[(from: 0, to: 24, hold: [Right])]");
-    let place =
-        "[(from: 0, to: 0, look: (16, 0), press: [Fourth]), (from: 1, to: 1, press: [Dig])]";
+    let place = "[(from: 0, to: 0, look: (16, 0), press: [Fifth]), (from: 1, to: 1, press: [Dig])]";
     assert_eq!(play(&mut runner, 5, place), [Noise::Build]);
     assert_eq!(count(&runner, "furnace"), 0);
-    let ground = runner.game.base.stations[1].at.offset(1, 3);
-    assert!(runner.game.holds_up(ground));
+    let ground = runner.game.base.stations[1].at.offset(0, 3);
+    for (x, held) in [(-1, false), (0, true), (1, false), (2, true), (3, false)] {
+        let up = runner.game.holds_up(ground.offset(x, 0));
+        assert_eq!(up, held, "its edges carry it, {x}");
+    }
 
     // Two bars need four pieces of ore and one of coal. The dirt can wait.
     give(&mut runner, "dirt", 8);

@@ -115,6 +115,7 @@ impl Chart {
             .iter()
             .map(|(kind, def)| match &*def.name {
                 "torch" => 0xffd75e,
+                "brick" => hud::color("brick"),
                 name if ores.contains(&kind) => hud::color(name),
                 name => ground(name).color(),
             })

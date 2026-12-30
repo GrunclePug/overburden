@@ -170,13 +170,14 @@ impl Station {
         self.at.offset(SHAFT[0], h)
     }
 
-    /// Whether it stands on the ground in this column, counted from its left.
-    pub(crate) fn has_leg(&self, x: i32) -> bool {
-        match self.machine {
-            Machine::Winch => LEGS.contains(&x),
-            Machine::Loader => false,
-            _ => true,
-        }
+    /// Whether a tile is in the way of its car, or of the ropes above that.
+    pub(crate) fn hauls(&self, pos: TilePos) -> bool {
+        let Some(floor) = self.floor() else {
+            return false;
+        };
+        let top = self.shaft();
+        let across = (top.x..top.x + 2).contains(&pos.x);
+        across && pos.y >= top.y && f64::from(pos.y) < floor.y
     }
 }
 
