@@ -2,7 +2,7 @@
 
 A side-on mining game in pixel art, where a robot digs down through ever harder layers.
 
-![A cargo rocket leaves an orange drop pod on a green hill. The robot stands beside it, and a stone furnace smokes to the right. Timber-framed panels show the battery, the depth, the hold and the tools](docs/screenshot.png)
+![The robot stands at its research station on a hill, between an orange drop pod on the left and a charging post and a burning furnace on the right. Timber-framed panels show the battery, the depth, the hold and the tools](docs/screenshot.png)
 
 ## Overview
 
