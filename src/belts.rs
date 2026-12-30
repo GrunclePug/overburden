@@ -15,6 +15,7 @@ use crate::base::{FUEL, IN, Machine, OUT, Station};
 use crate::game::{Act, Drop, Held, KIT, Mine, Noise};
 use crate::items::{Items, Recipe};
 use crate::rig::{STASH, TANK};
+use crate::setup::Copied;
 use crate::stores::stow;
 
 /// How far things ride in a tick, of [`Belts::LONG`] for a tile.
@@ -135,7 +136,7 @@ impl Mine {
     }
 
     /// The same if the pointer is on it.
-    fn touched(&self) -> Option<TilePos> {
+    pub(crate) fn touched(&self) -> Option<TilePos> {
         let to = self.aim.offset();
         (to.length() <= SPAN).then(|| TilePos::at(self.body.pos + to))
     }
@@ -186,7 +187,7 @@ impl Mine {
             held,
             Held::Belt | Held::Splitter | Held::Machine(Machine::Loader)
         );
-        if input.pressed(Act::Other) && self.base.desk.is_none() {
+        if input.pressed(Act::Other) && !self.base.has_window() {
             match std::mem::take(&mut self.stroke) {
                 Stroke::Lay(mut path) => {
                     self.corner(&mut path);
@@ -240,6 +241,7 @@ impl Mine {
     /// conveyors turns around as a whole.
     fn turn(&mut self, parts: bool) {
         let pos = self.touched();
+        let splitter = pos.filter(|&pos| self.base.belts.sides(pos).is_some());
         let line = pos.map_or(0, |pos| self.base.belts.line(pos).len());
         let way = if let Some(loader) = self.loader() {
             let station = &mut self.base.stations[loader];
@@ -252,7 +254,9 @@ impl Mine {
                 self.base.belts.turn(pos, way.turned());
             }
             self.alone(pos).map_or(self.base.way, |lane| lane.way)
-        } else if parts {
+        } else if self.turn_sides(splitter) {
+            self.base.way
+        } else if parts && splitter.is_none() {
             self.base.way.turned()
         } else {
             return;
@@ -556,6 +560,9 @@ impl Mine {
         }
         if let Some(item) = self.base.belts.split(pos) {
             self.give(pos.center(), item);
+        }
+        if let Some(Copied::Splitter(sides)) = self.base.stamp(Held::Splitter).cloned() {
+            self.base.belts.set_sides(pos, sides);
         }
         self.say(Noise::Build, pos.center(), Kind::AIR);
     }

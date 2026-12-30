@@ -25,6 +25,7 @@ use crate::items::{self, Items, Length, Plan, Recipe};
 use crate::map::Seen;
 use crate::node::Node;
 use crate::research::{self, Perks, Topic};
+use crate::setup::Passed;
 use crate::stores::{has_room, stow};
 use crate::world::{self, SURFACE, Stratum, WIDTH};
 
@@ -137,6 +138,11 @@ pub enum Act {
     /// Dig only what is under the pointer, or whatever is in the way there again:
     /// see [`Base::precise`].
     Precise,
+    /// Copy the settings of the loader or the splitter under the pointer, and take
+    /// one like it in hand.
+    Copy,
+    /// Give those settings to what is under the pointer, for as long as it is held.
+    Paste,
 }
 
 /// What takes the things in [`Mine::bar`], from the left.
@@ -179,6 +185,8 @@ impl Action for Act {
         Self::Ninth,
         Self::Tenth,
         Self::Precise,
+        Self::Copy,
+        Self::Paste,
     ];
 
     fn index(self) -> u32 {
@@ -363,6 +371,8 @@ pub struct Mine {
     pub base: Base,
     /// Whether a piece near the robot didn't fit in the hold this tick.
     pub full: bool,
+    /// What the player did this tick with the settings of a loader or a splitter.
+    pub passed: Option<Passed>,
     /// The deepest it has been, in tiles below the grass.
     pub deepest: i32,
     /// The parts of the world it has seen.
@@ -722,6 +732,7 @@ impl Game for Mine {
             charges: Vec::new(),
             hold: Container::loose(Some(CAPACITY)),
             full: false,
+            passed: None,
             deepest: 0,
             seen: Seen::default(),
             power: 1.0,
@@ -741,6 +752,7 @@ impl Game for Mine {
         input: &InputFrame<Act>,
     ) -> anyhow::Result<()> {
         self.events.clear();
+        self.passed = None;
         self.aim.turn(input.look);
         if self.land() {
             self.seen.look(TilePos::at(self.body.pos));
@@ -806,6 +818,7 @@ impl Game for Mine {
         if input.pressed(Act::Dump) {
             self.dump_dirt();
         }
+        self.set_up(input);
         self.desk(input);
         self.run_base();
         self.run_charges(sim.tick.0);
@@ -938,11 +951,10 @@ impl Game for Mine {
         for station in &mut game.base.stations {
             station.store.renumber(item);
         }
-        game.base.belts.retain(|id| {
-            let now = item(*id);
-            *id = now.unwrap_or(*id);
-            now.is_some()
-        });
+        game.base.belts.renumber(item);
+        if let Some(copied) = &mut game.base.copied {
+            copied.renumber(item);
+        }
         game.base.block = game.base.block.and_then(item);
         let keeps = std::mem::take(&mut game.base.keeps);
         let keeps = keeps.into_iter();

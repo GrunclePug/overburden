@@ -54,6 +54,10 @@ pub enum Step {
     Load,
     /// Place the splitter that is in hand.
     Split,
+    /// Open the window of the loader or splitter that is pointed at.
+    SetUp,
+    /// Copy how it is set up.
+    Pass,
     /// Look at the node with this number. There is nothing to do.
     Node(usize),
     /// Take the auto drill to a node.
@@ -85,6 +89,10 @@ pub struct Known {
     pub split: bool,
     /// How to dig only what is pointed at.
     pub precise: bool,
+    /// How to set up loaders and splitters.
+    pub set_up: bool,
+    /// How to copy that to others.
+    pub passed: bool,
 }
 
 /// How deep the robot has been, in tiles, when a winch is worth its price.
@@ -178,6 +186,13 @@ fn by_machine(game: &Mine) -> bool {
 pub fn next(game: &Mine, known: Known) -> Option<Step> {
     if KIT[game.held].1 == Held::Charge && !known.blasted {
         return Some(Step::Blast);
+    }
+    if game.fixture().is_some() && !(known.set_up && known.passed) {
+        return Some(if known.set_up {
+            Step::Pass
+        } else {
+            Step::SetUp
+        });
     }
     match KIT[game.held].1 {
         Held::Belt if !known.laid => return Some(Step::Lay),
@@ -406,6 +421,11 @@ impl Step {
                 format!("It takes from behind and puts in front. {turn} turns it.")
             }
             Self::Split => "Put it on a conveyor. It shares things out over all that lead away, and joins all that lead in.".to_owned(),
+            Self::SetUp => "Click it with nothing in hand to set it up".to_owned(),
+            Self::Pass => {
+                let (copy, paste) = (goods.key(Act::Copy)?, goods.key(Act::Paste)?);
+                format!("{copy} copies how it is set up. {paste} over another sets that up the same.")
+            }
             Self::Node(node) => {
                 let name = metal(game, game.nodes.get(node)?).to_lowercase();
                 format!("This is a {name} node. It never runs out, but only an auto drill digs it.")
@@ -445,6 +465,8 @@ mod tests {
         loaded: false,
         split: false,
         precise: false,
+        set_up: false,
+        passed: false,
     };
 
     /// Takes a machine in hand.

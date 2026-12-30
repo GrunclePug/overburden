@@ -3,10 +3,11 @@
 use overburden::base::{BURN, Base, Desk, FUEL, IN, LANDING, Machine, OUT, Order, Page, Station};
 use overburden::game::{Act, Held, KIT, Mine, Noise};
 use overburden::rig::{STASH, TANK};
+use overburden::setup::{Copied, Fixture, Sides};
 use oxel_core::{InputFrame, InputScript, SimRunner};
 use oxel_inventory::ItemId;
 use oxel_inventory::container::Stack;
-use oxel_tiles::{Aim, Kind, Lane, TilePos, Way};
+use oxel_tiles::{Aim, Kind, Lane, Rank, Side, TilePos, Way};
 
 type Runner = SimRunner<Mine>;
 
@@ -769,6 +770,12 @@ fn everything_on_the_belts_survives_a_save() {
     let from = sky(&runner);
     line(&mut runner, from, 6, &["coal", "copper"]);
     runner.game.base.belts.split(from.offset(2, 0));
+    let mut sides = Sides::default();
+    sides[0].rank = Rank::Last;
+    sides[1].only = vec![item(&runner, "coal")];
+    let base = &mut runner.game.base;
+    base.belts.set_sides(from.offset(2, 0), sides.clone());
+    base.copied = Some(Copied::Splitter(sides));
     load(&mut runner, from.offset(3, 1), Way::Down, Some("copper"));
     play(&mut runner, 20, "[]");
     let text = ron::to_string(&runner.game.base).unwrap();
@@ -776,20 +783,226 @@ fn everything_on_the_belts_survives_a_save() {
     assert_eq!(base, runner.game.base);
 }
 
+/// Puts a splitter on a line of belts, with a way up and one down.
+fn sorter(runner: &mut Runner, at: TilePos) {
+    line(runner, at.offset(-3, 0), 7, &[]);
+    let belts = &mut runner.game.base.belts;
+    for y in 1..4 {
+        belts.lay(at.offset(0, y), Way::Down);
+        belts.lay(at.offset(0, -y), Way::Up);
+    }
+    belts.split(at);
+}
+
+/// Follows an order as if it was clicked on.
+fn click(runner: &mut Runner, order: Order) -> Vec<Noise> {
+    tell(
+        runner,
+        &InputFrame::new(0, 0, [0, 0]).with_command(Some(order.into())),
+    )
+}
+
 #[test]
-fn a_loader_opens_only_when_it_is_pointed_at() {
+fn a_click_with_an_empty_hand_opens_loaders_and_splitters() {
     let mut runner = start();
     let here = TilePos::at(runner.game.body.pos);
     let loader = load(&mut runner, here.offset(3, 0), Way::Up, None);
-    point(&mut runner, here.offset(0, -4));
-    assert_ne!(runner.game.nearby(), Some(loader));
+    let split = here.offset(0, -5);
+    sorter(&mut runner, split);
+    // Use is for what the robot stands at, and not for what it points at.
     point(&mut runner, here.offset(3, 0));
-    assert_eq!(runner.game.nearby(), Some(loader));
+    assert_ne!(runner.game.nearby(), Some(loader));
+    assert_eq!(runner.game.fixture(), Some(Fixture::Loader(loader)));
     step(&mut runner, Some(Act::Use));
+    assert!(
+        runner
+            .game
+            .base
+            .desk
+            .is_none_or(|desk| desk.station != loader)
+    );
+    runner.game.base.desk = None;
+    // With a torch in hand a click places that.
+    hold(&mut runner, Held::Torch);
+    step(&mut runner, Some(Act::Dig));
+    assert!(!runner.game.base.has_window());
+
+    hold(&mut runner, Held::Nothing);
+    step(&mut runner, Some(Act::Dig));
     assert_eq!(runner.game.base.desk.unwrap().station, loader);
-    // A key turns it, and the same one that opened it is done with it.
+    // A key turns it, and another is done with it.
     step(&mut runner, Some(Act::Other));
     assert_eq!(runner.game.base.stations[loader].way, Way::Right);
+    // A click on another goes on to that.
+    point(&mut runner, split);
+    step(&mut runner, Some(Act::Dig));
+    assert_eq!(
+        (runner.game.base.desk, runner.game.base.sorter.map(|s| s.at)),
+        (None, Some(split))
+    );
+    point(&mut runner, here.offset(3, 0));
+    step(&mut runner, Some(Act::Dig));
+    assert!(runner.game.base.sorter.is_none() && runner.game.base.desk.is_some());
     step(&mut runner, Some(Act::Use));
-    assert_eq!(runner.game.base.desk, None);
+    assert!(!runner.game.base.has_window());
+    // It closes when the splitter is gone.
+    point(&mut runner, split);
+    step(&mut runner, Some(Act::Dig));
+    assert!(runner.game.base.sorter.is_some());
+    runner.game.base.belts.take_up(split);
+    step(&mut runner, None);
+    assert!(!runner.game.base.has_window());
+}
+
+#[test]
+fn a_splitter_sorts_as_its_window_says() {
+    let mut runner = start();
+    let at = sky(&runner);
+    sorter(&mut runner, at);
+    let [coal, copper, iron] = ["coal", "copper", "iron"].map(|name| item(&runner, name));
+    hold(&mut runner, Held::Nothing);
+    point(&mut runner, at);
+    step(&mut runner, Some(Act::Dig));
+    // Up where it leads out comes first, and coal goes straight on. What is left
+    // goes up, and down when there is no room.
+    assert_eq!(runner.game.base.sorter.unwrap().side, Way::Up);
+    for order in [
+        Order::Side(Way::Right),
+        Order::Name(coal),
+        Order::Name(iron),
+        Order::Name(iron),
+        Order::Side(Way::Up),
+        Order::Rank(Rank::First),
+        Order::Side(Way::Down),
+        Order::Rank(Rank::Last),
+    ] {
+        assert_eq!(click(&mut runner, order), [Noise::Move], "{order:?}");
+    }
+    let sides = runner.game.base.belts.sides(at).unwrap();
+    assert_eq!(sides[Way::Right as usize].only, [coal]);
+    assert_eq!(
+        sides.each_ref().map(|side| side.rank),
+        [Rank::First, Rank::Even, Rank::Last, Rank::Even]
+    );
+    assert_eq!(click(&mut runner, Order::Build(0)), [Noise::Refuse]);
+    step(&mut runner, Some(Act::Use));
+    let mut turns = [coal, copper, iron].into_iter().cycle().peekable();
+    let mut ends = [[0; 3]; 3];
+    for _ in 0..2400 {
+        turns.next_if(|&item| runner.game.base.belts.put(at.offset(-3, 0), item));
+        step(&mut runner, None);
+        let stops = [at.offset(3, 0), at.offset(0, -3), at.offset(0, 3)];
+        for (end, stop) in ends.iter_mut().zip(stops) {
+            if let Some(item) = runner.game.base.belts.pick(stop, |_| true) {
+                *end.each_mut()[[coal, copper, iron]
+                    .iter()
+                    .position(|i| *i == item)
+                    .unwrap()] += 1;
+            }
+        }
+    }
+    let [right, up, down] = ends;
+    assert!(right[0] > 30 && right[1..] == [0, 0], "{ends:?}");
+    assert!(up[0] == 0 && up[1] > 30 && up[2] > 30, "{ends:?}");
+    assert_eq!(down, [0; 3], "nothing was clogged");
+    // Any again, and all of it turns.
+    step(&mut runner, Some(Act::Dig));
+    click(&mut runner, Order::Side(Way::Right));
+    click(&mut runner, Order::Lock(None));
+    step(&mut runner, Some(Act::Other));
+    let sides = runner.game.base.belts.sides(at).unwrap();
+    assert!(sides.iter().all(|side| side.only.is_empty()));
+    assert_eq!(sides[Way::Right as usize].rank, Rank::First);
+    assert_eq!(runner.game.base.sorter.unwrap().side, Way::Down);
+}
+
+#[test]
+fn settings_go_from_one_to_another() {
+    let mut runner = start();
+    let at = sky(&runner);
+    let (first, second, third) = (at.offset(-6, 0), at, at.offset(6, 0));
+    for at in [first, second] {
+        sorter(&mut runner, at);
+    }
+    let coal = item(&runner, "coal");
+    let mut sides: Sides = Default::default();
+    sides[Way::Right as usize] = Side {
+        rank: Rank::First,
+        only: vec![coal],
+    };
+    runner.game.base.belts.set_sides(first, sides.clone());
+    let set = |runner: &Runner, at| runner.game.base.belts.sides(at);
+
+    // There is nothing to paste yet, nor to copy here.
+    hold(&mut runner, Held::Nothing);
+    point(&mut runner, second);
+    assert_eq!(step(&mut runner, Some(Act::Paste)), [Noise::Refuse]);
+    point(&mut runner, at.offset(0, -6));
+    assert_eq!(step(&mut runner, Some(Act::Copy)), [Noise::Refuse]);
+
+    // Without a splitter in the hold the hand stays as it is.
+    point(&mut runner, first);
+    assert_eq!(step(&mut runner, Some(Act::Copy)), [Noise::Move]);
+    assert_eq!(
+        (KIT[runner.game.held].1, runner.game.base.stamps),
+        (Held::Nothing, false)
+    );
+    point(&mut runner, second);
+    assert_eq!(step(&mut runner, Some(Act::Paste)), [Noise::Move]);
+    assert_eq!(set(&runner, second), Some(sides.clone()));
+
+    // With one it is in hand, and gets them too. It turns on the way.
+    give(&mut runner, "splitter", 2);
+    point(&mut runner, first);
+    step(&mut runner, Some(Act::Copy));
+    assert_eq!(
+        (KIT[runner.game.held].1, runner.game.base.stamps),
+        (Held::Splitter, true)
+    );
+    point(&mut runner, third);
+    step(&mut runner, Some(Act::Other));
+    step(&mut runner, Some(Act::Dig));
+    sides.rotate_right(1);
+    assert_eq!(set(&runner, third), Some(sides.clone()));
+    // One that is taken in hand by itself is a plain one.
+    let bar = runner.game.bar();
+    let place = bar.iter().position(|&i| i == runner.game.held).unwrap();
+    click(&mut runner, Order::Hand(place));
+    click(&mut runner, Order::Hand(place));
+    assert_eq!(KIT[runner.game.held].1, Held::Splitter);
+    point(&mut runner, third.offset(0, 2));
+    step(&mut runner, None);
+    step(&mut runner, Some(Act::Dig));
+    assert_eq!(set(&runner, third.offset(0, 2)), Some(Sides::default()));
+
+    // Loaders have theirs, which don't go on splitters.
+    let from = load(&mut runner, at.offset(-2, -5), Way::Left, Some("copper"));
+    let tos = [0, 1, 2].map(|x| load(&mut runner, at.offset(x, -5), Way::Up, None));
+    give(&mut runner, "loader", 1);
+    point(&mut runner, at.offset(-2, -5));
+    step(&mut runner, Some(Act::Copy));
+    assert_eq!(KIT[runner.game.held].1, Held::Machine(Machine::Loader));
+    point(&mut runner, second);
+    assert_eq!(step(&mut runner, Some(Act::Paste)), [Noise::Refuse]);
+    // The key held down goes over all of a row.
+    let row: Vec<_> = (0..3).map(|x| at.offset(x, -5)).collect();
+    let noises = drag(&mut runner, Act::Paste, &row);
+    assert_eq!(noises, [Noise::Move; 3]);
+    let game = &runner.game;
+    let picks = |station: usize| game.base.stations[station].picks(&game.items);
+    assert!(
+        tos.iter()
+            .all(|&to| picks(to) == picks(from) && picks(to).is_some())
+    );
+    assert_eq!(
+        game.base.stations[tos[0]].way,
+        Way::Up,
+        "which way stays its own"
+    );
+    point(&mut runner, at.offset(4, -5));
+    step(&mut runner, Some(Act::Dig));
+    let game = &runner.game;
+    let new = game.base.stations.last().unwrap();
+    assert_eq!((new.at, new.way), (at.offset(4, -5), Way::Left));
+    assert_eq!(new.picks(&game.items), Some(item(&runner, "copper")));
 }

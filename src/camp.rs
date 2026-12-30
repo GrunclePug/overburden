@@ -16,6 +16,7 @@ use crate::items::Product;
 use crate::lift::TALL;
 use crate::research::Standing;
 use crate::rig::TANK;
+use crate::setup::Copied;
 use crate::stores::{has_room, stow};
 use crate::world::{self, WIDTH};
 
@@ -118,10 +119,7 @@ impl Mine {
         if self.landing() {
             return None;
         }
-        // A loader is so small that the player has to point at it.
-        if let Some(loader) = self.loader() {
-            return Some(loader);
-        }
+        // A loader is so small that the player clicks on it instead.
         let from = self.body.pos;
         let large = |&(i, _): &(usize, f64)| self.base.stations[i].machine != Machine::Loader;
         let gaps = self.base.stations.iter().map(|station| gap(station, from));
@@ -214,11 +212,15 @@ impl Mine {
             station.way = self.base.way;
         }
         let middle = station.middle();
+        let stamp = self.base.stamp(Held::Machine(machine)).cloned();
         if paid {
             if machine == Machine::Winch {
                 self.lay_footing(at);
             }
             self.base.stations.push(station);
+            if let Some(Copied::Loader(item)) = stamp {
+                self.lock(self.base.stations.len() - 1, item);
+            }
         }
         let noise = if paid { Noise::Build } else { Noise::Refuse };
         self.say(noise, middle, Kind::AIR);
@@ -236,6 +238,11 @@ impl Mine {
             }
         }
         let order = match self.base.desk {
+            None if self.base.sorter.is_some() => {
+                let keys = [(Act::Use, Order::Close), (Act::Other, Order::Twist)];
+                let mut keys = keys.into_iter();
+                keys.find_map(|(act, order)| input.pressed(act).then_some(order))
+            }
             None => {
                 if input.pressed(Act::Use) {
                     self.open_up();
@@ -276,6 +283,8 @@ impl Mine {
         match said {
             Some(Order::Wield(item)) => self.wield(item),
             Some(Order::Hand(at)) => self.take_in_hand(at),
+            Some(Order::Copy) => self.copy(),
+            Some(Order::Paste) => self.paste(true),
             _ => {}
         }
         for order in [order, said].into_iter().flatten() {
@@ -317,6 +326,14 @@ impl Mine {
 
     /// Follows an order in the window that is open.
     fn order(&mut self, order: Order) {
+        if matches!(order, Order::Copy | Order::Paste) {
+            // Those need no window, and are done already.
+            return;
+        }
+        if let Some(sorter) = self.base.sorter {
+            self.sort(sorter, order);
+            return;
+        }
         let Some(mut desk) = self.base.desk else {
             return;
         };
@@ -451,7 +468,8 @@ impl Mine {
                 None
             }
             // Those are done already.
-            Order::Wield(_) | Order::Hand(_) => return,
+            Order::Wield(_) | Order::Hand(_) | Order::Copy | Order::Paste => return,
+            Order::Side(_) | Order::Rank(_) | Order::Name(_) => None,
         };
         if matches!(order, Order::Put(_) | Order::PutAll) && self.extend(desk.station) {
             return;

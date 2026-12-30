@@ -451,7 +451,7 @@ impl Scene for MineScene {
     type Options = Options;
 
     fn escape(&self, game: &Mine) -> Option<Command> {
-        game.base.desk.map(|_| Order::Close.into())
+        game.base.has_window().then(|| Order::Close.into())
     }
 
     fn new(art: &Art, game: &Mine, sim: &Sim) -> anyhow::Result<Self> {

@@ -293,7 +293,7 @@ impl Panel<'_> {
 
     /// What a key does to something in the world, around `x` and standing on
     /// `y`. It unfolds from its key as `part` goes from 0 to 1.
-    pub fn prompt(&mut self, x: i32, y: i32, key: Option<&str>, name: &str, part: f32) {
+    pub fn prompt(&mut self, x: i32, y: i32, key: Option<&str>, name: &str, part: f32) -> [i32; 4] {
         let cap = key.map_or(0, |key| self.canvas().width(key) + 13);
         let full = cap + self.canvas().width(name) + 12;
         let least = if cap > 0 { cap + 7 } else { 16 };
@@ -307,6 +307,7 @@ impl Panel<'_> {
         if part > 0.9 {
             self.text(x + cap + 6, y + 6, name, CREAM);
         }
+        [x, y, w, 21]
     }
 
     /// A key with an arrow before it for the way that it moves something. It
@@ -516,6 +517,14 @@ impl Panel<'_> {
         // On a dark well, so much fainter than on the hold's ground.
         self.veil(x, y, w, h, WHITE, 0.09);
         self.rect(x, y, 2, h, GOLD);
+    }
+
+    /// A line around something that is picked, on its edge.
+    pub fn ring(&mut self, [x, y, w, h]: [i32; 4], color: u32) {
+        self.rect(x, y, w, 1, color);
+        self.rect(x, y + h - 1, w, 1, color);
+        self.rect(x, y, 1, h, color);
+        self.rect(x + w - 1, y, 1, h, color);
     }
 
     /// A key around `x`, red if something else has it too.

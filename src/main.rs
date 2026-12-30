@@ -12,6 +12,7 @@ mod panel;
 mod picker;
 mod pod;
 mod scene;
+mod sides;
 mod smoke;
 mod steps;
 mod stock;
@@ -57,6 +58,8 @@ const BINDINGS: &[(Input, Act)] = &[
     (Input::Key(KeyCode::Tab), Act::Page),
     (Input::Key(KeyCode::ControlLeft), Act::Precise),
     (Input::Key(KeyCode::ControlRight), Act::Precise),
+    (Input::Key(KeyCode::KeyC), Act::Copy),
+    (Input::Key(KeyCode::KeyV), Act::Paste),
     (Input::Wheel(false), Act::Next),
     (Input::Wheel(true), Act::Back),
 ];

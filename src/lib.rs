@@ -16,5 +16,6 @@ pub mod map;
 pub mod node;
 pub mod research;
 pub mod rig;
+pub mod setup;
 pub mod stores;
 pub mod world;

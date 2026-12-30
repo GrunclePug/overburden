@@ -6,12 +6,13 @@ use oxel_core::Command;
 use oxel_inventory::ItemId;
 use oxel_inventory::container::{Container, Rule, Slot};
 use oxel_tiles::glam::DVec2;
-use oxel_tiles::{Belts, TilePos, Way};
+use oxel_tiles::{Belts, Rank, TilePos, Way};
 use serde::{Deserialize, Serialize};
 
 use crate::items::{Items, Recipe};
 use crate::lift::Lift;
 use crate::rig::bins;
+use crate::setup::{Copied, Sorter};
 
 /// How much ore and coal a furnace takes, and how much it makes before it stops.
 const ORE: u64 = 100;
@@ -238,6 +239,8 @@ pub struct Base {
     pub stations: Vec<Station>,
     /// The window that is open.
     pub desk: Option<Desk>,
+    /// The splitter's window that is open instead.
+    pub sorter: Option<Sorter>,
     /// Ticks until the pod is down and open. The robot is in it until then.
     pub landing: u32,
     /// The rocket that is leaving.
@@ -260,6 +263,10 @@ pub struct Base {
     /// Whether a tool digs only the tile under the pointer. Otherwise it finds
     /// what is in the way there.
     pub precise: bool,
+    /// What the player copied off a loader or a splitter.
+    pub copied: Option<Copied>,
+    /// Whether the one in hand gets that when it is placed.
+    pub stamps: bool,
 }
 
 impl Base {
@@ -285,7 +292,7 @@ pub enum Order {
     /// [`Mine::filling`]: crate::game::Mine::filling
     PutAll,
     /// Let a furnace take only one kind of ore, or a loader only one item, or any
-    /// again.
+    /// again. On the picked side of a splitter only the latter.
     Lock(Option<ItemId>),
     /// Take all of an item out, or as much as fits in the hold.
     Take(ItemId),
@@ -312,7 +319,7 @@ pub enum Order {
     Go(u32),
     /// Study the topic with this number at a research station.
     Study(usize),
-    /// Turn a loader.
+    /// Turn a loader, or all that a splitter's sides are set to.
     Twist,
     /// Take an item out of the hold in hand, to put it down. Needs no window.
     Wield(ItemId),
@@ -320,6 +327,16 @@ pub enum Order {
     ///
     /// [`Mine::bar`]: crate::game::Mine::bar
     Hand(usize),
+    /// Pick a side of a splitter.
+    Side(Way),
+    /// Say when that side gets its turn.
+    Rank(Rank),
+    /// Let an item leave only on that side, or anywhere again.
+    Name(ItemId),
+    /// Copy the settings of a loader or a splitter.
+    Copy,
+    /// Give it those that were copied.
+    Paste,
 }
 
 impl From<Order> for Command {
@@ -343,6 +360,11 @@ impl From<Order> for Command {
             Order::Twist => (15, 0),
             Order::Wield(item) => (16, item.0),
             Order::Hand(at) => (17, small(at)),
+            Order::Side(way) => (19, way as u32),
+            Order::Rank(rank) => (20, rank as u32),
+            Order::Name(item) => (21, item.0),
+            Order::Copy => (22, 0),
+            Order::Paste => (23, 0),
             Order::Keep(item, keep) => {
                 b = keep.map_or(0, |keep| keep.saturating_add(1));
                 (14, item.0)
@@ -384,6 +406,11 @@ impl Order {
             16 => Self::Wield(ItemId(a)),
             17 => Self::Hand(a as usize),
             18 => Self::SellHold((command.b == 1).then_some(ItemId(a))),
+            19 => Self::Side(*Way::ALL.get(a as usize)?),
+            20 => Self::Rank(crate::setup::rank(a)?),
+            21 => Self::Name(ItemId(a)),
+            22 => Self::Copy,
+            23 => Self::Paste,
             _ => return None,
         })
     }

@@ -4,12 +4,14 @@ use oxel_2d::glam::DVec2;
 use oxel_2d::{Art, ArtError, Frame, Sprite, SpriteId, srgb_rgb};
 use oxel_core::libm;
 use oxel_inventory::ItemId;
-use oxel_tiles::{Belts, Lane, TilePos, Way};
+use oxel_tiles::{Belts, Joint, Lane, TilePos, Way};
 
 use overburden::base::{Machine, Station};
 use overburden::belts::{SPEED, SWING};
 use overburden::game::{Held, KIT, Mine};
+use overburden::setup::{Copied, Fixture, Sides};
 
+use crate::sides;
 use crate::smoke::PIXEL;
 
 /// How far the hand of a loader is from its middle, in tiles.
@@ -43,6 +45,12 @@ pub struct Lines {
 fn step(way: Way) -> DVec2 {
     let (x, y) = way.step();
     DVec2::new(f64::from(x), f64::from(y))
+}
+
+/// A colour of the interface.
+fn shade(color: u32) -> [f32; 4] {
+    let [_, r, g, b] = color.to_be_bytes();
+    srgb_rgb(r, g, b)
 }
 
 fn tinted(tint: [f32; 4]) -> Sprite {
@@ -147,8 +155,38 @@ impl Lines {
         for &(pos, lane) in rides() {
             self.ride(pos, lane, false, alpha, frame);
         }
-        for &(pos, _) in under.iter().filter(|(_, lane)| lane.splits) {
+        for &(pos, lane) in under.iter().filter(|(_, lane)| lane.splits) {
             frame.sprite(self.splitter, pos.center(), Sprite::default());
+            if let Some(sides) = lane.sides() {
+                let leads = |way| belts.joint(pos, way) != Some(Joint::In);
+                self.marks(sides, leads, pos.center(), frame);
+            }
+        }
+    }
+
+    /// Lights on the sides of a splitter: the colours of what leaves only there,
+    /// and at the very edge whether that side goes first or last.
+    fn marks(&self, sides: &Sides, leads: impl Fn(Way) -> bool, mid: DVec2, frame: &mut Frame<'_>) {
+        for (way, side) in Way::ALL.into_iter().zip(sides) {
+            let along = step(way.turned()).abs();
+            // So deep and so long, in pixels.
+            let mut bar = |out: f64, deep: f64, shift: f64, long: f64, color: [f32; 4]| {
+                let size = (step(way).abs() * deep + along * long) * PIXEL;
+                let at = mid + (step(way) * out + along * shift) * PIXEL;
+                frame.rect(at - size / 2.0, size, color, 0.0);
+            };
+            if let Some([_, color]) = sides::light(side.rank) {
+                bar(4.5, 1.0, 0.0, 6.0, shade(color));
+            }
+            let mut names = side.only.iter().filter(|_| leads(way));
+            let Some(first) = names.next() else {
+                continue;
+            };
+            bar(2.5, 3.0, 0.0, 4.0, srgb_rgb(0x17, 0x14, 0x1f));
+            for (item, shift) in [(first, -0.5), (names.next().unwrap_or(first), 0.5)] {
+                let (_, color) = self.pieces[item.0 as usize];
+                bar(3.0, 2.0, shift, 1.0, color);
+            }
         }
     }
 
@@ -262,13 +300,17 @@ impl Lines {
             }
             self.arm(mid, way, swing, [1.0; 4], frame);
             if let Some(item) = station.picks(&game.items) {
-                // The light says what it takes.
-                let (_, color) = self.pieces[item.0 as usize];
-                let dark = srgb_rgb(0x17, 0x14, 0x1f);
-                frame.rect(mid - 1.5 * PIXEL, DVec2::splat(3.0 * PIXEL), dark, 0.0);
-                frame.rect(mid - PIXEL, DVec2::splat(2.0 * PIXEL), color, 0.0);
+                self.picks(item, mid, frame);
             }
         }
+    }
+
+    /// The light of a loader, which says what it takes.
+    fn picks(&self, item: ItemId, mid: DVec2, frame: &mut Frame<'_>) {
+        let (_, color) = self.pieces[item.0 as usize];
+        let dark = srgb_rgb(0x17, 0x14, 0x1f);
+        frame.rect(mid - 1.5 * PIXEL, DVec2::splat(3.0 * PIXEL), dark, 0.0);
+        frame.rect(mid - PIXEL, DVec2::splat(2.0 * PIXEL), color, 0.0);
     }
 
     /// How far the arm of a loader has swung, from 0 to 1.
@@ -316,10 +358,18 @@ impl Lines {
                 };
                 frame.sprite(self.arrow[way as usize], mid, arrow);
             }
-            Held::Splitter => frame.sprite(self.splitter, mid, tinted(tint)),
-            Held::Machine(_) => {
+            Held::Splitter => {
+                frame.sprite(self.splitter, mid, tinted(tint));
+                if let Some(Copied::Splitter(sides)) = game.base.stamp(Held::Splitter) {
+                    self.marks(sides, |_| true, mid, frame);
+                }
+            }
+            held @ Held::Machine(_) => {
                 self.loader(mid, way, 0.0, tint, frame);
                 self.lead(mid, way, frame);
+                if let Some(Copied::Loader(Some(item))) = game.base.stamp(held) {
+                    self.picks(*item, mid, frame);
+                }
             }
             _ => {}
         }
@@ -345,10 +395,8 @@ impl Lines {
 
     /// Where the loader that the player points at takes from and puts things.
     pub fn point(&self, game: &Mine, frame: &mut Frame<'_>) {
-        let station = game
-            .nearby()
-            .and_then(|index| game.base.stations.get(index));
-        if let Some(station) = station.filter(|station| station.machine == Machine::Loader) {
+        if let Some(Fixture::Loader(index)) = game.fixture() {
+            let station = &game.base.stations[index];
             self.lead(station.middle(), station.way, frame);
         }
     }

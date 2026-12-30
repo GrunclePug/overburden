@@ -40,7 +40,7 @@ enum Noise {
 const SAMPLE: u32 = overburden::game::Noise::Break as u32;
 
 /// The actions in the order the player reads them.
-const ACTS: [(Act, &str); 24] = [
+const ACTS: [(Act, &str); 26] = [
     (Act::Left, "Move left"),
     (Act::Right, "Move right"),
     (Act::Up, "Climb up a wall"),
@@ -53,6 +53,8 @@ const ACTS: [(Act, &str); 24] = [
     (Act::Use, "Open, or the main button"),
     (Act::Other, "Turn, or the second button"),
     (Act::Page, "Next page of a window"),
+    (Act::Copy, "Copy a loader or splitter"),
+    (Act::Paste, "Paste onto another"),
     (Act::Pick, "Take the pickaxe"),
     (Act::Drill, "Take the mining tool"),
     (Act::Third, "Take the third thing"),

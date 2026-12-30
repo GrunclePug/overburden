@@ -5,16 +5,19 @@ use oxel_2d::{Art, ArtError, Canvas, Hud, SpriteId};
 use oxel_core::libm;
 use oxel_inventory::ItemId;
 use oxel_inventory::container::{Slot, Stack};
+use oxel_tiles::TilePos;
 
 use overburden::base::{BURN, Desk, FLIGHT, FUEL, IN, Machine, OUT, Order, Page, Station};
 use overburden::game::{Act, Held, KIT, Mine};
 use overburden::items::{Plan, Product, Recipe};
+use overburden::setup::Sorter;
 
 use crate::feeders::{self, Feeders};
 use crate::hud::ease;
 use crate::options::{short, tight};
 use crate::panel::{CREAM, GOLD, Panel, RED, ROW, Row, WHITE, ink, over, places};
 use crate::picker;
+use crate::sides;
 use crate::stock::{self, Goods, Line, Purse, label};
 use crate::tree::{self, Tree};
 use crate::widgets::{DIM, Extra, Hand, Press, wrap};
@@ -144,6 +147,9 @@ pub fn many(label: &str) -> String {
 
 /// What a click on an item in the hold does while a window is open.
 pub fn give(game: &Mine, goods: &Goods, item: ItemId) -> Option<Offer> {
+    if let Some(sorter) = game.base.sorter {
+        return sides::give(game, sorter, item);
+    }
     let desk = game.base.desk?;
     let station = game.base.opened()?;
     let have = game.hold.count(item);
@@ -427,6 +433,13 @@ impl Shelf {
     }
 }
 
+/// What a window belongs to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Open {
+    Station(usize, Machine),
+    Splitter(TilePos),
+}
+
 /// The windows, and what moves in them.
 pub struct Windows {
     pod: SpriteId,
@@ -435,9 +448,10 @@ pub struct Windows {
     lab: (SpriteId, Tree),
     feeders: Feeders,
     loader: SpriteId,
+    splitter: SpriteId,
     shelf: Shelf,
-    /// The station whose window is open.
-    open: Option<(usize, Machine)>,
+    /// Whose window is open.
+    open: Option<Open>,
     /// Ticks since then.
     age: u32,
     page: Page,
@@ -466,6 +480,7 @@ impl Windows {
             lab: (art.sprite("icon_lab")?, Tree::new(art, game)?),
             feeders: Feeders::new(art, game)?,
             loader: art.sprite("icon_loader")?,
+            splitter: art.sprite("icon_splitter")?,
             shelf: Shelf::new(game),
             open: None,
             age: 0,
@@ -487,6 +502,14 @@ impl Windows {
         let pod = station.is_some_and(|station| station.machine == Machine::Pod);
         let picked = desk.filter(|_| pod).map(|desk| desk.plan);
         self.shelf.follow(game, picked);
+        if let Some(sorter) = game.base.sorter {
+            let open = Some(Open::Splitter(sorter.at));
+            let stays = self.open == open;
+            self.age = if stays { self.age.saturating_add(1) } else { 0 };
+            self.open = open;
+            self.list = None;
+            return;
+        }
         let (Some(desk), Some(station)) = (game.base.desk, station) else {
             self.open = None;
             self.list = None;
@@ -496,7 +519,7 @@ impl Windows {
         self.age = self.age.saturating_add(1);
         self.before.1 = self.before.1.saturating_add(1);
         let counts = game.items.iter().map(|(id, _)| station.store.count(id));
-        let open = Some((desk.station, station.machine));
+        let open = Some(Open::Station(desk.station, station.machine));
         if self.open != open {
             self.open = open;
             self.shelf.sort(game);
@@ -530,7 +553,7 @@ impl Windows {
 
     /// Whether it is the pod's.
     pub fn is_pod(&self) -> bool {
-        matches!(self.open, Some((_, Machine::Pod)))
+        matches!(self.open, Some(Open::Station(_, Machine::Pod)))
     }
 
     /// Whether the hold shows prices.
@@ -568,7 +591,11 @@ impl Windows {
 
     /// Where the window that is open goes. `hold` is where the hold begins.
     pub fn spot(&self, canvas: [i32; 2], hold: i32) -> Option<Spot> {
-        Some(match self.open?.1 {
+        let machine = match self.open? {
+            Open::Splitter(_) => return Some(place(canvas, sides::SIZE, sides::SIZE[1], hold)),
+            Open::Station(_, machine) => machine,
+        };
+        Some(match machine {
             Machine::Pod => place(canvas, POD, LEAST, hold),
             Machine::Furnace => place(canvas, FURNACE, FURNACE[1], hold),
             Machine::Winch => place(canvas, WINCH, LOW, hold),
@@ -601,10 +628,14 @@ impl Windows {
         hold: i32,
     ) {
         self.list = None;
+        if let Some(sorter) = game.base.sorter {
+            self.sorter(panel, goods, game, touch, sorter, hold);
+            return;
+        }
         let (Some(desk), Some(station)) = (game.base.desk, game.base.opened()) else {
             return;
         };
-        if self.open != Some((desk.station, station.machine)) {
+        if self.open != Some(Open::Station(desk.station, station.machine)) {
             return;
         }
         let Some(spot) = self.spot(panel.canvas().size(), hold) else {
@@ -619,14 +650,7 @@ impl Windows {
         } else {
             spot.h
         };
-        // It drops into place while the world goes dark.
-        let y = y - ((1.0 - self.settled()) * 14.0).round() as i32;
-        panel.frame(x, y, w, h);
-        touch.claims.push([x, y, w, h]);
-        let esc = panel.canvas().width("Esc");
-        let close = [x + w - 24 - esc, y + 6, esc + 18, 20];
-        let near = touch.press(close, Order::Close);
-        panel.key(x + w - 19 - esc, y + 10, "Esc", near);
+        let y = self.drop(y);
         let rect = [x, y, w, h];
         let sight = Sight {
             goods,
@@ -642,9 +666,7 @@ impl Windows {
             Machine::Rig | Machine::Post => self.feeders.icon(station.machine),
             Machine::Loader => self.loader,
         };
-        panel.sprite(icon, x + 10, y + 7);
-        panel.text(x + 31, y + 12, station.machine.label(), CREAM);
-        panel.groove(x + 8, y + 28, w - 16);
+        let esc = Self::head(panel, touch, rect, icon, station.machine.label());
         if station.machine == Machine::Winch {
             self.winch.1.draw(panel, sight, touch, icon, rect);
             let aboard = game.base.riding == Some(desk.station);
@@ -669,7 +691,12 @@ impl Windows {
                     self.feeders.rig(panel, sight, touch, rect, moves);
                 }
                 Machine::Post => self.feeders.post(panel, sight, touch, rect, self.age),
-                Machine::Loader => picker::draw(panel, sight, touch, rect),
+                Machine::Loader => {
+                    picker::draw(panel, sight, touch, rect);
+                    let chip = panel.canvas().width(self.pack_text()) + 18;
+                    let fits = sides::fits(game, false);
+                    sides::passing(panel, goods, touch, [pack[0] - chip, pack[1]], fits);
+                }
                 _ => {
                     self.furnace(panel, sight, touch, rect);
                     return;
@@ -691,6 +718,55 @@ impl Windows {
             Page::Store => self.keep(panel, sight, touch, rect),
             Page::Build => self.build(panel, sight, touch, rect),
         }
+    }
+
+    /// Where a window's top is while it drops into place and the world goes dark.
+    fn drop(&self, y: i32) -> i32 {
+        y - ((1.0 - self.settled()) * 14.0).round() as i32
+    }
+
+    /// The frame of a window with its title bar. Returns how wide the word on its
+    /// key is.
+    fn head(
+        panel: &mut Panel<'_>,
+        touch: &mut Touch,
+        [x, y, w, h]: [i32; 4],
+        icon: SpriteId,
+        title: &str,
+    ) -> i32 {
+        panel.frame(x, y, w, h);
+        touch.claims.push([x, y, w, h]);
+        let esc = panel.canvas().width("Esc");
+        let close = [x + w - 24 - esc, y + 6, esc + 18, 20];
+        let near = touch.press(close, Order::Close);
+        panel.key(x + w - 19 - esc, y + 10, "Esc", near);
+        panel.sprite(icon, x + 10, y + 7);
+        panel.text(x + 31, y + 12, title, CREAM);
+        panel.groove(x + 8, y + 28, w - 16);
+        esc
+    }
+
+    /// The window of a splitter.
+    fn sorter(
+        &self,
+        panel: &mut Panel<'_>,
+        goods: &Goods,
+        game: &Mine,
+        touch: &mut Touch,
+        sorter: Sorter,
+        hold: i32,
+    ) {
+        if self.open != Some(Open::Splitter(sorter.at)) {
+            return;
+        }
+        let Some(spot) = self.spot(panel.canvas().size(), hold) else {
+            return;
+        };
+        let rect = [spot.x, self.drop(spot.y), spot.w, spot.h];
+        let esc = Self::head(panel, touch, rect, self.splitter, "Splitter");
+        let end = [rect[0] + rect[2] - 30 - esc, rect[1] + 6];
+        sides::passing(panel, goods, touch, end, sides::fits(game, true));
+        sides::draw(panel, goods, game, touch, rect, (sorter, self.age));
     }
 
     /// What a window says in its title bar.
@@ -1545,6 +1621,8 @@ mod tests {
                     (WINCH, LOW),
                     (feeders::RIG, feeders::RIG[1]),
                     (feeders::POST, feeders::POST[1]),
+                    (picker::SIZE, picker::SIZE[1]),
+                    (sides::SIZE, sides::SIZE[1]),
                 ] {
                     let spot = place(canvas, size, least, hold);
                     let at = format!("{canvas:?} {hold} {size:?} {spot:?}");

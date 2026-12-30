@@ -14,21 +14,25 @@ use crate::windows::{Half, Offer, Sight, Touch, Windows, many};
 /// The size that it wants.
 pub const SIZE: [i32; 2] = [290, 180];
 
-const EDGE: i32 = 10;
+pub const EDGE: i32 = 10;
 /// Where the picture and the items begin.
 const TOP: i32 = 36;
 const LIST: i32 = 78;
 /// How large the place of an item is, how far apart they are, and how many are
 /// beside each other.
-const SIDE: i32 = 26;
-const STEP: i32 = 30;
-const ACROSS: i32 = 9;
+pub const SIDE: i32 = 26;
+pub const STEP: i32 = 30;
+pub const ACROSS: i32 = 9;
 
 /// What a loader can be told to take: everything but what the robot puts down.
-fn goods(game: &Mine) -> impl Iterator<Item = ItemId> {
+pub fn goods(game: &Mine) -> impl Iterator<Item = ItemId> {
     let placed = |item: &ItemId| {
-        let held =
-            |kit: &(&str, Held)| matches!(kit.1, Held::Tool(_) | Held::Torch | Held::Nothing);
+        let held = |kit: &(&str, Held)| {
+            matches!(
+                kit.1,
+                Held::Tool(_) | Held::Torch | Held::Block | Held::Nothing
+            )
+        };
         let mut kit = (0..KIT.len()).filter(|&i| !held(&KIT[i]));
         kit.any(|index| game.item_of(index) == Some(*item))
     };
@@ -103,7 +107,14 @@ pub fn draw(panel: &mut Panel<'_>, sight: Sight<'_>, touch: &mut Touch, rect: [i
     let left = x + (w - ACROSS * STEP + STEP - SIDE) / 2;
     for (at, item) in (0..).zip(goods(game)) {
         let (px, py) = (left + at % ACROSS * STEP, y + LIST + at / ACROSS * STEP);
-        chip(panel, shown, touch, [px, py], (item, picked), game);
+        let on = picked == Some(item);
+        let pick = Pick {
+            item,
+            on,
+            faint: picked.is_some() && !on,
+            offer: pick(game, picked, item),
+        };
+        chip(panel, shown, touch, [px, py], game, pick);
     }
 
     let key = shown.key(Act::Use);
@@ -120,34 +131,47 @@ pub fn draw(panel: &mut Panel<'_>, sight: Sight<'_>, touch: &mut Touch, rect: [i
     Windows::button(panel, touch, rect, Half::Right, turn, Some(Order::Twist));
 }
 
+/// One item to pick.
+pub struct Pick {
+    pub item: ItemId,
+    /// Whether it is picked.
+    pub on: bool,
+    /// Whether others are.
+    pub faint: bool,
+    /// What a click does.
+    pub offer: Offer,
+}
+
 /// The place of one item.
-fn chip(
+pub fn chip(
     panel: &mut Panel<'_>,
     goods: &Goods,
     touch: &mut Touch,
     [x, y]: [i32; 2],
-    (item, picked): (ItemId, Option<ItemId>),
     game: &Mine,
+    pick: Pick,
 ) {
-    let on = picked == Some(item);
+    let Pick {
+        item,
+        on,
+        faint,
+        offer,
+    } = pick;
     panel.well(x, y, SIDE, SIDE, if on { 0x4a3524 } else { 0x15111c });
     if let Some(item) = game.items.get(item).filter(|_| on) {
         panel.ground([x, y, SIDE, SIDE], goods.ground(&item.kind), x, 0.5);
     }
-    if touch.take_up([x, y, SIDE, SIDE], pick(game, picked, item)) {
+    if touch.take_up([x, y, SIDE, SIDE], offer) {
         panel.veil(x, y, SIDE, SIDE, WHITE, 0.2);
     }
     panel.inset(x, y, SIDE, SIDE);
-    let light = if on || picked.is_none() { 1.0 } else { 0.4 };
-    panel.lit_sprite(goods.icon(item), x + 5, y + 5, light);
+    panel.lit_sprite(
+        goods.icon(item),
+        x + 5,
+        y + 5,
+        if faint { 0.4 } else { 1.0 },
+    );
     if on {
-        for [x, y, w, h] in [
-            [x, y, SIDE, 1],
-            [x, y + SIDE - 1, SIDE, 1],
-            [x, y, 1, SIDE],
-            [x + SIDE - 1, y, 1, SIDE],
-        ] {
-            panel.rect(x, y, w, h, GOLD);
-        }
+        panel.ring([x, y, SIDE, SIDE], GOLD);
     }
 }

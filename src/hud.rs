@@ -11,6 +11,7 @@ use overburden::game::{Act, EMPTY, Held, KIT, Mine, Noise, TOOLS};
 use overburden::items::Item;
 use overburden::lift::{TALL, Trip};
 use overburden::node::{self, Node};
+use overburden::setup::{Fixture, Passed};
 use overburden::world::HEIGHT;
 
 use crate::feeders::{metal, soft};
@@ -95,7 +96,7 @@ enum Near {
 
 impl Near {
     fn of(game: &Mine) -> Option<Self> {
-        if game.base.desk.is_some() || carried(game) {
+        if game.base.has_window() || carried(game) {
             return None;
         }
         if let Some(station) = game.nearby() {
@@ -124,7 +125,7 @@ fn carried(game: &Mine) -> bool {
 /// The node that the player points at or that the robot's tool is at, by its
 /// number.
 fn pointed(game: &Mine) -> Option<usize> {
-    if game.base.desk.is_some() || game.landing() || carried(game) {
+    if game.base.has_window() || game.landing() || carried(game) {
         return None;
     }
     let pos = TilePos::at(game.body.pos + game.aim.offset());
@@ -272,6 +273,10 @@ pub struct Board {
     near: Option<(Near, u32)>,
     /// The node that the player points at, and ticks since then.
     node: Option<(usize, u32)>,
+    /// The same for a loader or a splitter that a click would open.
+    fixture: Option<(Fixture, u32)>,
+    /// What the player did last with how one is set up, and ticks since then.
+    passed: (Passed, u32),
     /// Ticks that the tip about nodes has shown, those about crossings and precise
     /// digging.
     noded: u32,
@@ -328,6 +333,8 @@ impl Board {
             reached: (reached(game), NEWS),
             known: Known::default(),
             node: None,
+            fixture: None,
+            passed: (Passed::Copied, NAMED),
             noded: 0,
             crossed: 0,
             aimed: 0,
@@ -393,6 +400,19 @@ impl Board {
             Some((before, ticks)) if before == node => (node, ticks.saturating_add(1)),
             _ => (node, 0),
         });
+        let fixture = game.fixture().filter(|_| !game.base.has_window());
+        let fixture = fixture.filter(|_| game.held == EMPTY && !carried(game));
+        self.fixture = fixture.map(|fixture| match self.fixture {
+            Some((before, ticks)) if before == fixture => (fixture, ticks.saturating_add(1)),
+            _ => (fixture, 0),
+        });
+        self.passed.1 = self.passed.1.saturating_add(1);
+        if let Some(passed) = game.passed {
+            self.passed = (passed, 0);
+        }
+        let opened = game.base.opened();
+        self.known.set_up |= game.base.sorter.is_some() || opened.is_some_and(loader);
+        self.known.passed |= game.base.copied.is_some();
         let rig = |station: &Station| station.machine == Machine::Rig;
         let [all, enough] = NODES;
         let tells = matches!(self.step.0, Some(Step::Node(_)));
@@ -599,19 +619,21 @@ impl Board {
     /// What Use does here.
     fn prompt(&self, panel: &mut Panel<'_>, game: &Mine, view: View) {
         self.drive_keys(panel, game, view);
-        let Some((near, ticks)) = self.near else {
-            return;
-        };
+        let sign = self.near_tag(panel, game, view);
+        self.fixture_tag(panel, game, view, sign);
+    }
+
+    /// What Use does with what is near, and the room that this takes.
+    fn near_tag(&self, panel: &mut Panel<'_>, game: &Mine, view: View) -> Option<[i32; 4]> {
+        let (near, ticks) = self.near?;
         let key = self.goods.key(Act::Use);
         let head = game.body.pos - DVec2::new(0.0, OVERHEAD - 0.4);
         let (at, key, name) = match near {
             Near::Station(station) => {
-                let Some(station) = game.base.stations.get(station) else {
-                    return;
-                };
+                let station = game.base.stations.get(station)?;
                 // The roof is open for a rocket that is leaving.
                 if station.machine == Machine::Pod && game.base.rocket.is_some() {
-                    return;
+                    return None;
                 }
                 let at = sign(station, game.body.pos);
                 (at, key, station.machine.label())
@@ -621,7 +643,55 @@ impl Board {
         };
         let [x, y] = panel.canvas().at(view.to_screen(at));
         let part = ease((ticks + 1) as f32 / PROMPT);
-        panel.prompt(x, y.max(24), key.as_deref(), name, part);
+        Some(panel.prompt(x, y.max(24), key.as_deref(), name, part))
+    }
+
+    /// What a click does with the loader or the splitter that the player points at.
+    /// It goes above the `sign` of a machine that would be in its way.
+    fn fixture_tag(&self, panel: &mut Panel<'_>, game: &Mine, view: View, sign: Option<[i32; 4]>) {
+        let Some((fixture, ticks)) = self.fixture else {
+            return;
+        };
+        let name = match fixture {
+            Fixture::Loader(_) => Machine::Loader.label(),
+            Fixture::Splitter(_) => "Splitter",
+        };
+        let key = self.goods.key(Act::Dig);
+        let key = key.map(|key| {
+            if key == "Mouse 1" {
+                "Click".to_owned()
+            } else {
+                key
+            }
+        });
+        let top = game.place_of(fixture).center() - DVec2::new(0.0, 1.0);
+        let [x, mut y] = panel.canvas().at(view.to_screen(top));
+        y = y.max(24);
+        // Both hang over their place, up to 60 to either side and 20 high.
+        if let Some([left, over, wide, tall]) = sign
+            && (left - 60..left + wide + 60).contains(&x)
+            && (over - 1..over + tall + 21).contains(&y)
+        {
+            y = over - 1;
+        }
+        let part = ease((ticks + 1) as f32 / PROMPT);
+        panel.prompt(x, y, key.as_deref(), name, part);
+    }
+
+    /// What the player just did with how one is set up.
+    fn passed(&self, game: &Mine) -> Option<String> {
+        let (passed, ticks) = self.passed;
+        if ticks >= NAMED {
+            return None;
+        }
+        Some(match (passed, self.goods.key(Act::Paste)) {
+            (Passed::Pasted, _) => "Pasted".to_owned(),
+            (Passed::Copied, Some(key)) if game.base.stamps => {
+                format!("Copied. Place one like it, or press {key} on another.")
+            }
+            (Passed::Copied, Some(key)) => format!("Copied. Press {key} on another."),
+            (Passed::Copied, None) => "Copied".to_owned(),
+        })
     }
 
     /// The keys that drive the car, beside it. The one for a way that it can't
@@ -914,7 +984,8 @@ impl Board {
         if !self.windows.is_open() {
             touch.claims.push([x, y, wide, 44]);
         }
-        let calm = self.full == 0 && !game.low && !self.windows.is_open();
+        let passed = self.passed(game);
+        let calm = passed.is_none() && self.full == 0 && !game.low && !self.windows.is_open();
         let mut at = (x + 9) as f32;
         for (i, place) in self.places.iter().enumerate() {
             if i == TOOLS {
@@ -988,8 +1059,11 @@ impl Board {
             panel.warning(width / 2, y - 30, text);
         } else if !open {
             // The name of what it just took is in the way of a tip.
-            let named = self.held.1 < NAMED;
+            let named = self.held.1 < NAMED || passed.is_some();
             let tips = self.goods.options.tips && !named;
+            if let Some(text) = &passed {
+                panel.tag(x + wide / 2, y - 19, text);
+            }
             let (text, color) = match trouble(game) {
                 Some(text) => (Some(text.to_owned()), GOLD),
                 None if self.joins > STOPS => {
@@ -1030,7 +1104,14 @@ impl Board {
         let once = matches!(
             self.step.0,
             Some(
-                Step::Node(_) | Step::Blast | Step::Lay | Step::Load | Step::Split | Step::Precise
+                Step::Node(_)
+                    | Step::Blast
+                    | Step::Lay
+                    | Step::Load
+                    | Step::Split
+                    | Step::Precise
+                    | Step::SetUp
+                    | Step::Pass
             )
         );
         let deep = self.moved < LEARNT && game.depth() > 5 && !rides && !once;

@@ -22,6 +22,8 @@ Overburden is a 2D mining game for Linux in the spirit of Terraria. A robot land
 * **Building**: Click dirt, stone, bricks or ore in your hold and place it as blocks. Machines stand on their edges, so you can dig out the middle and feed them from below.
 * **Conveyors**: Set which way it runs, draw a line from either end, and it carries things up, down and sideways without any power. Draw straight over another line to cross it, and the two don't mix. Whatever it ends at takes what it can use, and an auto drill drops its ore on a conveyor that leads away.
 * **Loaders and splitters**: Loaders lift things between conveyors, machines and storage, so one line of coal can feed a row of furnaces. A splitter shares a conveyor out over several, or joins several into one.
+* **Sorting**: Each side of a splitter can go first, take turns or only take what is left over, and can be kept for the items you name. Lights on the splitter show how it is set.
+* **Copied settings**: Copy how one loader or splitter is set up, place more like it, or paste it onto those that stand already.
 * **Charging posts**: Burn coal underground to charge the battery far from the pod.
 * **Blasting charges**: Place one, light it and get away. It breaks everything within a few tiles.
 * **Hold**: Everything you dig up has a weight, and what doesn't fit stays on the ground. Dump your dirt to make room.
@@ -74,6 +76,7 @@ An installed game starts with `overburden`.
 | Mouse | Aim |
 | W, S in an elevator | Drive it up or down. It stops where you let go |
 | Left button | Dig, or place what is in hand. Hold it to draw a line of blocks or conveyors. The pickaxe takes them up again |
+| Left button with an empty hand | Open the loader or splitter under the pointer |
 | Left button on the hold or the toolbar | Take that in hand |
 | Right button or F | Place a torch, or take up conveyors and loaders with one of those in hand |
 | 1, 2, 3 or the wheel | Take the pickaxe, your best mining tool or torches |
@@ -82,7 +85,9 @@ An installed game starts with `overburden`.
 | The key of what is in hand | Put it away. With an empty hand nothing gets dug or placed |
 | E | Open the pod or a machine, then the orange button. In a shaft, call the elevator |
 | Ctrl | Switch between smart digging and precise digging, which takes only the block under the pointer |
-| R | The blue button in a window. Outside, turn around the line of conveyors you point at, or turn a loader or what is in hand. While you draw a line, turn a corner |
+| R | The blue button in a window. Outside, turn around the line of conveyors you point at, or turn a loader, a splitter's settings or what is in hand. While you draw a line, turn a corner |
+| C | Copy how the loader or splitter under the pointer is set up, and take one like it in hand if you have any |
+| V | Paste that onto the loader or splitter under the pointer. Hold it to go over many |
 | Tab | The pod's next page |
 | X | Dump all the dirt you carry |
 | -, = | Zoom |

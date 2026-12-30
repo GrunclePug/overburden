@@ -165,8 +165,10 @@ fn a_world_from_before_the_winches_loads() {
         ("(\"charges\", []),", ""),
         ("(\"studied\", []),", ""),
         (", lift: None, way: Right)", ")"),
+        (", sorter: None", ""),
         (
-            ", riding: None, keeps: {}, belts: [], way: Right, block: None, precise: false)",
+            ", riding: None, keeps: {}, belts: [], way: Right, block: None, precise: false, \
+             copied: None, stamps: false)",
             ")",
         ),
     ] {
