@@ -60,8 +60,8 @@ pub enum Gift {
     Haste(u32),
     /// Half as much again from the same ore.
     Clean,
-    /// How far auto drills reach, and what they dig with.
-    Rigs { reach: f64, power: f64, tier: u32 },
+    /// What auto drills dig with.
+    Rigs { power: f64, tier: u32 },
 }
 
 #[derive(Debug, Deserialize)]
@@ -212,8 +212,6 @@ pub struct Perks {
     pub clean: bool,
     /// What auto drills dig with.
     pub rig: Tool,
-    /// How far they reach, in tiles.
-    pub reach: f64,
 }
 
 impl Default for Perks {
@@ -230,11 +228,10 @@ impl Default for Perks {
             haste: 1,
             clean: false,
             rig: Tool {
-                power: 1.5,
+                power: 0.55,
                 tier: 1,
                 weak: 0.0,
             },
-            reach: 10.0,
         }
     }
 }
@@ -252,10 +249,7 @@ impl Perks {
             }
             Gift::Haste(times) => self.haste = times,
             Gift::Clean => self.clean = true,
-            Gift::Rigs { reach, power, tier } => {
-                self.reach = reach;
-                (self.rig.power, self.rig.tier) = (power, tier);
-            }
+            Gift::Rigs { power, tier } => (self.rig.power, self.rig.tier) = (power, tier),
         }
     }
 }

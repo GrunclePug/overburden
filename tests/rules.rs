@@ -164,7 +164,7 @@ fn a_world_from_before_the_winches_loads() {
         ("version: 5", "version: 3"),
         ("(\"charges\", []),", ""),
         ("(\"studied\", []),", ""),
-        (", lift: None, goal: None)", ")"),
+        (", lift: None)", ")"),
         (", riding: None)", ")"),
     ] {
         assert!(text.contains(new), "{new}");

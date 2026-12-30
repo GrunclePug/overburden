@@ -11,6 +11,7 @@ mod grass;
 pub mod items;
 pub mod lift;
 pub mod map;
+pub mod node;
 pub mod research;
 pub mod rig;
 pub mod world;

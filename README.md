@@ -16,7 +16,7 @@ Overburden is a 2D mining game for Linux in the spirit of Terraria. A robot land
 * **Tools**: Start with a pickaxe and build a drill and a laser from what you smelt. Hard rock needs a better tool.
 * **Elevators**: Build a winch over a shaft you dug and ride its car up and down. Open the winch and put in bars to make it go deeper.
 * **Research**: Build a research station and pick your way down a tree with four branches: robot, power, machines and processing. Each row takes money, things you made and pieces of a deeper layer.
-* **Auto drills**: Put coal in one and it digs up all the ore around it while you do something else.
+* **Nodes and auto drills**: The richest veins grow around a node, which never runs out. Put an auto drill on it with some coal, and it brings up ore while you do something else.
 * **Charging posts**: Burn coal underground to charge the battery far from the pod.
 * **Blasting charges**: Place one, light it and get away. It breaks everything within a few tiles.
 * **Hold**: Everything you dig up has a weight, and what doesn't fit stays on the ground. Dump your dirt to make room.
@@ -130,7 +130,7 @@ make build      # release build
 make clean      # remove build output
 ```
 
-The rules are in `src/game.rs` and `src/world.rs`, the picture is in `src/scene.rs`, the pod and the machines are in `src/base.rs`, `src/camp.rs`, `src/lift.rs` and `src/rig.rs`, research is in `src/research.rs`, and the interface is in `src/hud.rs`, `src/windows.rs`, `src/tree.rs`, `src/menu.rs` and `src/panel.rs`. Tiles, layers, items, art and the font are RON files in `assets/`.
+The rules are in `src/game.rs` and `src/world.rs`, the picture is in `src/scene.rs`, the pod and the machines are in `src/base.rs`, `src/camp.rs`, `src/lift.rs`, `src/rig.rs` and `src/node.rs`, research is in `src/research.rs`, and the interface is in `src/hud.rs`, `src/windows.rs`, `src/tree.rs`, `src/menu.rs` and `src/panel.rs`. Tiles, layers, items, art and the font are RON files in `assets/`.
 
 ### With a local Oxel
 

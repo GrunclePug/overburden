@@ -44,7 +44,7 @@ pub enum Machine {
     Winch,
     /// It finds things out. See [`crate::research`].
     Lab,
-    /// It digs up the ore around it. See [`crate::rig`].
+    /// It brings up ore from a node. See [`crate::rig`].
     Rig,
     /// It burns coal to charge the robot.
     Post,
@@ -86,19 +86,16 @@ pub struct Station {
     /// What is in it. A furnace has the slots [`IN`], [`FUEL`] and [`OUT`], and
     /// a winch one for everything that its next length takes. An auto drill and
     /// a charging post keep coal in [`crate::rig::TANK`], and the drill what it
-    /// digs up in the others.
+    /// brings up in [`crate::rig::STASH`].
     pub store: Container,
     /// Ticks of heat left from the coal that burns now.
     pub heat: u32,
-    /// Ticks of work done on the batch in the furnace. In an auto drill and a
-    /// charging post it isn't 0 while they work.
+    /// Ticks of work done on the batch in the furnace or the piece that an auto
+    /// drill is at. In a charging post it isn't 0 while it works.
     pub done: u32,
     /// The car of a winch.
     #[serde(default)]
     pub lift: Option<Lift>,
-    /// The tile that an auto drill digs at.
-    #[serde(default)]
-    pub goal: Option<TilePos>,
 }
 
 impl Station {
@@ -126,7 +123,6 @@ impl Station {
             heat: 0,
             done: 0,
             lift: None,
-            goal: None,
         }
     }
 
@@ -176,7 +172,7 @@ impl Station {
     pub fn works(&self) -> bool {
         match self.machine {
             Machine::Furnace => self.heat > 0 && self.done > 0,
-            Machine::Rig => self.goal.is_some() && self.done > 0,
+            Machine::Rig => self.heat > 0 && self.done > 0,
             Machine::Post => self.done > 0,
             Machine::Pod | Machine::Winch | Machine::Lab => false,
         }

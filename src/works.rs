@@ -561,7 +561,7 @@ impl Works {
     /// blinking to call for coal or room.
     fn signals(&self, look: &Look) -> bool {
         match look.bore {
-            Bore::Digging | Bore::Done => true,
+            Bore::Digging | Bore::Hard => true,
             Bore::Cold => self.tick % 40 < 22,
             Bore::Full => self.tick % 72 < 44,
         }
@@ -858,8 +858,8 @@ fn blinks(charge: &Charge) -> bool {
 impl Look {
     fn new(station: &Station, placed: bool) -> Self {
         // One in a world that was just loaded may be at work already.
-        let goal = station.goal.filter(|_| !placed);
-        let tip = goal.map_or(DVec2::ZERO, |goal| bite(station, goal));
+        let works = station.machine == Machine::Rig && station.works();
+        let tip = if works && !placed { BITE } else { DVec2::ZERO };
         Self {
             at: station.at,
             power: if station.works() && !placed { 1.0 } else { 0.0 },
@@ -884,7 +884,7 @@ impl Look {
         let [r, g, b, _] = match self.bore {
             Bore::Digging => srgb_rgb(0x8f, 0xff, 0x55),
             Bore::Cold => srgb_rgb(0xff, 0x4a, 0x38),
-            Bore::Full | Bore::Done => srgb_rgb(0xff, 0xc8, 0x32),
+            Bore::Full | Bore::Hard => srgb_rgb(0xff, 0xc8, 0x32),
         };
         [r, g, b]
     }
@@ -925,19 +925,8 @@ impl Look {
     fn drill(&mut self, game: &Mine, station: &Station, beat: Option<u64>, smoke: &mut Smoke) {
         let works = station.works();
         self.runs(works);
-        self.bore = match station.goal {
-            Some(_) if works => Bore::Digging,
-            // Cheap, for it needn't look for ore.
-            Some(_) => game.bore(station),
-            // It just looked around and found nothing.
-            None if station.done > 0 => Bore::Done,
-            None => self.bore,
-        };
-        if self.bore == Bore::Done {
-            self.rod.reach(None);
-        } else if let Some(goal) = station.goal {
-            self.rod.reach(Some(bite(station, goal)));
-        }
+        self.bore = game.bore(station);
+        self.rod.reach((self.bore != Bore::Hard).then_some(BITE));
         let Some(beat) = beat.filter(|_| works) else {
             return;
         };
@@ -979,13 +968,9 @@ impl Look {
     }
 }
 
-/// Where the tip of an auto drill's rod goes to dig at a tile, from the
-/// machine's foot: into its near side.
-fn bite(station: &Station, goal: TilePos) -> DVec2 {
-    let to = goal.center() - station.foot();
-    let bend = DVec2::new(0.0, 1.0);
-    to - (to - bend).normalize_or_zero() * 0.45
-}
+/// How far into a node the tip of an auto drill's rod goes, from the machine's
+/// foot.
+const BITE: DVec2 = DVec2::new(0.0, 0.8);
 
 #[cfg(test)]
 mod tests {

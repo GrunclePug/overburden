@@ -138,6 +138,9 @@ impl Mine {
         if machine == Machine::Winch {
             return self.winch_site();
         }
+        if machine == Machine::Rig {
+            return self.rig_site();
+        }
         let [w, h] = machine.size();
         let aim = TilePos::at(self.body.pos + self.aim.offset());
         let mut at = aim.offset(-(w / 2), 1 - h);
@@ -539,10 +542,10 @@ impl Mine {
     }
 
     /// Everything that goes on by itself: machines, the charger and rockets.
-    pub(crate) fn run_base(&mut self, tick: u64) {
+    pub(crate) fn run_base(&mut self) {
         for index in 0..self.base.stations.len() {
             if self.base.stations[index].machine == Machine::Rig {
-                self.run_rig(index, tick);
+                self.run_rig(index);
             }
         }
         let mut made = Vec::new();

@@ -140,7 +140,6 @@ impl Station {
             heat: 0,
             done: 0,
             lift: Some(Lift::default()),
-            goal: None,
         }
     }
 

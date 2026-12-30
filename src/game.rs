@@ -22,6 +22,7 @@ use crate::blast::Charge;
 use crate::grass::Grass;
 use crate::items::{self, Items, Length, Plan, Recipe};
 use crate::map::Seen;
+use crate::node::Node;
 use crate::research::{self, Perks, Topic};
 use crate::world::{self, SURFACE, Stratum, WIDTH};
 
@@ -305,6 +306,8 @@ pub struct Mine {
     pub perks: Perks,
     /// The ground.
     pub grid: Grid,
+    /// Where ore never runs out. Only the seed says where, so saves don't.
+    pub nodes: Vec<Node>,
     /// Tiles that are cut but not broken yet.
     pub digs: Digs,
     /// The robot.
@@ -346,6 +349,7 @@ pub struct Mine {
     /// What happened in the last tick.
     pub events: Vec<Event>,
     torch: Kind,
+    pub(crate) node: Kind,
     dirt: ItemId,
     pub(crate) charge: ItemId,
     pub(crate) grass: Grass,
@@ -619,7 +623,7 @@ impl Game for Mine {
 
     fn new(sim: &mut Sim, _: &oxel_chunks::View<'_, ()>) -> anyhow::Result<Self> {
         let tiles = world::tiles()?;
-        let grid = world::generate(&tiles, sim.seed())?;
+        let (grid, nodes) = world::generate(&tiles, sim.seed())?;
         let strata = world::strata(&tiles)?;
         let noise = oxel_tiles::Noise::new(sim.seed());
         let x = i32::from(WIDTH) / 2;
@@ -631,6 +635,7 @@ impl Game for Mine {
         let topics = research::topics(&items, &recipes, &plans)?;
         let mut game = Self {
             torch: world::kind(&tiles, "torch")?,
+            node: world::kind(&tiles, "node")?,
             grass: Grass::new(&tiles)?,
             dirt: items::item(&items, "dirt")?,
             charge: items::item(&items, "charge")?,
@@ -646,6 +651,7 @@ impl Game for Mine {
             strata,
             noise,
             grid,
+            nodes,
             tiles,
             digs: Digs::default(),
             body: Body::standing(feet, SIZE),
@@ -728,7 +734,7 @@ impl Game for Mine {
             self.dump_dirt();
         }
         self.desk(input);
-        self.run_base(sim.tick.0);
+        self.run_base();
         self.run_charges(sim.tick.0);
         self.collect();
         self.grass.grow(&mut self.grid, &self.tiles, &mut sim.rng);
@@ -837,6 +843,7 @@ impl Game for Mine {
             run.cell.back = now(run.cell.back)?;
         }
         game.grid.apply(&game.tiles, &edits)?;
+        game.check_nodes();
         game.digs = state.get("digs")?;
         game.body = state.get("body")?;
         game.stride = state.get("stride")?;
@@ -866,6 +873,7 @@ impl Game for Mine {
             game.refit(station);
         }
         game.base.stations = stations;
+        game.gather_rigs();
         let names: Vec<String> = state.get("studied")?;
         let known = |topic: &Topic| names.contains(&topic.name);
         game.studied = game.topics.iter().map(known).collect();

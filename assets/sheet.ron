@@ -2803,6 +2803,7 @@ Sheet(
         "stone": Ground(shades: ["737987", "868d9c", "9ba3b2"], edge: "3f434f"),
         "deepstone": Ground(shades: ["46567a", "53658c", "64789f"], edge: "252f47"),
         "granite": Ground(shades: ["6d3f50", "834d5f", "9a5e70"], edge: "2c1720"),
+        "node": Ground(shades: ["2a2733", "36323f", "45404f"], edge: "15121a"),
         "coal": Ground(
             shades: ["737987", "868d9c", "9ba3b2"], edge: "3f434f",
             lumps: ["15161c", "23252e", "3c404d"],

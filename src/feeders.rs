@@ -4,6 +4,7 @@ use oxel_2d::{Art, ArtError, SpriteId};
 use oxel_core::libm;
 use oxel_inventory::ItemId;
 use oxel_inventory::container::Stack;
+use oxel_tiles::glam::DVec2;
 use oxel_tiles::{Kind, Shape, TilePos};
 
 use overburden::base::{BURN, Machine, Order, Station};
@@ -36,6 +37,14 @@ const SKY: u32 = 0x5f9ae0;
 const FINE: u32 = 0x9dff8a;
 /// What flows from a post.
 const CURRENT: u32 = 0x6cecff;
+
+/// How far the picture shows, in tiles.
+const REACH: f64 = 8.0;
+
+/// The tile below the middle of an auto drill.
+fn mouth(station: &Station) -> DVec2 {
+    station.foot() + DVec2::new(0.0, 0.5)
+}
 
 /// What a tile is in the picture of the ground.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -109,7 +118,7 @@ fn mood(state: Bore) -> (&'static str, u32) {
         Bore::Digging => ("Digging", FIRE),
         Bore::Cold => ("Needs coal", RED),
         Bore::Full => ("Full, empty it", RED),
-        Bore::Done => ("Nothing left here", GOLD),
+        Bore::Hard => ("Too hard for it", RED),
     }
 }
 
@@ -173,15 +182,12 @@ impl Feeders {
         let left = x + EDGE + PICTURE + EDGE;
         let end = x + w - EDGE;
         let (text, color) = mood(state);
-        let goal = station.goal.filter(|_| state == Bore::Digging);
-        let cut = goal.map(|goal| {
-            let mut cuts = game.digs.iter(&game.grid, &game.tiles);
-            cuts.find(|cut| cut.0 == goal).map_or(0.0, |cut| cut.1)
-        });
+        let digs = game.yields(station).filter(|_| state == Bore::Digging);
+        let cut = digs.map(|(_, ticks)| f64::from(station.done) / f64::from(ticks));
         let line = [left, y + TOP, end - left, SCREEN];
         screen(panel, line, (text, color), cut.map(|cut| cut as f32), age);
-        if let Some(name) = goal.and_then(|goal| ore(game, goal)) {
-            panel.text_to(end - 6, y + TOP + 3, name, CREAM);
+        if let Some((item, _)) = digs {
+            panel.text_to(end - 6, y + TOP + 3, label(game, item), CREAM);
         }
 
         let top = y + TOP + SCREEN + 5;
@@ -217,13 +223,6 @@ impl Feeders {
             let what = slot.stack.as_ref().map(|stack| (stack.item, stack.count));
             bin(panel, sight, touch, place, (what, slot.most), lines);
         }
-        self.left(
-            panel,
-            sight,
-            touch,
-            [x + EDGE + 1, y + TOP + PICTURE + 10],
-            state,
-        );
 
         let order = game
             .hold
@@ -240,41 +239,6 @@ impl Feeders {
         let order = order.then_some(Order::TakeAll);
         let text = ("Take it all", goods.key(Act::Other), None);
         Windows::button(panel, touch, rect, Half::Right, text, order);
-    }
-
-    /// What is still in the ground, in a line below the picture of it.
-    fn left(
-        &self,
-        panel: &mut Panel<'_>,
-        sight: Sight<'_>,
-        touch: &mut Touch,
-        [x, y]: [i32; 2],
-        state: Bore,
-    ) {
-        let Sight {
-            goods,
-            game,
-            station,
-            ..
-        } = sight;
-        if state == Bore::Done {
-            let text = "Pack it up and move it to more ore";
-            panel.text(x, y, text, CREAM);
-            return;
-        }
-        let text = "Still in reach";
-        panel.text(x, y, text, DIM);
-        let mut at = x + panel.canvas().width(text) + 10;
-        for (item, count) in game.ores_near(station) {
-            let number = goods.number(count);
-            let wide = 19 + panel.canvas().width(&number);
-            panel.sprite(goods.icon(item), at, y - 4);
-            panel.text(at + 19, y, &number, CREAM);
-            if touch.hand.over([at, y - 4, wide, 17]) {
-                touch.hint = Some((label(game, item).to_owned(), false));
-            }
-            at += wide + 10;
-        }
     }
 
     /// The ground that an auto drill reaches, with the ore that is in it.
@@ -294,10 +258,10 @@ impl Feeders {
         } = sight;
         let window = [x, y, PICTURE, PICTURE];
         panel.well(x, y, PICTURE, PICTURE, TUNNEL);
-        let reach = game.perks.reach;
+        let reach = REACH;
         let each = (PICTURE / (2 * reach.ceil() as i32 + 1)).max(2);
         let (cx, cy) = (x + PICTURE / 2, y + PICTURE / 2);
-        let middle = TilePos::at(station.mouth());
+        let middle = TilePos::at(mouth(station));
         let far = PICTURE / 2 / each + 1;
         // Where a tile so far from the middle is.
         let place = |tx: i32, ty: i32| [cx + tx * each - each / 2, cy + ty * each - each / 2];
@@ -344,11 +308,6 @@ impl Feeders {
             (reach + 0.5) * f64::from(each),
             (state, age),
         );
-        if let Some(goal) = station.goal.filter(|_| state != Bore::Done) {
-            let [left, top] = place(goal.x - middle.x, goal.y - middle.y);
-            let live = state == Bore::Digging;
-            aim(panel, [cx, cy], [left, top, each], live, age);
-        }
         // It stands on the ground above the middle.
         let foot = cy - each / 2;
         panel.sprite(self.rig, cx - 8, foot - 15);
@@ -471,15 +430,13 @@ fn told(game: &Mine, station: &Station, pos: TilePos) -> Option<(String, bool)> 
         return None;
     };
     let name = ore(game, pos)?;
-    Some(
-        if pos.center().distance(station.mouth()) > game.perks.reach {
-            (format!("{name}, too far away"), true)
-        } else if !soft {
-            (format!("{name}, out of its reach"), true)
-        } else {
-            (name.to_owned(), false)
-        },
-    )
+    Some(if pos.center().distance(mouth(station)) > REACH {
+        (format!("{name}, too far away"), true)
+    } else if !soft {
+        (format!("{name}, out of its reach"), true)
+    } else {
+        (name.to_owned(), false)
+    })
 }
 
 /// A tile of ore. `same` is whether the vein goes on above, to the left, below
@@ -498,35 +455,6 @@ fn vein(panel: &mut Panel<'_>, [x, y, w, h]: [i32; 4], color: u32, same: [bool; 
     }
     if !above {
         panel.veil(x, y, w, 1, WHITE, 0.45);
-    }
-}
-
-/// The tile that an auto drill digs at, and the way there from its mouth.
-fn aim(panel: &mut Panel<'_>, [cx, cy]: [i32; 2], [x, y, each]: [i32; 3], live: bool, age: u32) {
-    let (color, light) = if live {
-        (0xfff3b0, 0.9)
-    } else {
-        (0xb9b2c2, 0.5)
-    };
-    let to = [x + each / 2, y + each / 2];
-    let steps = (to[0] - cx).abs().max((to[1] - cy).abs());
-    let turn = if live { age as i32 / 3 } else { 0 };
-    for i in (0..steps).filter(|i| (i - turn).rem_euclid(4) < 2) {
-        let at = |from: i32, to: i32| from + ((to - from) * i + steps / 2).div_euclid(steps);
-        panel.veil(at(cx, to[0]), at(cy, to[1]), 1, 1, color, light);
-    }
-    // Four corners that close in on it.
-    let out = if live {
-        1 + i32::from(age % 30 < 15)
-    } else {
-        1
-    };
-    let (left, top, side) = (x - out, y - out, each + 2 * out);
-    for (at, down) in [(0, 0), (side - 1, 0), (0, side - 1), (side - 1, side - 1)] {
-        let (px, py) = (left + at, top + down);
-        let (dx, dy) = (if at == 0 { 0 } else { -1 }, if down == 0 { 0 } else { -1 });
-        panel.veil(px + dx, py, 2, 1, color, light);
-        panel.veil(px, py + dy, 1, 2, color, light);
     }
 }
 
@@ -690,7 +618,6 @@ fn cable(panel: &mut Panel<'_>, [from, to, y]: [i32; 3], live: bool, age: u32) {
 mod tests {
     use super::*;
     use oxel_core::{InputFrame, SimRunner};
-    use oxel_tiles::glam::DVec2;
 
     /// A game with a machine and two pieces of coal in it, right by the robot.
     fn game(machine: Machine) -> SimRunner<Mine> {
@@ -698,16 +625,14 @@ mod tests {
         let game = &mut runner.game;
         game.base.landing = 0;
         game.power = 0.1;
-        let at = game.base.stations[0].at.offset(20, 0);
+        // One on copper.
+        let copper = game.tiles.find("copper");
+        let node = game.nodes.iter().find(|node| Some(node.ore) == copper);
+        let at = node.unwrap().seat();
         let mut station = Station::new(machine, at, &game.items, &game.recipes);
         let coal = Stack::new(game.items.find("coal").unwrap(), 2);
         station.store.put(&game.items, coal).unwrap();
         game.body.pos = station.middle() + DVec2::new(-2.0, 0.0);
-        let copper = game.tiles.find("copper").unwrap();
-        for y in 0..4 {
-            game.grid
-                .set_front(TilePos::at(station.mouth()).offset(-3, y), copper);
-        }
         game.base.stations.push(station);
         runner
     }
@@ -724,20 +649,5 @@ mod tests {
                 assert_eq!(lasts(station), before - tick, "{machine:?}");
             }
         }
-    }
-
-    #[test]
-    fn the_picture_tells_what_is_in_reach() {
-        let runner = game(Machine::Rig);
-        let game = &runner.game;
-        let station = &game.base.stations[1];
-        let mouth = TilePos::at(station.mouth());
-        let copper = told(game, station, mouth.offset(-3, 1));
-        assert_eq!(copper, Some(("Copper ore".to_owned(), false)));
-        assert_eq!(told(game, station, mouth.offset(1, 0)), None);
-        let found: u64 = game.ores_near(station).iter().map(|ore| ore.1).sum();
-        let around = (-12..=12).flat_map(|y| (-12..=12).map(move |x| mouth.offset(x, y)));
-        let told = around.filter(|&pos| told(game, station, pos).is_some_and(|told| !told.1));
-        assert_eq!(told.count() as u64, found);
     }
 }

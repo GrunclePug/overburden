@@ -1,16 +1,17 @@
 //! What the research station finds out, and what comes of it.
 
 use overburden::base::{LANDING, Machine, Order, Page, Station};
-use overburden::blast::FUSE;
+use overburden::blast::{Charge, FUSE};
 use overburden::game::{Act, KIT, Mine, Noise};
 use overburden::items::Product;
+use overburden::node::Node;
 use overburden::research::{Branch, Gift, Standing};
-use overburden::rig::{Bore, TANK};
+use overburden::rig::{Bore, STASH, TANK};
 use oxel_core::{Command, InputScript, SimRunner};
 use oxel_inventory::ItemId;
 use oxel_inventory::container::Stack;
 use oxel_tiles::glam::DVec2;
-use oxel_tiles::{Body, Kind, TilePos};
+use oxel_tiles::{Aim, Body, Kind, TilePos};
 
 type Runner = SimRunner<Mine>;
 
@@ -261,7 +262,6 @@ fn a_world_from_before_the_research_loads() {
         ("version: 5", "version: 4"),
         ("(\"charges\", []),", ""),
         ("(\"studied\", []),", ""),
-        (", goal: None)", ")"),
         (
             ", \"steel\", \"lens\", \"charge\", \"furnace\", \"winch\", \"lab\", \"rig\", \"post\"",
             ", \"furnace\", \"winch\"",
@@ -353,89 +353,199 @@ fn iron_comes_out_as_bars_even_where_bars_go_in() {
     );
 }
 
-#[test]
-fn an_auto_drill_digs_up_the_ore_around_it() {
-    let mut runner = at_a(Machine::Rig, 60);
+/// Puts the robot on top of a node of an ore, in a cave of its own.
+fn at_a_node(ore: &str) -> (Runner, Node) {
+    let mut runner = Runner::new(7).unwrap();
+    play(&mut runner, u64::from(LANDING), "[]");
     let game = &mut runner.game;
-    let mouth = TilePos::at(game.base.stations[1].mouth());
-    // A little field of its own: rock all around, and some ore in it.
-    let [stone, copper, coal, crystal] =
-        ["stone", "copper", "coal", "crystal"].map(|name| game.tiles.find(name).unwrap());
-    for x in -18..19 {
-        for y in 1..19 {
-            game.grid.set_front(mouth.offset(x, y), stone);
+    let kind = game.tiles.find(ore).unwrap();
+    let node = *game.nodes.iter().find(|node| node.ore == kind).unwrap();
+    for x in -8..11 {
+        for y in -9..0 {
+            game.grid.set_front(node.at.offset(x, y), Kind::AIR);
         }
-        for y in -30..-11 {
-            game.grid.set_front(mouth.offset(x, y), stone);
+        for y in 0..2 {
+            let pos = node.at.offset(x, y);
+            if !node.covers(pos) {
+                game.grid.set_front(pos, kind);
+            }
         }
     }
-    let near = [(0, 3), (4, 5), (-6, 2)];
-    for (x, y) in near {
-        game.grid.set_front(mouth.offset(x, y), copper);
-    }
-    game.grid.set_front(mouth.offset(1, 6), coal);
-    game.grid.set_front(mouth.offset(0, 9), crystal);
-    game.grid.set_front(mouth.offset(0, 14), copper);
-    let bore = |runner: &Runner| runner.game.bore(&runner.game.base.stations[1]);
-    let near_it = |runner: &Runner| runner.game.ores_near(&runner.game.base.stations[1]);
-    let (copper_ore, coal_ore) = (item(&runner, "copper"), item(&runner, "coal"));
-    assert_eq!(near_it(&runner), [(coal_ore, 1), (copper_ore, 3)]);
-    assert_eq!(bore(&runner), Bore::Cold);
-    play(&mut runner, 60, "[]");
-    assert_eq!(near_it(&runner).len(), 2, "it needs coal");
-    give(&mut runner, "coal", 2);
-    give(&mut runner, "stone", 2);
-    press(&mut runner, "Use");
-    assert_eq!(press(&mut runner, "Use"), [Noise::Move]);
-    assert_eq!((count(&runner, "coal"), count(&runner, "stone")), (0, 2));
-    assert_eq!(bore(&runner), Bore::Digging);
-    let noises = play(&mut runner, 600, "[]");
-    assert_eq!(noises.iter().filter(|&&n| n == Noise::Break).count(), 4);
-    assert_eq!(
-        bore(&runner),
-        Bore::Done,
-        "crystal is too hard, the rest too far"
-    );
-    let station = &runner.game.base.stations[1];
-    assert_eq!(station.store.get(TANK).unwrap().count, 2, "it found one");
-    assert_eq!(station.store.count(copper_ore), 3);
-    assert!(!station.works());
-    // It takes what it dug up, not the coal.
-    assert_eq!(press(&mut runner, "Other"), [Noise::Move]);
-    assert_eq!((count(&runner, "copper"), count(&runner, "coal")), (3, 0));
+    let feet = DVec2::new(f64::from(node.at.x) - 1.5, f64::from(node.at.y) - 0.01);
+    game.body = Body::standing(feet, DVec2::new(1.25, 2.4));
+    play(&mut runner, 10, "[]");
+    (runner, node)
+}
 
-    know(&mut runner, "overdrive");
-    let crystals = item(&runner, "crystal");
-    assert_eq!(near_it(&runner), [(copper_ore, 1), (crystals, 1)]);
-    play(&mut runner, 400, "[]");
-    assert_eq!(runner.game.base.stations[1].store.count(crystals), 1);
-    assert_eq!(bore(&runner), Bore::Done);
-    assert_eq!(ask(&mut runner, Order::PackUp), [Noise::Build]);
-    let back = ["rig", "crystal", "copper"].map(|name| count(&runner, name));
-    assert_eq!(back, [1, 1, 4]);
+/// Aims at a point and places the auto drill in the hold.
+fn place_a_rig(runner: &mut Runner, to: DVec2) -> Vec<Noise> {
+    let game = &mut runner.game;
+    let bar = game.bar();
+    let rig = (KIT.iter()).position(|(name, _)| *name == "Auto drill");
+    assert!(rig.is_some_and(|rig| bar.contains(&rig)), "it is at hand");
+    game.held = rig.unwrap();
+    game.aim = Aim::from_offset(to - game.body.pos);
+    press(runner, "Dig")
 }
 
 #[test]
-fn a_full_auto_drill_waits_until_it_is_emptied() {
-    let mut runner = at_a(Machine::Rig, 60);
-    let game = &mut runner.game;
-    let mouth = TilePos::at(game.base.stations[1].mouth());
-    let copper = game.tiles.find("copper").unwrap();
-    game.grid.set_front(mouth.offset(0, 1), copper);
-    let ore = game.items.find("copper").unwrap();
-    let coal = game.items.find("coal").unwrap();
-    let store = &mut game.base.stations[1].store;
-    store.put(&game.items, Stack::new(coal, 5)).unwrap();
-    store.make(&game.items, Stack::new(ore, 240)).unwrap();
-    play(&mut runner, 200, "[]");
+fn an_auto_drill_goes_on_a_node_and_nowhere_else() {
+    let (mut runner, node) = at_a_node("copper");
+    give(&mut runner, "rig", 2);
+    // The ground eight tiles away is no good.
+    let away = node.middle() + DVec2::new(-8.0, -1.0);
+    assert_eq!(place_a_rig(&mut runner, away), [Noise::Refuse]);
+    // Under a roof that is too low it doesn't fit.
+    let stone = runner.game.tiles.find("stone").unwrap();
+    let roof = node.at.offset(1, -4);
+    runner.game.grid.set_front(roof, stone);
+    let near = node.middle() + DVec2::new(1.0, -2.0);
+    let site = (node.seat(), false);
+    assert_eq!(place_a_rig(&mut runner, near), [Noise::Refuse]);
+    assert_eq!(runner.game.site(Machine::Rig), site);
+    runner.game.grid.set_front(roof, Kind::AIR);
+    assert_eq!(place_a_rig(&mut runner, near), [Noise::Build]);
     let station = &runner.game.base.stations[1];
-    assert_eq!(runner.game.bore(station), Bore::Full);
-    assert_eq!(station.store.count(coal), 5, "it burns nothing meanwhile");
-    press(&mut runner, "Use");
+    assert_eq!((station.at, count(&runner, "rig")), (node.seat(), 1));
+    assert_eq!(runner.game.node_under(station), Some(&node));
+    assert_eq!(
+        place_a_rig(&mut runner, near),
+        [Noise::Refuse],
+        "one to a node"
+    );
+    // A node in the middle of the rock doesn't give itself away.
+    let hidden = runner.game.nodes.iter().find(|other| **other != node);
+    let hidden = *hidden.unwrap();
+    assert!(!runner.game.is_bare(&hidden));
+    let feet = hidden.middle() + DVec2::new(0.0, -6.0);
+    runner.game.body = Body::standing(feet, DVec2::new(1.25, 2.4));
+    runner.game.aim = Aim::from_offset(hidden.middle() - runner.game.body.pos);
+    let (at, fits) = runner.game.site(Machine::Rig);
+    assert!(at != hidden.seat() && !fits);
+}
+
+#[test]
+fn nothing_but_an_auto_drill_gets_anything_out_of_a_node() {
+    let (mut runner, node) = at_a_node("coal");
+    runner.game.tools = [true; 3];
+    // It stands right on it.
+    runner.game.body.pos.x = node.middle().x;
+    for tool in 0..3 {
+        runner.game.held = tool;
+        runner.game.aim = Aim::from_offset(node.middle() - runner.game.body.pos);
+        let noises = play(&mut runner, 200, "[(from: 0, to: 199, hold: [Dig])]");
+        assert!(noises.contains(&Noise::TooHard) && !noises.contains(&Noise::Break));
+    }
+    let at = node.at.offset(1, -1);
+    runner.game.charges.push(Charge { at, left: 1 });
+    play(&mut runner, 10, "[]");
+    let whole = node.tiles().all(|pos| runner.game.node_at(pos).is_some());
+    let tile = runner.game.tiles.find("node").unwrap();
+    assert!(whole && node.tiles().all(|pos| front(&runner, pos) == tile));
+}
+
+/// Puts an auto drill on the node and opens it.
+fn drill_at(runner: &mut Runner, node: Node) {
+    let game = &mut runner.game;
+    let station = Station::new(Machine::Rig, node.seat(), &game.items, &game.recipes);
+    game.base.stations.push(station);
+    assert_eq!(press(runner, "Use"), [Noise::Open]);
+}
+
+fn bore(runner: &Runner) -> Bore {
+    runner.game.bore(&runner.game.base.stations[1])
+}
+
+#[test]
+fn an_auto_drill_digs_for_as_long_as_it_has_coal() {
+    let (mut runner, node) = at_a_node("copper");
+    drill_at(&mut runner, node);
+    let copper = item(&runner, "copper");
+    let rig = |runner: &Runner| runner.game.base.stations[1].clone();
+    let ticks = runner.game.yields(&rig(&runner)).unwrap();
+    assert_eq!(ticks, (copper, 284));
+    assert_eq!(bore(&runner), Bore::Cold);
+    play(&mut runner, 600, "[]");
+    assert_eq!(rig(&runner).store.count(copper), 0, "it needs coal");
+    give(&mut runner, "coal", 2);
+    assert_eq!(press(&mut runner, "Use"), [Noise::Move]);
+    assert_eq!(bore(&runner), Bore::Digging);
+    // Two pieces of coal last forty seconds.
+    play(&mut runner, 1200, "[]");
+    assert!(rig(&runner).works());
+    play(&mut runner, 1800, "[]");
+    assert_eq!(rig(&runner).store.count(copper), 8);
+    assert_eq!(bore(&runner), Bore::Cold);
+    assert!(!rig(&runner).works());
+    // It takes what came up, and the node is as good as ever.
     assert_eq!(press(&mut runner, "Other"), [Noise::Move]);
-    assert_eq!(count(&runner, "copper"), 166, "as much as the hold takes");
-    play(&mut runner, 300, "[]");
-    assert_eq!(front(&runner, mouth.offset(0, 1)), Kind::AIR);
+    assert_eq!(count(&runner, "copper"), 8);
+    assert_eq!(ask(&mut runner, Order::PackUp), [Noise::Build]);
+    assert_eq!(count(&runner, "rig"), 1);
+    assert_eq!(runner.game.site(Machine::Rig).0, node.seat());
+}
+
+#[test]
+fn an_auto_drill_on_coal_feeds_itself() {
+    let (mut runner, node) = at_a_node("coal");
+    drill_at(&mut runner, node);
+    play(&mut runner, 600, "[]");
+    assert_eq!(bore(&runner), Bore::Cold, "not without a first piece");
+    give(&mut runner, "coal", 1);
+    press(&mut runner, "Use");
+    play(&mut runner, 240 * 100, "[]");
+    let store = &runner.game.base.stations[1].store;
+    assert_eq!(bore(&runner), Bore::Digging);
+    let (tank, stash) = (store.get(TANK).unwrap(), store.get(STASH).unwrap());
+    // It burnt about 20 of a hundred.
+    assert!(tank.count >= 49 && stash.count >= 28, "{tank:?} {stash:?}");
+    // It rests once there is no room, and burns nothing.
+    play(&mut runner, 240 * 250, "[]");
+    assert_eq!(bore(&runner), Bore::Full);
+    let before = runner.game.base.stations[1].clone();
+    assert_eq!(before.store.get(STASH).unwrap().count, 200);
+    play(&mut runner, 2400, "[]");
+    assert_eq!(runner.game.base.stations[1], before);
+}
+
+#[test]
+fn crystal_nodes_take_better_drills() {
+    let (mut runner, node) = at_a_node("crystal");
+    drill_at(&mut runner, node);
+    give(&mut runner, "coal", 5);
+    press(&mut runner, "Use");
+    assert_eq!(bore(&runner), Bore::Hard);
+    play(&mut runner, 600, "[]");
+    assert_eq!(count(&runner, "coal"), 0);
+    let coal = item(&runner, "coal");
+    let left = runner.game.base.stations[1].store.count(coal);
+    assert_eq!(left, 5, "it burns nothing");
+    know(&mut runner, "overdrive");
+    assert_eq!(bore(&runner), Bore::Digging);
+    play(&mut runner, 720, "[]");
+    let crystal = item(&runner, "crystal");
+    assert_eq!(runner.game.base.stations[1].store.count(crystal), 2);
+}
+
+#[test]
+fn worlds_from_before_the_nodes_get_them_where_nothing_was_dug() {
+    let (mut runner, node) = at_a_node("iron");
+    let all = runner.game.nodes.len();
+    drill_at(&mut runner, node);
+    give(&mut runner, "coal", 3);
+    press(&mut runner, "Use");
+    let same = Runner::load(&runner.save().unwrap()).unwrap();
+    assert_eq!(same.game.nodes.len(), all);
+    assert_eq!(same.game.base.stations.len(), 2);
+    // A tunnel went through here, and the drill just stood on the ground.
+    runner.game.grid.set_front(node.at.offset(2, 1), Kind::AIR);
+    let old = Runner::load(&runner.save().unwrap()).unwrap();
+    assert_eq!(old.game.nodes.len(), all - 1);
+    assert_eq!(front(&old, node.at), node.ore);
+    assert_eq!(old.game.base.stations.len(), 1);
+    let pod = &old.game.base.stations[0].store;
+    let back = ["rig", "coal"].map(|name| pod.count(item(&old, name)));
+    assert_eq!(back, [1, 2], "one piece was burning");
 }
 
 fn front(runner: &Runner, pos: TilePos) -> Kind {

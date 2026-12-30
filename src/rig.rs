@@ -1,29 +1,28 @@
-//! Auto drills, which dig up the ore around them, and charging posts.
+//! Auto drills, which bring up ore from a node for as long as they have coal, and
+//! charging posts.
 
 use oxel_core::TICK_DT;
 use oxel_inventory::ItemId;
 use oxel_inventory::container::{Container, Rule, Slot, Stack};
-use oxel_tiles::glam::DVec2;
-use oxel_tiles::{Dig, Kind, TilePos};
+use oxel_tiles::Kind;
 
 use crate::base::{BURN, Machine, Station};
-use crate::game::{Mine, Noise};
+use crate::game::Mine;
 use crate::items::Items;
 
-/// How many kinds of ore an auto drill keeps, and how much of each.
-const BINS: usize = 4;
-const BIN: u64 = 60;
+/// How many pieces an auto drill keeps.
+const BIN: u64 = 200;
 /// How much coal it and a charging post take.
 const COAL: u64 = 50;
 /// How many ticks a piece of coal lasts an auto drill.
 pub const LASTS: u32 = 20 * 60;
 /// How much faster a charging post burns coal than a furnace.
 pub const HUNGRY: u32 = 3;
-/// How many ticks an auto drill waits before it looks for ore again.
-const PAUSE: u32 = 60;
 
 /// Where the coal goes in an auto drill and a charging post.
 pub const TANK: usize = 0;
+/// Where an auto drill keeps what it brings up.
+pub const STASH: usize = 1;
 
 /// What an auto drill is up to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,26 +33,21 @@ pub enum Bore {
     Cold,
     /// There is no room for what it would dig up next.
     Full,
-    /// It has dug up everything it reaches.
-    Done,
+    /// It isn't good enough for what is below it.
+    Hard,
 }
 
-/// Room for coal, and for what an auto drill digs up.
+/// Room for coal, and for what an auto drill brings up.
 pub(crate) fn bins(machine: Machine, items: &Items) -> Container {
     let coal = items.find("coal").into_iter().collect();
     let mut slots = vec![Slot::new(Rule::Only(coal), Some(COAL))];
     if machine == Machine::Rig {
-        slots.extend((0..BINS).map(|_| Slot::new(Rule::Output, Some(BIN))));
+        slots.push(Slot::new(Rule::Output, Some(BIN)));
     }
     Container::fixed(slots)
 }
 
 impl Station {
-    /// The point that an auto drill reaches out from: the ground below it.
-    pub fn mouth(&self) -> DVec2 {
-        self.foot() + DVec2::new(0.0, 0.5)
-    }
-
     /// Whether there is coal in it, or some still burns.
     fn has_coal(&self) -> bool {
         self.heat > 0 || self.store.get(TANK).is_some()
@@ -71,104 +65,69 @@ impl Station {
 }
 
 impl Mine {
-    /// What an auto drill would dig up here, if it can.
-    fn ore(&self, pos: TilePos) -> Option<ItemId> {
-        let kind = self.grid.get(pos)?.front;
-        let ore = self.strata.iter().any(|layer| layer.ores.contains(&kind));
-        let soft = ore && self.tiles.get(kind).tier <= self.perks.rig.tier;
-        if !soft || self.holds_up(pos) {
-            return None;
-        }
-        self.piece(kind)
+    /// What an auto drill brings up, and how many ticks a piece of it takes. It
+    /// is nothing if the drill isn't good enough.
+    pub fn yields(&self, station: &Station) -> Option<(ItemId, u32)> {
+        let ore = self.node_under(station)?.ore;
+        let tile = self.tiles.get(ore);
+        let speed = self.perks.rig.speed(tile);
+        let ticks = (tile.hardness / speed / TICK_DT).round() as u32;
+        (speed > 0.0).then_some((self.piece(ore)?, ticks.max(1)))
     }
 
-    /// Every piece of ore that an auto drill reaches, with how far it is.
-    fn ores(&self, station: &Station) -> impl Iterator<Item = (f64, TilePos, ItemId)> {
-        let mouth = station.mouth();
-        let (at, reach) = (TilePos::at(mouth), self.perks.reach);
-        let far = reach.ceil() as i32;
-        let around = (-far..=far).flat_map(move |y| (-far..=far).map(move |x| at.offset(x, y)));
-        around.filter_map(move |pos| {
-            let away = pos.center().distance(mouth);
-            let item = (away <= reach).then(|| self.ore(pos))??;
-            Some((away, pos, item))
-        })
-    }
-
-    /// How much of each kind of ore an auto drill still reaches, lowest tier
-    /// first.
-    pub fn ores_near(&self, station: &Station) -> Vec<(ItemId, u64)> {
-        let mut found: Vec<(ItemId, u64)> = Vec::new();
-        for (_, _, item) in self.ores(station) {
-            match found.binary_search_by_key(&item, |ore| ore.0) {
-                Ok(at) => found[at].1 += 1,
-                Err(at) => found.insert(at, (item, 1)),
-            }
-        }
-        found
-    }
-
-    /// The tile that an auto drill digs at, or would.
-    fn goal(&self, station: &Station) -> Option<TilePos> {
-        if let Some(pos) = station.goal.filter(|&pos| self.ore(pos).is_some()) {
-            return Some(pos);
-        }
-        let nearest = self.ores(station).min_by(|a, b| a.0.total_cmp(&b.0));
-        nearest.map(|(_, pos, _)| pos)
-    }
-
-    /// Whether an auto drill has room for what it digs up here.
-    fn stows(&self, station: &Station, pos: TilePos) -> bool {
-        let piece = self.ore(pos).map(|item| Stack::new(item, 1));
-        piece.is_some_and(|piece| station.store.can_make(&self.items, &[piece]))
+    /// Whether an auto drill has room for another piece of this.
+    fn stows(&self, station: &Station, item: ItemId) -> bool {
+        (station.store).can_make(&self.items, &[Stack::new(item, 1)])
     }
 
     /// What an auto drill is up to.
     pub fn bore(&self, station: &Station) -> Bore {
-        match self.goal(station) {
-            None => Bore::Done,
-            Some(pos) if !self.stows(station, pos) => Bore::Full,
+        match self.yields(station) {
+            None => Bore::Hard,
+            Some((item, _)) if !self.stows(station, item) => Bore::Full,
             Some(_) if !station.has_coal() => Bore::Cold,
             Some(_) => Bore::Digging,
         }
     }
 
-    /// Runs the auto drill with this number for a tick.
-    pub(crate) fn run_rig(&mut self, index: usize, tick: u64) {
+    /// Runs the auto drill with this number for a tick. Coal feeds the fire
+    /// first.
+    pub(crate) fn run_rig(&mut self, index: usize) {
         let station = &self.base.stations[index];
-        // Without a goal, `done` counts down to the next look around.
-        if station.goal.is_none() && station.done > 0 {
-            self.base.stations[index].done -= 1;
-            return;
-        }
-        let goal = self.goal(station);
-        let stows = goal.is_some_and(|pos| self.stows(station, pos));
+        let ready = (self.yields(station)).filter(|&(item, _)| self.stows(station, item));
         let station = &mut self.base.stations[index];
-        station.goal = goal;
-        station.done = 0;
-        let Some(pos) = goal else {
-            station.done = PAUSE;
+        let Some((item, ticks)) = ready else {
+            station.done = 0;
             return;
         };
-        if !stows || !station.stoke(LASTS, 1) {
+        if !station.stoke(LASTS, 1) {
             return;
         }
-        station.done = 1;
-        let tool = self.perks.rig;
-        let done = self
-            .digs
-            .dig(&mut self.grid, &self.tiles, pos, tool, TICK_DT, tick);
-        if let Dig::Broke(kind) = done {
-            self.say(Noise::Break, pos.center(), kind);
-            let station = &mut self.base.stations[index];
-            station.goal = None;
-            station.done = 0;
-            if let Some(item) = self.piece(kind) {
-                let store = &mut self.base.stations[index].store;
-                let kept = store.make(&self.items, Stack::new(item, 1));
-                debug_assert!(kept.is_ok(), "there was room for it");
+        station.done += 1;
+        if station.done > ticks {
+            station.done = 1;
+            let kept = station.store.make(&self.items, Stack::new(item, 1));
+            debug_assert!(kept.is_ok(), "there was room for it");
+        }
+    }
+
+    /// Packs up auto drills that stand on no node, as they could in version 5,
+    /// and leaves them in the pod.
+    pub(crate) fn gather_rigs(&mut self) {
+        let stations = std::mem::take(&mut self.base.stations);
+        let (lost, mut stations): (Vec<Station>, Vec<Station>) =
+            stations.into_iter().partition(|station| {
+                station.machine == Machine::Rig && self.node_under(station).is_none()
+            });
+        if let Some(pod) = stations.first_mut() {
+            for station in lost {
+                let kit = self.kit(Machine::Rig).map(|kit| Stack::new(kit, 1));
+                for stack in kit.into_iter().chain(station.store.stacks().copied()) {
+                    pod.store.put_some(&self.items, stack);
+                }
             }
         }
+        self.base.stations = stations;
     }
 
     /// Whether a charging post with coal in it charges the robot. It burns some

@@ -8,6 +8,6 @@
     (makes: Item("lab"), about: "Finds out how to do everything better", coins: 250, takes: [("copper_bar", 8), ("brick", 16)]),
     (makes: Item("charge"), count: 3, about: "Place it, and stand back", takes: [("coal", 9), ("copper_bar", 1)]),
     (makes: Item("post"), about: "Burns coal to charge the robot anywhere", coins: 100, takes: [("copper_bar", 8), ("brick", 10)]),
-    (makes: Item("rig"), about: "Digs up all the ore around it", coins: 300, takes: [("copper_bar", 12), ("brick", 8)]),
+    (makes: Item("rig"), about: "Digs a node for as long as it has coal", coins: 300, takes: [("copper_bar", 12), ("brick", 8)]),
     (makes: Tool("Laser"), about: "Cuts through anything down to granite", coins: 3000, takes: [("iron_bar", 20), ("gold_bar", 5)]),
 ]

@@ -1,8 +1,10 @@
 //! The ground: what it is made of, and how a seed lays it out.
 
 use anyhow::Context as _;
-use oxel_tiles::{Cell, Grid, Kind, Noise, TileSet};
+use oxel_tiles::{Cell, Grid, Kind, Noise, TilePos, TileSet};
 use serde::Deserialize;
+
+use crate::node::Node;
 
 /// The world's width in tiles.
 pub const WIDTH: u16 = 320;
@@ -10,6 +12,16 @@ pub const WIDTH: u16 = 320;
 pub const HEIGHT: u16 = 460;
 /// The row the surface rolls around.
 pub const SURFACE: i32 = 60;
+
+/// How far the vein around a node is rich, in tiles, and by how much.
+const RICH: f64 = 10.0;
+const RICHER: f64 = 0.45;
+/// How far from the middle of a node there are no caves.
+const FIRM: f64 = 4.0;
+/// The least distance between two nodes, in tiles.
+const APART: f64 = 42.0;
+/// How far nodes keep from where layers meet and from the sides of the world.
+const EDGE: i32 = 17;
 
 /// A layer as `layers.ron` writes it.
 #[derive(Debug, Deserialize)]
@@ -27,6 +39,7 @@ struct OreDef {
     tile: String,
     vein: f64,
     cutoff: f64,
+    nodes: usize,
 }
 
 /// A layer with its tiles looked up.
@@ -40,7 +53,15 @@ struct Ore {
     tile: Kind,
     vein: f64,
     cutoff: f64,
+    nodes: usize,
     noise: Noise,
+}
+
+impl Ore {
+    /// How much of it there is somewhere, from 0 to 1.
+    fn rich(&self, x: f64, y: f64) -> f64 {
+        self.noise.layered(x / self.vein, y / self.vein, 2)
+    }
 }
 
 /// A layer of the ground, from the player's side.
@@ -106,6 +127,7 @@ fn layers(tiles: &TileSet, noise: Noise) -> anyhow::Result<Vec<Layer>> {
                     tile: kind(tiles, &ore.tile)?,
                     vein: ore.vein,
                     cutoff: ore.cutoff,
+                    nodes: ore.nodes,
                     noise: noise.fork(id),
                 })
             });
@@ -141,14 +163,60 @@ pub(crate) fn surface(noise: Noise, x: i32) -> i32 {
     SURFACE + ((hills - 0.5) * 22.0).round() as i32
 }
 
-/// Fills the world from the top, layer by layer, with caves throughout.
-pub(crate) fn generate(tiles: &TileSet, seed: u64) -> anyhow::Result<Grid> {
+/// Whether there is a cave here.
+fn hollow(noise: Noise, x: f64, y: f64) -> bool {
+    let cave = noise.fork(3).layered(x / 26.0, y / 15.0, 3);
+    (cave - 0.5).abs() < 0.028
+}
+
+/// Picks a place for every node: where the veins of its ore are richest, and
+/// far from the others. `tops` is where the ground begins in every column.
+fn nodes(layers: &[Layer], noise: Noise, tops: &[i32]) -> Vec<Node> {
+    let mut nodes: Vec<Node> = Vec::new();
+    for (index, layer) in layers.iter().enumerate() {
+        let end = layers.get(index + 1).map(|next| next.from);
+        for ore in &layer.ores {
+            let mut places = Vec::new();
+            for x in (EDGE..i32::from(WIDTH) - EDGE).step_by(3) {
+                let top = tops[x as usize];
+                let end = end.unwrap_or(i32::from(HEIGHT) - top);
+                for depth in (layer.from + EDGE..end - EDGE).step_by(3) {
+                    let at = TilePos::new(x, top + depth);
+                    let (x, y) = (f64::from(x), f64::from(at.y));
+                    if !hollow(noise, x, y) {
+                        places.push((ore.rich(x, y), at));
+                    }
+                }
+            }
+            places.sort_by(|a, b| b.0.total_cmp(&a.0));
+            let mut left = ore.nodes;
+            for (_, at) in places {
+                if left == 0 {
+                    break;
+                }
+                let node = Node { at, ore: ore.tile };
+                let far = |other: &Node| other.middle().distance(node.middle()) >= APART;
+                if nodes.iter().all(far) {
+                    nodes.push(node);
+                    left -= 1;
+                }
+            }
+        }
+    }
+    nodes
+}
+
+/// Fills the world from the top, layer by layer, with caves throughout, and
+/// says where its nodes are.
+pub(crate) fn generate(tiles: &TileSet, seed: u64) -> anyhow::Result<(Grid, Vec<Node>)> {
     let noise = Noise::new(seed);
     let layers = layers(tiles, noise)?;
     let first = layers.first().context("layers.ron has no layers")?;
     let grass = kind(tiles, "grass")?;
     let tops: Vec<i32> = (0..i32::from(WIDTH)).map(|x| surface(noise, x)).collect();
-    Ok(Grid::generate(WIDTH, HEIGHT, |p| {
+    let heart = kind(tiles, "node")?;
+    let nodes = nodes(&layers, noise, &tops);
+    let grid = Grid::generate(WIDTH, HEIGHT, |p| {
         let depth = p.y - tops[p.x as usize];
         if depth < 0 {
             return Cell::default();
@@ -163,30 +231,39 @@ pub(crate) fn generate(tiles: &TileSet, seed: u64) -> anyhow::Result<Grid> {
             .find(|layer| at >= f64::from(layer.from))
             .unwrap_or(first);
         let back = if depth == 0 { Kind::AIR } else { layer.rock };
-        let cave = noise.fork(3).layered(x / 26.0, y / 15.0, 3);
-        if depth > 6 && (cave - 0.5).abs() < 0.028 {
+        let near = nodes.iter().find_map(|node| {
+            let away = node.middle().distance(p.center());
+            (away < RICH).then_some((node, away))
+        });
+        if near.is_some_and(|(node, _)| node.covers(p)) {
+            return Cell { front: heart, back };
+        }
+        let firm = near.is_some_and(|(_, away)| away < FIRM);
+        if depth > 6 && !firm && hollow(noise, x, y) {
             return Cell {
                 front: Kind::AIR,
                 back,
             };
         }
-        let ore = layer
-            .ores
-            .iter()
-            .find(|ore| ore.noise.layered(x / ore.vein, y / ore.vein, 2) > ore.cutoff);
+        let ore = layer.ores.iter().find(|ore| {
+            let more = near
+                .filter(|(node, _)| node.ore == ore.tile)
+                .map_or(0.0, |(_, away)| RICHER * (1.0 - away / RICH));
+            ore.rich(x, y) > ore.cutoff - more
+        });
         let front = match ore {
             _ if depth == 0 => grass,
             Some(ore) => ore.tile,
             None => layer.rock,
         };
         Cell { front, back }
-    }))
+    });
+    Ok((grid, nodes))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use oxel_tiles::TilePos;
 
     #[test]
     fn layers_go_down_and_get_harder() {
@@ -211,7 +288,7 @@ mod tests {
     #[test]
     fn a_world_has_every_layer_and_ore() {
         let tiles = tiles().unwrap();
-        let grid = generate(&tiles, 7).unwrap();
+        let (grid, _) = generate(&tiles, 7).unwrap();
         let mut counts = vec![0; tiles.iter().count()];
         for y in 0..i32::from(HEIGHT) {
             for x in 0..i32::from(WIDTH) {
@@ -224,6 +301,30 @@ mod tests {
             for kind in ores.chain([layer.rock]) {
                 let name = &tiles.get(kind).name;
                 assert!(counts[usize::from(kind.0)] > 100, "{name} is missing");
+            }
+        }
+    }
+
+    #[test]
+    fn nodes_are_rare_and_lie_in_rich_veins() {
+        let tiles = tiles().unwrap();
+        for seed in [0, 7, 250_790, 959_868] {
+            let (grid, nodes) = generate(&tiles, seed).unwrap();
+            let layers = layers(&tiles, Noise::new(seed)).unwrap();
+            let front = |pos| grid.get(pos).map(|cell: Cell| cell.front);
+            for ore in layers.iter().flat_map(|layer| &layer.ores) {
+                let count = nodes.iter().filter(|node| node.ore == ore.tile).count();
+                assert_eq!(count, ore.nodes, "{seed}: {}", tiles.get(ore.tile).name);
+            }
+            for (i, node) in nodes.iter().enumerate() {
+                let name = &tiles.get(node.ore).name;
+                assert!(node.tiles().all(|pos| front(pos) == tiles.find("node")));
+                let around = (-6..=6).flat_map(|y| (-6..=6).map(move |x| node.at.offset(x, y)));
+                let rich = around.filter(|&pos| front(pos) == Some(node.ore)).count();
+                assert!(rich >= 30, "{seed}: only {rich} {name} at {:?}", node.at);
+                for other in &nodes[..i] {
+                    assert!(other.middle().distance(node.middle()) >= APART);
+                }
             }
         }
     }
