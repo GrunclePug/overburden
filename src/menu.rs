@@ -32,7 +32,7 @@ const AUTOSAVES: [u32; 5] = [0, 1, 5, 10, 30];
 /// The menu's sounds, which follow the game's in the sound bank.
 #[derive(Clone, Copy)]
 enum Noise {
-    Move = 22,
+    Move = overburden::game::WINCH.0 as isize + 1,
     Pick,
     Back,
 }
@@ -1087,4 +1087,14 @@ fn play(shell: &mut Shell<'_>, sound: u32) {
         volume: 1.0,
         pitch: 1.0,
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn its_sounds_are_the_last_in_the_bank() {
+        assert_eq!(Noise::Back as usize + 1, crate::SOUNDS.len());
+    }
 }
