@@ -489,6 +489,27 @@ fn a_better_robot_flies_longer_and_faster() {
 }
 
 #[test]
+fn a_charge_goes_towards_the_pointer_and_down_to_the_ground() {
+    let mut runner = at_a(Machine::Lab, 0);
+    let floor = runner.game.base.stations[1].at.y + 4;
+    let feet = TilePos::at(runner.game.body.pos);
+    // What it points at, in tiles from the robot, and how far aside it lands.
+    for (aim, aside) in [
+        ((-3.0, 1.0), 3),
+        ((-30.0, 0.0), 5),
+        ((-3.0, 6.0), 1),
+        ((-3.0, -3.0), 3),
+        ((0.0, 9.0), 0),
+    ] {
+        runner.game.aim.x = (aim.0 * 16.0) as i32;
+        runner.game.aim.y = (aim.1 * 16.0) as i32;
+        let at = runner.game.charge_spot().unwrap();
+        assert_eq!(at.y, floor - 1, "{aim:?}");
+        assert!((feet.x - at.x - aside).abs() <= 1, "{aim:?} {at:?}");
+    }
+}
+
+#[test]
 fn a_charge_blows_a_hole_and_sets_off_the_next() {
     let mut runner = at_a(Machine::Lab, 0);
     give(&mut runner, "charge", 2);

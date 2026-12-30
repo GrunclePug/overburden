@@ -5,7 +5,7 @@ use oxel_tiles::glam::DVec2;
 use oxel_tiles::{Body, Kind, Noise as Dice, TilePos};
 use serde::{Deserialize, Serialize};
 
-use crate::game::{Drop, Mine, Noise};
+use crate::game::{Drop, Mine, Noise, REACH};
 
 /// How many ticks a fuse burns.
 pub const FUSE: u32 = 120;
@@ -16,6 +16,8 @@ const TIER: u32 = 1;
 /// How far it is felt, in tiles, and how hard it pushes from close by.
 const FELT: f64 = 9.0;
 const PUSH: f64 = 34.0;
+/// How far a charge falls to the ground, in tiles.
+const FALL: u32 = 12;
 /// How many ticks after a blast the charges in it follow.
 const CHAIN: u32 = 7;
 
@@ -29,10 +31,36 @@ pub struct Charge {
 }
 
 impl Mine {
-    /// Places a charge under the pointer and lights it.
+    /// Where a charge would go: as far towards the pointer as the robot reaches
+    /// and nothing is in the way, and from there down to the ground if it is
+    /// out in the open.
+    pub fn charge_spot(&self) -> Option<TilePos> {
+        let from = self.shoulder();
+        let way = (self.body.pos + self.aim.offset() - from).clamp_length_max(REACH);
+        let free = |pos: TilePos| {
+            let empty = (self.grid.get(pos)).is_some_and(|cell| cell.front == Kind::AIR);
+            empty && self.charges.iter().all(|charge| charge.at != pos)
+        };
+        let steps = (way.length() * 4.0).ceil().max(1.0) as u32;
+        let path = (0..=steps).map(|i| from + way * (f64::from(i) / f64::from(steps)));
+        let path = path
+            .map(TilePos::at)
+            .take_while(|&pos| !self.grid.solid(&self.tiles, pos));
+        let mut at = path.filter(|&pos| free(pos)).last()?;
+        for _ in 0..FALL {
+            let below = at.offset(0, 1);
+            let wall = (self.grid.get(at)).is_some_and(|cell| cell.back != Kind::AIR);
+            if wall || !free(below) {
+                break;
+            }
+            at = below;
+        }
+        Some(at)
+    }
+
+    /// Places a charge towards the pointer and lights it.
     pub(crate) fn light(&mut self) {
-        let spot = self.spot();
-        let spot = spot.filter(|&at| self.charges.iter().all(|charge| charge.at != at));
+        let spot = self.charge_spot();
         let lit = spot.filter(|_| self.hold.take(self.charge, 1).is_ok());
         if let Some(at) = lit {
             self.charges.push(Charge { at, left: FUSE });

@@ -26,7 +26,7 @@ use crate::research::{self, Perks, Topic};
 use crate::world::{self, SURFACE, Stratum, WIDTH};
 
 /// How far the robot reaches, in tiles.
-const REACH: f64 = 5.5;
+pub(crate) const REACH: f64 = 5.5;
 /// How near a drop has to be to fly to the robot, in tiles.
 const PULL: f64 = 4.0;
 /// The robot's size in tiles.

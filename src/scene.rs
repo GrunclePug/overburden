@@ -537,7 +537,11 @@ impl Scene for MineScene {
             }
             Held::Machine(machine) => self.works.ghost(game, machine, frame),
             held @ (Held::Torch | Held::Charge) => {
-                if let Some(spot) = game.spot() {
+                let spot = match held {
+                    Held::Charge => game.charge_spot(),
+                    _ => game.spot(),
+                };
+                if let Some(spot) = spot {
                     let how = Sprite {
                         tint: [1.0, 1.0, 1.0, 0.45],
                         lit: 0.0,
