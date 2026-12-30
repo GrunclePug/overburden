@@ -130,7 +130,7 @@ make build      # release build
 make clean      # remove build output
 ```
 
-The rules are in `src/game.rs` and `src/world.rs`, the picture is in `src/scene.rs`, the pod and the machines are in `src/base.rs`, `src/camp.rs`, `src/lift.rs` and `src/rig.rs`, research is in `src/research.rs`, and the interface is in `src/hud.rs`, `src/windows.rs`, `src/menu.rs` and `src/panel.rs`. Tiles, layers, items, art and the font are RON files in `assets/`.
+The rules are in `src/game.rs` and `src/world.rs`, the picture is in `src/scene.rs`, the pod and the machines are in `src/base.rs`, `src/camp.rs`, `src/lift.rs` and `src/rig.rs`, research is in `src/research.rs`, and the interface is in `src/hud.rs`, `src/windows.rs`, `src/tree.rs`, `src/menu.rs` and `src/panel.rs`. Tiles, layers, items, art and the font are RON files in `assets/`.
 
 ### With a local Oxel
 

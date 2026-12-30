@@ -135,7 +135,7 @@ impl Station {
         let new = Self::new(self.machine, self.at, items, recipes).store;
         let slots = new.slots().iter().zip(self.store.slots());
         let slots = slots.map(|(new, old)| Slot {
-            stack: old.stack.clone(),
+            stack: old.stack,
             ..new.clone()
         });
         self.store = Container::fixed(slots.collect());

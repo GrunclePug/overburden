@@ -13,6 +13,7 @@ use crate::base::{
 use crate::game::{Act, Drop, Held, KIT, Mine, Noise, TOOLS};
 use crate::items::Product;
 use crate::lift::TALL;
+use crate::research::Standing;
 use crate::rig::TANK;
 use crate::world::{self, WIDTH};
 
@@ -225,7 +226,7 @@ impl Mine {
                     Some(match desk.page {
                         Page::Sell if pod => Order::SellAll,
                         Page::Build if pod => Order::Build(desk.plan),
-                        _ if lab => Order::Study(desk.plan),
+                        _ if lab => self.look_on(desk.plan),
                         _ => Order::PutAll,
                     })
                 } else if input.pressed(Act::Other) && machine == Some(Machine::Winch) {
@@ -243,6 +244,18 @@ impl Mine {
         let said = input.command.and_then(Order::read);
         for order in [order, said].into_iter().flatten() {
             self.order(order);
+        }
+    }
+
+    /// What the use key does at a research station: studies the topic picked, or
+    /// goes on to the next one when that is known.
+    fn look_on(&self, topic: usize) -> Order {
+        let next = self.next_topic();
+        let known = |topic| self.standing(topic) == Standing::Known;
+        if known(topic) && !known(next) {
+            Order::Pick(next)
+        } else {
+            Order::Study(topic)
         }
     }
 

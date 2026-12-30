@@ -226,7 +226,13 @@ fn studying_takes_money_and_goods_and_opens_the_next_topic() {
     assert_eq!(runner.game.capacity(), 800);
     assert_eq!(runner.game.standing(racks), Standing::Known);
     assert_eq!(runner.game.standing(cells), Standing::Open);
-    assert_eq!(press(&mut runner, "Use"), [Noise::Refuse], "only once");
+    let once = ask(&mut runner, Order::Study(racks));
+    assert_eq!(once, [Noise::Refuse], "only once");
+    // The same key goes on to what is open next.
+    let next = runner.game.next_topic();
+    assert_ne!(next, racks);
+    assert_eq!(press(&mut runner, "Use"), [Noise::Move]);
+    assert_eq!(runner.game.base.desk.unwrap().plan, next);
     // It is still known after a break, and not at other stations' desks.
     let again = Runner::load(&runner.save().unwrap()).unwrap();
     assert_eq!(again.game.studied, runner.game.studied);
@@ -318,7 +324,10 @@ fn a_better_furnace_makes_more_and_sooner() {
     let noises = play(&mut runner, 362, "[]");
     assert_eq!(noises, [Noise::Made, Noise::Made]);
     press(&mut runner, "Other");
-    assert_eq!((count(&runner, "copper_bar"), count(&runner, "copper")), (6, 0));
+    assert_eq!(
+        (count(&runner, "copper_bar"), count(&runner, "copper")),
+        (6, 0)
+    );
     let bars = item(&runner, "iron_bar");
     assert_eq!(ask(&mut runner, Order::Put(bars)), [Noise::Move]);
     let noises = play(&mut runner, 500, "[]");
@@ -338,7 +347,10 @@ fn iron_comes_out_as_bars_even_where_bars_go_in() {
     press(&mut runner, "Use");
     play(&mut runner, 1200, "[]");
     press(&mut runner, "Other");
-    assert_eq!((count(&runner, "iron_bar"), count(&runner, "steel")), (3, 0));
+    assert_eq!(
+        (count(&runner, "iron_bar"), count(&runner, "steel")),
+        (3, 0)
+    );
 }
 
 #[test]
@@ -379,7 +391,11 @@ fn an_auto_drill_digs_up_the_ore_around_it() {
     assert_eq!(bore(&runner), Bore::Digging);
     let noises = play(&mut runner, 600, "[]");
     assert_eq!(noises.iter().filter(|&&n| n == Noise::Break).count(), 4);
-    assert_eq!(bore(&runner), Bore::Done, "crystal is too hard, the rest too far");
+    assert_eq!(
+        bore(&runner),
+        Bore::Done,
+        "crystal is too hard, the rest too far"
+    );
     let station = &runner.game.base.stations[1];
     assert_eq!(station.store.get(TANK).unwrap().count, 2, "it found one");
     assert_eq!(station.store.count(copper_ore), 3);
