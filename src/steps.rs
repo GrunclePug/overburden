@@ -49,6 +49,8 @@ pub struct Known {
 
 /// How deep the robot has been, in tiles, when a winch is worth its price.
 const DEEP: i32 = 40;
+/// How far from a winch the robot is told to step into its car, in tiles.
+const CLOSE: f64 = 16.0;
 
 /// Whether a furnace is waiting for what the robot has with it.
 fn hungry(station: &Station, game: &Mine) -> bool {
@@ -152,7 +154,8 @@ fn winch(game: &Mine, known: Known) -> Option<Step> {
     if winches.iter().any(|(_, lift)| lift.length > 0) {
         return None;
     }
-    if !known.rode && lift.y == 0.0 {
+    let away = game.base.stations[first].middle().distance(game.body.pos);
+    if !known.rode && lift.y == 0.0 && away <= CLOSE {
         return Some(Step::Ride(first));
     }
     // Its window says the rest.
@@ -380,6 +383,10 @@ mod tests {
         let station = Station::winch(at, &game.lengths);
         game.base.stations.push(station);
         assert_eq!(next(&game, DUG), Some(Step::Ride(1)));
+        let here = game.body.pos;
+        game.body.pos.y += 40.0;
+        assert_eq!(next(&game, DUG), Some(Step::Extend(1)), "it's far away");
+        game.body.pos = here;
         let rode = Known { rode: true, ..DUG };
         assert_eq!(next(&game, rode), Some(Step::Extend(1)));
         let (list, carried) = wants(&game, &goods, 1).unwrap();
