@@ -133,11 +133,11 @@ fn feeds(station: &Station, item: ItemId) -> bool {
     station.store.slots()[TANK].rule.takes(item)
 }
 
-/// How long ticks are, without the seconds if there are many minutes.
+/// How long ticks are, in few letters.
 fn about(ticks: u64) -> String {
     const MINUTE: u64 = 60 * 60;
-    if ticks < 3 * MINUTE {
-        span(ticks)
+    if ticks < 2 * MINUTE {
+        format!("{} s", ticks.div_ceil(60))
     } else {
         format!("{} min", ticks.div_ceil(MINUTE))
     }
@@ -801,7 +801,8 @@ mod tests {
     fn times_and_rates_read_well() {
         for (ticks, text) in [
             (59 * 60, "59 s"),
-            (170 * 60, "2 min 50 s"),
+            (99 * 60, "99 s"),
+            (170 * 60, "3 min"),
             (185 * 60, "4 min"),
             (45 * 3600, "45 min"),
         ] {
