@@ -22,10 +22,10 @@ const FIRM: f64 = 4.0;
 const APART: f64 = 42.0;
 /// How far nodes keep from where layers meet and from the sides of the world.
 const EDGE: i32 = 17;
-/// How far a bed is from the nodes of anything else.
+/// How far a node of the rock itself is from the nodes of anything else.
 const CLEAR: f64 = 22.0;
-/// How far beds are from the middle of the world, where the pod comes down, and how
-/// far the first of each kind is at most.
+/// How far those are from the middle of the world, where the pod comes down, and
+/// how far the first of each kind is at most.
 const BASE: i32 = 18;
 const CLOSE: i32 = 48;
 
@@ -36,7 +36,7 @@ struct LayerDef {
     rock: String,
     from: i32,
     #[serde(default)]
-    beds: usize,
+    nodes: usize,
     #[serde(default)]
     ores: Vec<OreDef>,
 }
@@ -55,8 +55,8 @@ struct Layer {
     rock: Kind,
     from: i32,
     /// How many nodes of the rock itself there are, and what those are made of.
-    beds: usize,
-    bed: Kind,
+    nodes: usize,
+    node: Kind,
     ores: Vec<Ore>,
 }
 
@@ -84,8 +84,8 @@ pub struct Stratum {
     pub rock: Kind,
     /// How many tiles below the grass it begins.
     pub from: i32,
-    /// Whether there are beds where the rock itself never runs out.
-    pub beds: bool,
+    /// Whether there are nodes of the rock itself.
+    pub endless: bool,
     /// What else is found in it.
     pub ores: Vec<Kind>,
 }
@@ -93,7 +93,7 @@ pub struct Stratum {
 impl Stratum {
     /// Everything that has nodes in it.
     pub fn endless(&self) -> impl Iterator<Item = Kind> {
-        let rock = self.beds.then_some(self.rock);
+        let rock = self.endless.then_some(self.rock);
         rock.into_iter().chain(self.ores.iter().copied())
     }
 }
@@ -132,7 +132,7 @@ pub fn strata(tiles: &TileSet) -> anyhow::Result<Vec<Stratum>> {
             Ok(Stratum {
                 rock: kind(tiles, &def.rock)?,
                 from: def.from,
-                beds: def.beds > 0,
+                endless: def.nodes > 0,
                 ores: ores.collect::<anyhow::Result<_>>()?,
             })
         })
@@ -157,15 +157,15 @@ fn layers(tiles: &TileSet, noise: Noise) -> anyhow::Result<Vec<Layer>> {
                 })
             });
             let rock = kind(tiles, &def.rock)?;
-            let bed = match def.beds {
+            let node = match def.nodes {
                 0 => rock,
                 _ => kind(tiles, &format!("{}_node", def.rock))?,
             };
             Ok(Layer {
                 rock,
                 from: def.from,
-                beds: def.beds,
-                bed,
+                nodes: def.nodes,
+                node,
                 ores: ores.collect::<anyhow::Result<_>>()?,
             })
         })
@@ -202,8 +202,8 @@ fn hollow(noise: Noise, x: f64, y: f64) -> bool {
 }
 
 /// Picks a place for every node: where the veins of its ore are richest, and
-/// far from the others. `tops` is where the ground begins in every column. The beds
-/// come last, for the nodes of ore are where they always were.
+/// far from the others. `tops` is where the ground begins in every column. Those
+/// of the rock itself come last, for the ones of ore are where they always were.
 fn nodes(layers: &[Layer], noise: Noise, tops: &[i32]) -> Vec<Node> {
     let mut nodes: Vec<Node> = Vec::new();
     for (index, layer) in layers.iter().enumerate() {
@@ -257,18 +257,18 @@ fn nodes(layers: &[Layer], noise: Noise, tops: &[i32]) -> Vec<Node> {
             }
         }
         places.sort_by(|a, b| b.0.total_cmp(&a.0));
-        for count in 0..layer.beds {
-            let bed = |at| Node {
+        for count in 0..layer.nodes {
+            let node = |at| Node {
                 at,
                 ore: layer.rock,
-                tile: layer.bed,
+                tile: layer.node,
             };
-            let mut beds = places.iter().map(|&(_, at)| bed(at));
-            let found = beds.find(|bed| {
-                let near = count > 0 || (bed.at.x - middle).abs() <= CLOSE;
+            let mut spots = places.iter().map(|&(_, at)| node(at));
+            let found = spots.find(|node| {
+                let near = count > 0 || (node.at.x - middle).abs() <= CLOSE;
                 near && nodes.iter().all(|other| {
-                    let least = if other.ore == bed.ore { APART } else { CLEAR };
-                    other.middle().distance(bed.middle()) >= least
+                    let least = if other.ore == node.ore { APART } else { CLEAR };
+                    other.middle().distance(node.middle()) >= least
                 })
             });
             nodes.extend(found);
@@ -388,11 +388,11 @@ mod tests {
                 assert_eq!(count, ore.nodes, "{seed}: {}", tiles.get(ore.tile).name);
             }
             for layer in &layers {
-                let beds = || nodes.iter().filter(|node| node.ore == layer.rock);
-                assert_eq!(beds().count(), layer.beds, "{seed}");
+                let own = || nodes.iter().filter(|node| node.ore == layer.rock);
+                assert_eq!(own().count(), layer.nodes, "{seed}");
                 let away = |node: &Node| (node.at.x - i32::from(WIDTH) / 2).abs();
-                assert!(beds().all(|bed| away(bed) >= BASE), "{seed}");
-                assert!(layer.beds == 0 || beds().any(|bed| away(bed) <= CLOSE));
+                assert!(own().all(|node| away(node) >= BASE), "{seed}");
+                assert!(layer.nodes == 0 || own().any(|node| away(node) <= CLOSE));
             }
             for (i, node) in nodes.iter().enumerate() {
                 let name = &tiles.get(node.ore).name;

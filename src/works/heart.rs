@@ -1,4 +1,4 @@
-//! Nodes: the thick of a vein or a bed, which never runs out.
+//! Nodes: the thick of a vein or a spot in the rock, which never runs out.
 
 use oxel_2d::glam::{DVec2, Vec2};
 use oxel_2d::{Art, Frame, Sprite, SpriteId};

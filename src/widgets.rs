@@ -509,7 +509,7 @@ impl Panel<'_> {
         self.rect(knob + 4, y + 4, 2, 6, 0xc9b999);
     }
 
-    /// The time that is left, as a share of `w`.
+    /// The time that is left or how far something is, as a share of `w`.
     pub fn countdown(&mut self, x: i32, y: i32, w: i32, share: f32) {
         self.well(x, y, w, 5, HOLE);
         self.rect(x, y, (w as f32 * share).round() as i32, 5, ACCENT);

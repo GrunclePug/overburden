@@ -438,18 +438,64 @@ fn an_auto_drill_goes_on_a_node_and_nowhere_else() {
     assert_eq!(runner.game.site(Machine::Rig), (hidden.seat(), false));
 }
 
+/// Digs at something with a tool for so many ticks.
+fn dig_at(runner: &mut Runner, tool: usize, to: DVec2, ticks: u64) -> Vec<Noise> {
+    runner.game.held = tool;
+    runner.game.aim = Aim::from_offset(to - runner.game.body.pos);
+    let hold = format!("[(from: 0, to: {}, hold: [Dig])]", ticks - 1);
+    play(runner, ticks, &hold)
+}
+
 #[test]
-fn nothing_but_an_auto_drill_gets_anything_out_of_a_node() {
+fn a_node_is_slow_by_hand_and_stays_whole() {
+    // For each tool the least and the most pieces in a minute.
+    let ores = [
+        ("coal", [(4, 6), (27, 30), (56, 60)]),
+        ("iron", [(0, 0), (7, 9), (16, 18)]),
+        ("crystal", [(0, 0), (0, 0), (4, 5)]),
+    ];
+    for (ore, paces) in ores {
+        for (tool, (least, most)) in paces.into_iter().enumerate() {
+            let (mut runner, node) = at_a_node(ore);
+            // A better tool takes the place of the drill.
+            runner.game.tools = [true, tool == 1, tool == 2];
+            runner.game.body.pos.x = node.middle().x;
+            let before = count(&runner, ore);
+            let noises = dig_at(&mut runner, tool, node.middle(), 60 * 60);
+            let got = count(&runner, ore) - before;
+            assert!((least..=most).contains(&got), "{got} {ore} with {tool}");
+            assert_eq!(noises.contains(&Noise::TooHard), most == 0);
+            assert!(node.tiles().all(|pos| front(&runner, pos) == node.tile));
+        }
+    }
+}
+
+#[test]
+fn a_node_is_left_alone_unless_the_player_points_at_it() {
     let (mut runner, node) = at_a_node("coal");
     runner.game.tools = [true; 3];
-    // It stands right on it.
-    runner.game.body.pos.x = node.middle().x;
-    for tool in 0..3 {
-        runner.game.held = tool;
-        runner.game.aim = Aim::from_offset(node.middle() - runner.game.body.pos);
-        let noises = play(&mut runner, 200, "[(from: 0, to: 199, hold: [Dig])]");
-        assert!(noises.contains(&Noise::TooHard) && !noises.contains(&Noise::Break));
+    // Pointing at the lower half from the side is good enough.
+    // So is the far end of it while the near one is in reach.
+    let low = node.middle() + DVec2::new(1.3, 0.5);
+    for away in [1.5, 4.0] {
+        runner.game.body.pos.x = f64::from(node.at.x) - away;
+        let noises = dig_at(&mut runner, 1, low, 200);
+        assert!(noises.contains(&Noise::Break), "{away}");
+        for x in 1..5 {
+            assert_ne!(front(&runner, node.at.offset(-x, 0)), Kind::AIR);
+        }
     }
+    runner.game.body.pos.x = node.middle().x;
+    // It is what the robot hits on the way to what is below it.
+    let below = node.middle() + DVec2::new(0.0, 1.5);
+    let noises = dig_at(&mut runner, 1, below, 200);
+    assert!(noises.contains(&Noise::TooHard) && !noises.contains(&Noise::Break));
+    // An auto drill has it for itself.
+    drill_at(&mut runner, node);
+    press(&mut runner, "Use");
+    let noises = dig_at(&mut runner, 1, node.middle(), 200);
+    assert!(noises.contains(&Noise::TooHard) && !noises.contains(&Noise::Break));
+    // And blasts do nothing to it.
     let at = node.at.offset(1, -1);
     runner.game.charges.push(Charge { at, left: 1 });
     play(&mut runner, 10, "[]");
@@ -523,7 +569,7 @@ fn an_auto_drill_on_coal_feeds_itself() {
 }
 
 #[test]
-fn beds_give_dirt_and_stone_without_end() {
+fn dirt_and_stone_have_nodes_too() {
     for (rock, pace) in [("dirt", 40), ("stone", 20)] {
         let (mut runner, node) = at_a_node(rock);
         let game = &mut runner.game;

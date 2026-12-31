@@ -70,9 +70,8 @@ pub fn metal(game: &Mine, node: &Node) -> String {
 /// What a node is called.
 pub fn title(game: &Mine, node: &Node) -> String {
     match &*game.tiles.get(node.ore).name {
-        "dirt" => "Clay bed".to_owned(),
-        _ if game.is_ore(node.ore) => format!("{} node", metal(game, node)),
-        _ => format!("{} bed", metal(game, node)),
+        "dirt" => "Clay node".to_owned(),
+        _ => format!("{} node", metal(game, node)),
     }
 }
 
@@ -151,7 +150,7 @@ fn about(ticks: u64) -> String {
 }
 
 /// How many pieces a minute that is, if each takes so many ticks.
-fn rate(ticks: u32) -> String {
+pub fn rate(ticks: u32) -> String {
     let tenths = (36_000 + ticks / 2) / ticks.max(1);
     if tenths < 100 {
         format!("{}.{} a minute", tenths / 10, tenths % 10)

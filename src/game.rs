@@ -11,7 +11,7 @@ use oxel_core::{
 use oxel_inventory::ItemId;
 use oxel_inventory::container::Container;
 use oxel_tiles::{
-    Aim, Body, Dig, Digs, Edits, Grid, Kind, Legs, Steer, Stride, TilePos, TileSet, Tool,
+    Aim, Body, Cut, Dig, Digs, Edits, Grid, Kind, Legs, Steer, Stride, TilePos, TileSet, Tool,
     first_solid, in_the_way,
 };
 use ron::value::RawValue;
@@ -411,6 +411,9 @@ pub struct Mine {
     pub(crate) platform: (ItemId, Kind),
     /// What the mouse is doing with belts. Saves don't have it.
     pub(crate) stroke: Stroke,
+    /// The top left tile of the node that a tool works on, and how far it is with
+    /// the next piece. Saves don't have it.
+    pub(crate) bite: Option<(TilePos, Cut)>,
     /// For how many ticks the use key has been held down since it built something.
     /// Saves don't have this either.
     pub(crate) pressing: Option<u32>,
@@ -563,7 +566,7 @@ impl Mine {
     }
 
     /// Whether nothing is before one of the sides of a tile.
-    fn sees(&self, from: DVec2, pos: TilePos) -> bool {
+    pub(crate) fn sees(&self, from: DVec2, pos: TilePos) -> bool {
         [(0, -1), (-1, 0), (1, 0), (0, 1)].iter().any(|&(dx, dy)| {
             let side = pos.center() + DVec2::new(f64::from(dx), f64::from(dy)) * 0.51;
             !self.grid.solid(&self.tiles, pos.offset(dx, dy))
@@ -578,7 +581,7 @@ impl Mine {
         let way = (self.body.pos + self.aim.offset() - from).clamp_length_max(REACH);
         let first = first_solid(&self.grid, &self.tiles, from, from + way);
         let next = in_the_way(&self.grid, &self.tiles, &self.body, way);
-        let Some(pos) = self.pointed() else {
+        let Some(pos) = self.face().or_else(|| self.pointed()) else {
             return next.or(first);
         };
         let seen = first.is_none_or(|hit| hit == pos) || self.sees(from, pos);
@@ -618,6 +621,10 @@ impl Mine {
         let Some(pos) = self.target else {
             return;
         };
+        if let Some(node) = self.node_at(pos).copied() {
+            self.gnaw(node, pos, tool, tick);
+            return;
+        }
         let kind = self.grid.get(pos).map_or(Kind::AIR, |cell| cell.front);
         if self.holds_up(pos) {
             if tick.is_multiple_of(9) {
@@ -633,17 +640,22 @@ impl Mine {
             Dig::Broke(kind) => {
                 self.say(Noise::Break, pos.center(), kind);
                 if let Some(item) = self.piece(kind) {
-                    let mut body = Body::standing(pos.center(), DVec2::splat(0.5));
-                    // Each tile throws its piece its own way.
-                    let throw = oxel_tiles::Noise::new(tick).unit(pos.x, pos.y) - 0.5;
-                    body.vel = DVec2::new(throw * 8.0, -6.0);
-                    self.drops.push(Drop { item, body });
+                    self.throw(item, pos, tick);
                 }
             }
             Dig::Cut(_) if beat => self.say(Noise::Hit, pos.center(), kind),
             Dig::TooHard if beat => self.say(Noise::TooHard, pos.center(), kind),
             _ => {}
         }
+    }
+
+    /// Throws a piece out of the middle of a tile.
+    pub(crate) fn throw(&mut self, item: ItemId, pos: TilePos, tick: u64) {
+        let mut body = Body::standing(pos.center(), DVec2::splat(0.5));
+        // Each tile throws its piece its own way.
+        let throw = oxel_tiles::Noise::new(tick).unit(pos.x, pos.y) - 0.5;
+        body.vel = DVec2::new(throw * 8.0, -6.0);
+        self.drops.push(Drop { item, body });
     }
 
     /// Where a torch would go: the tile under the pointer, if it is
@@ -738,6 +750,7 @@ impl Game for Mine {
                 world::kind(&tiles, "stone_platform")?,
             ),
             stroke: Stroke::None,
+            bite: None,
             pressing: None,
             plans,
             lengths: items::lengths(&items)?,
@@ -854,6 +867,8 @@ impl Game for Mine {
             Held::Machine(_) => {}
         }
         self.digs.heal(sim.tick.0, HEAL);
+        let fresh = |(_, cut): &(TilePos, Cut)| sim.tick.0.saturating_sub(cut.tick) < HEAL;
+        self.bite = self.bite.filter(fresh);
         if input.pressed(Act::Torch) && !busy && self.held != EMPTY {
             self.place(self.torch);
         }

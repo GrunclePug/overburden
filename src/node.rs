@@ -1,17 +1,24 @@
-//! Nodes: hearts of rich veins where the ore never runs out, and beds of the rock
-//! itself. Nothing breaks them, and only an auto drill that stands on one gets
-//! anything out of it.
+//! Nodes: hearts of rich veins where the ore never runs out, and spots in the rock
+//! where that never does. Nothing breaks them. An auto drill that stands on one brings up piece
+//! after piece, and tools get some out of it too, but slowly.
 
+use oxel_core::TICK_DT;
 use oxel_tiles::glam::DVec2;
-use oxel_tiles::{Kind, TilePos};
+use oxel_tiles::{Cut, Kind, TilePos, Tool};
 
 use crate::base::{Machine, Station};
-use crate::game::Mine;
+use crate::game::{Held, KIT, Mine, Noise, REACH};
 
 /// How many tiles a node is wide and high.
 pub const SIZE: [i32; 2] = [3, 2];
 /// How far from the pointer an auto drill finds a node to stand on, in tiles.
 const SNAP: f64 = 7.0;
+/// How many times slower a tool digs a node than loose ore. A drill in hand still
+/// beats the first auto drill, but not the ground around the node.
+const SLOW: f64 = 15.0;
+/// The most power a tool has on a node. It is half that of the better auto drills,
+/// so that no tool takes their place.
+const MOST: f64 = 2.2;
 
 /// Where an ore never runs out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,6 +71,88 @@ impl Mine {
         self.nodes
             .iter()
             .find(|node| rig && node.seat() == station.at)
+    }
+
+    /// Whether an auto drill stands on a node.
+    pub fn drilled(&self, node: &Node) -> bool {
+        let mut stations = self.base.stations.iter();
+        stations.any(|station| self.node_under(station) == Some(node))
+    }
+
+    /// How much of a node's hardness a tool takes off in a second. It is nothing
+    /// if the tool is too weak for the ore there.
+    fn gnaws(&self, node: &Node, tool: Tool) -> f64 {
+        let tool = Tool {
+            power: (tool.power / SLOW).min(MOST),
+            weak: 0.0,
+            ..tool
+        };
+        tool.speed(self.tiles.get(node.ore))
+    }
+
+    /// How many ticks the tool in hand takes for a piece of a node, if there is
+    /// one in hand and it is good enough.
+    pub fn by_hand(&self, node: &Node) -> Option<u32> {
+        let Held::Tool(tool) = KIT[self.held].1 else {
+            return None;
+        };
+        let speed = self.gnaws(node, tool);
+        let hardness = self.tiles.get(node.tile).hardness;
+        (speed > 0.0).then(|| (hardness / speed / TICK_DT).round() as u32)
+    }
+
+    /// Digs at a tile of a node for a tick. That gives a piece now and then and
+    /// leaves the node whole. An auto drill has its node for itself, and who
+    /// points past a node doesn't want to dig there.
+    pub(crate) fn gnaw(&mut self, node: Node, pos: TilePos, tool: Tool, tick: u64) {
+        let beat = tick.is_multiple_of(9);
+        let to = TilePos::at(self.body.pos + self.aim.offset());
+        let speed = self.gnaws(&node, tool);
+        if speed <= 0.0 || !node.covers(to) || self.drilled(&node) {
+            if beat {
+                self.say(Noise::TooHard, pos.center(), node.tile);
+            }
+            return;
+        }
+        let before = self.bite.filter(|(at, _)| node.at == *at);
+        let done = before.map_or(0.0, |(_, cut)| cut.done) + speed * TICK_DT;
+        // Many small steps must still add up to a whole piece.
+        if done < self.tiles.get(node.tile).hardness - 1e-9 {
+            self.bite = Some((node.at, Cut { done, tick }));
+            if beat {
+                self.say(Noise::Hit, pos.center(), node.ore);
+            }
+            return;
+        }
+        self.bite = None;
+        self.say(Noise::Break, pos.center(), node.ore);
+        if let Some(item) = self.piece(node.ore) {
+            // It comes out on the robot's side.
+            let way = self.shoulder() - pos.center();
+            let spots = (1..=12).map(|i| pos.center() + way * f64::from(i) / 12.0);
+            let mut open = spots.map(TilePos::at);
+            let open = open.find(|&spot| !self.grid.solid(&self.tiles, spot));
+            self.throw(item, open.unwrap_or(pos), tick);
+        }
+    }
+
+    /// How far a tool is with the next piece of a node, from 0 to 1.
+    pub fn bitten(&self, node: &Node) -> f64 {
+        let bite = self.bite.filter(|(at, _)| node.at == *at);
+        let hardness = self.tiles.get(node.tile).hardness;
+        bite.map_or(0.0, |(_, cut)| (cut.done / hardness).min(1.0))
+    }
+
+    /// The tile of the node under the pointer that a tool gets at: the closest to
+    /// the pointer that the robot sees and reaches.
+    pub(crate) fn face(&self) -> Option<TilePos> {
+        let from = self.shoulder();
+        let to = self.body.pos + self.aim.offset();
+        let tiles = self.node_at(TilePos::at(to))?.tiles();
+        let near = tiles.filter(|tile| tile.center().distance(from) <= REACH);
+        let seen = near.filter(|&tile| self.sees(from, tile));
+        let away = |tile: &TilePos| tile.center().distance(to);
+        seen.min_by(|a, b| away(a).total_cmp(&away(b)))
     }
 
     /// Where the auto drill in hand would go, and whether it can: on the node

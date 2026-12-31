@@ -472,10 +472,10 @@ impl Step {
             Self::Node(node) => {
                 let name = title(game, game.nodes.get(node)?).to_lowercase();
                 let gives = match &*name {
-                    "clay bed" => "It gives dirt and never runs out",
+                    "clay node" => "It gives dirt and never runs out",
                     _ => "It never runs out",
                 };
-                format!("This is a {name}. {gives}, but only an auto drill digs it.")
+                format!("This is a {name}. {gives}. It's slow by hand, so put an auto drill on it.")
             }
             Self::Seek if game.nodes.iter().any(|node| shows(game, node)) => {
                 "Take the auto drill to a node. The map in the pause menu shows them.".to_owned()

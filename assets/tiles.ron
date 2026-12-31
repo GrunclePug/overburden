@@ -13,8 +13,8 @@
     (name: "iron", hardness: 7.5, tier: 1),
     (name: "gold", hardness: 9.0, tier: 1),
     (name: "crystal", hardness: 26.0, tier: 2, glow: (0.25, 0.1, 0.42)),
-    // Nothing breaks a node. How hard it is says how long an auto drill takes for a
-    // piece: with the first one, dirt comes at 40 a minute and stone at 20.
+    // Nothing breaks a node. How hard it is says how long a piece takes: with the
+    // first auto drill, dirt comes at 40 a minute and stone at 20.
     (name: "dirt_node", hardness: 0.825, tier: 9),
     (name: "stone_node", hardness: 1.65, tier: 9),
     (name: "coal_node", hardness: 2.2, tier: 9),

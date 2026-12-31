@@ -14,7 +14,7 @@ use overburden::node::{self, Node};
 use overburden::setup::{Fixture, Passed};
 use overburden::world::HEIGHT;
 
-use crate::feeders::{soft, title};
+use crate::feeders::{rate, soft, title};
 use crate::options::Options;
 use crate::panel::{CREAM, GOLD, LOOKS, Panel, RED, ROW, Slot, Stuff, WHITE, places, rows_height};
 use crate::scene::MineScene;
@@ -135,12 +135,6 @@ fn pointed(game: &Mine) -> Option<usize> {
     nodes.position(at)
 }
 
-/// Whether an auto drill stands on a node.
-fn taken(game: &Mine, node: &Node) -> bool {
-    let mut stations = game.base.stations.iter();
-    stations.any(|station| game.node_under(station) == Some(node))
-}
-
 /// Why the auto drill in hand can't go where the player points.
 fn trouble(game: &Mine) -> Option<&'static str> {
     if KIT[game.held].1 != Held::Machine(Machine::Rig) {
@@ -153,7 +147,7 @@ fn trouble(game: &Mine) -> Option<&'static str> {
     let mut nodes = game.nodes.iter();
     let node = nodes.find(|node| node.seat() == at);
     let Some(node) = node else {
-        return Some("An auto drill goes on a node or a bed");
+        return Some("An auto drill goes on a node");
     };
     let [w, h] = Machine::Rig.size();
     let tiles = || (0..h).flat_map(|y| (0..w).map(move |x| at.offset(x, y)));
@@ -162,7 +156,7 @@ fn trouble(game: &Mine) -> Option<&'static str> {
         let cell = game.grid.get(pos);
         cell.is_some_and(|cell| cell.front == Kind::AIR)
     };
-    Some(if taken(game, node) {
+    Some(if game.drilled(node) {
         "There is one on it already"
     } else if stations.any(|station| tiles().any(|pos| station.covers(pos))) {
         "Something stands in the way"
@@ -614,18 +608,28 @@ impl Board {
             return;
         };
         let name = title(game, node);
-        let more = if taken(game, node) || KIT[game.held].1 == Held::Machine(Machine::Rig) {
-            None
-        } else if soft(game, node.ore) {
-            Some("Needs an auto drill")
-        } else {
-            Some("Needs a better auto drill")
+        let more = match KIT[game.held].1 {
+            _ if game.drilled(node) => None,
+            Held::Machine(Machine::Rig) => None,
+            Held::Tool(_) => Some(game.by_hand(node).map_or_else(
+                || "Needs a better tool".to_owned(),
+                |ticks| format!("{} by hand", rate(ticks)),
+            )),
+            _ if soft(game, node.ore) => Some("Put an auto drill on it".to_owned()),
+            _ => Some("Needs a better auto drill".to_owned()),
         };
         let width = |text| panel.canvas().width(text);
-        let full = width(&name).max(more.map_or(0, width)) + 16;
+        let full = width(&name).max(more.as_deref().map_or(0, width)) + 16;
         let part = ease((ticks + 1) as f32 / PROMPT);
         let w = 16 + ((full - 16) as f32 * part).round() as i32;
-        let h = if more.is_some() { 34 } else { 20 };
+        // How far the tool in hand is with the next piece.
+        let done = more.as_ref().and(game.by_hand(node));
+        let done = done.map(|_| game.bitten(node) as f32);
+        let h = match (&more, done) {
+            (None, _) => 20,
+            (_, None) => 34,
+            _ => 44,
+        };
         let below = node.middle() + DVec2::new(0.0, f64::from(node::SIZE[1]) / 2.0 + 0.5);
         let [x, y] = panel.canvas().at(view.to_screen(below));
         // Beside the hold and not under it.
@@ -634,8 +638,11 @@ impl Board {
         panel.plate([x - w / 2, y, w, h]);
         if part > 0.9 {
             panel.text_mid(x, y + 5, &name, CREAM);
-            if let Some(more) = more {
+            if let Some(more) = &more {
                 panel.text_mid(x, y + 19, more, DIM);
+            }
+            if let Some(done) = done {
+                panel.countdown(x - w / 2 + 8, y + 33, w - 16, done);
             }
         }
     }
@@ -1299,7 +1306,7 @@ mod tests {
         let hand = KIT.iter().position(|kit| kit.1 == rig).unwrap();
         assert_eq!(trouble(game), None, "it holds something else");
         game.held = hand;
-        let goes = Some("An auto drill goes on a node or a bed");
+        let goes = Some("An auto drill goes on a node");
         assert_eq!(trouble(game), goes);
         let node = game.nodes[0];
         let foot = DVec2::new(node.middle().x - 4.0, f64::from(node.at.y));
@@ -1320,7 +1327,7 @@ mod tests {
         let station = Station::new(Machine::Rig, node.seat(), &game.items, &game.recipes);
         game.base.stations.push(station);
         assert_eq!(trouble(game), Some("There is one on it already"));
-        assert!(taken(game, &node));
+        assert!(game.drilled(&node));
         game.held = 0;
         // It has a name once the robot has been there.
         runner.step(&oxel_core::InputFrame::default()).unwrap();
