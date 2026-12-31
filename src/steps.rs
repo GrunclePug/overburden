@@ -28,6 +28,8 @@ pub enum Step {
     Build(usize),
     /// Turn to a page of the pod's window.
     Turn(Page),
+    /// Pick a plan on the build page.
+    Pick(usize),
     /// Take a machine in hand.
     Hold(Machine),
     /// Put it down.
@@ -176,17 +178,20 @@ fn pay(game: &Mine, plan: usize) -> Step {
 /// The step itself, or the page that it takes if the pod's window is open. At
 /// that page the button says the rest.
 fn paged(game: &Mine, step: Step) -> Option<Step> {
-    let want = match step {
-        Step::Build(_) => Page::Build,
-        Step::Earn(_) => Page::Sell,
+    let (want, plan) = match step {
+        Step::Build(plan) => (Page::Build, Some(plan)),
+        Step::Earn(_) => (Page::Sell, None),
         _ => return Some(step),
     };
     let pod = |station: &&Station| station.machine == Machine::Pod;
     if game.base.opened().filter(pod).is_none() {
         return Some(step);
     }
-    let page = game.base.desk.map(|desk| desk.page);
-    (page != Some(want)).then_some(Step::Turn(want))
+    let desk = game.base.desk?;
+    if desk.page != want {
+        return Some(Step::Turn(want));
+    }
+    plan.filter(|&plan| plan != desk.plan).map(Step::Pick)
 }
 
 /// Whether the robot has been near a node.
@@ -408,8 +413,8 @@ impl Step {
                 let name = name(plan);
                 format!("Go to the pod, press {} and build the {name}", use_key?)
             }
-            // The window itself points at the page.
-            Self::Turn(_) => return None,
+            // The window itself points at the page, and at the plan.
+            Self::Turn(_) | Self::Pick(_) => return None,
             Self::Hold(machine) => {
                 let held = Held::Machine(machine);
                 let mut bar = game.bar().into_iter();
@@ -613,6 +618,9 @@ mod tests {
         desk.page = Page::Build;
         game.base.desk = Some(desk);
         assert_eq!(next(&game, DUG), None, "the button is right there");
+        desk.plan = furnace + 1;
+        game.base.desk = Some(desk);
+        assert_eq!(next(&game, DUG), Some(Step::Pick(furnace)));
         game.base.desk = None;
 
         let kit = game.kit(Machine::Furnace).unwrap();

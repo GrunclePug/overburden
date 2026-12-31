@@ -285,6 +285,20 @@ impl Panel<'_> {
         self.text_mid(x + w / 2, y + 4, text, color);
     }
 
+    /// A section to turn to, 22 pixels wide and tall.
+    pub fn rack(&mut self, [x, y]: [i32; 2], icon: SpriteId, on: bool, near: bool) {
+        if on {
+            self.slab([x, y, 22, 22], ORANGE);
+        } else {
+            self.round([x, y, 22, 21], 3, over(0, 0.35));
+            if near {
+                self.round([x, y, 22, 21], 3, over(WHITE, 0.1));
+            }
+        }
+        let light = if on || near { 1.0 } else { 0.72 };
+        self.lit_sprite(icon, x + 3, y + 2, light);
+    }
+
     /// Where a list of `all` rows stands of which `most` show, from `first`.
     pub fn scrollbar(&mut self, [x, y, h]: [i32; 3], first: usize, most: usize, all: usize) {
         self.rect(x, y, 4, h, 0x0d0a12);

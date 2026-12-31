@@ -6,7 +6,7 @@ use oxel_2d::{Art, ArtError, Canvas, Hud, Keys, SpriteId, View};
 use oxel_core::libm;
 use oxel_tiles::{Kind, TilePos};
 
-use overburden::base::{Machine, Order, Station};
+use overburden::base::{Machine, Order, Page, Station};
 use overburden::blocks::Form;
 use overburden::game::{Act, EMPTY, Held, KIT, Mine, Noise, TOOLS};
 use overburden::heads;
@@ -462,7 +462,9 @@ impl Board {
         self.known.nodes |= game.base.stations.iter().any(rig);
         let step = steps::next(game, self.known);
         self.windows.lead = match step {
-            Some(Step::Turn(page)) if self.goods.options.tips => Some(page),
+            _ if !self.goods.options.tips => None,
+            Some(Step::Turn(page)) => Some((page, None)),
+            Some(Step::Pick(plan)) => Some((Page::Build, Some(plan))),
             _ => None,
         };
         self.step = match self.step {
@@ -566,7 +568,7 @@ impl Board {
         let fit = Canvas::fit(view.size, LEAST);
         let scale = self.goods.options.scale(fit);
         if !paused {
-            self.windows.wheel(hud, scale);
+            self.windows.wheel(game, hud, scale);
         }
         let clicked = hud.ui.mouse_clicked();
         let cursor = hud.ui.cursor_pos();

@@ -3,11 +3,11 @@
 use overburden::base::{FLIGHT, FUEL, IN, LANDING, Machine, Order, Page, Station};
 use overburden::game::{Act, EMPTY, Held, KIT, Mine, Noise, TOOLS};
 use overburden::heads::{self, HEADS};
-use overburden::items::Product;
+use overburden::items::{Product, Section};
 use overburden::trouble::Trouble;
 use oxel_core::{Command, InputScript, SimRunner};
 use oxel_inventory::ItemId;
-use oxel_inventory::container::Stack;
+use oxel_inventory::container::{Container, Stack};
 use oxel_tiles::glam::DVec2;
 use oxel_tiles::{Body, Kind, TilePos};
 
@@ -679,16 +679,75 @@ fn a_tool_is_built_once() {
     assert_eq!(runner.game.held, 3, "past the tools it doesn't have");
     give(&mut runner, "copper_bar", 9);
     give(&mut runner, "brick", 4);
+    let drill = plan(&runner, Product::Tool(1));
     runner.game.money = 249;
-    assert_eq!(ask(&mut runner, Order::Build(1)), [Noise::Refuse]);
+    assert_eq!(ask(&mut runner, Order::Build(drill)), [Noise::Refuse]);
     runner.game.money = 300;
-    assert!(runner.game.can_build(1) && !runner.game.built(1));
-    assert_eq!(ask(&mut runner, Order::Build(1)), [Noise::Build]);
+    assert!(runner.game.can_build(drill) && !runner.game.built(drill));
+    assert_eq!(ask(&mut runner, Order::Build(drill)), [Noise::Build]);
     assert_eq!((runner.game.money, runner.game.held), (50, 1));
     assert_eq!(count(&runner, "copper_bar"), 1);
-    assert!(runner.game.built(1) && !runner.game.can_build(1));
+    assert!(runner.game.built(drill) && !runner.game.can_build(drill));
     let again = Runner::load(&runner.save().unwrap()).unwrap();
     assert_eq!(again.game.tools, [true, true, false]);
+}
+
+fn plan(runner: &Runner, makes: Product) -> usize {
+    let mut plans = runner.game.plans.iter();
+    plans.position(|plan| plan.makes == makes).unwrap()
+}
+
+#[test]
+fn what_runs_out_keeps_its_place_in_storage() {
+    let mut runner = at_the_pod();
+    let names = |runner: &Runner, section| {
+        let kept = runner.game.kept(section).into_iter();
+        let name = |id| runner.game.items.get(id).unwrap().name.clone();
+        kept.map(name).collect::<Vec<_>>()
+    };
+    assert_eq!(names(&runner, Section::Raw), [""; 0]);
+    // In whichever order they come, they stand in the same one.
+    for name in ["iron", "coal", "steel_belt", "belt", "stone"] {
+        give(&mut runner, name, 2);
+        play(&mut runner, 1, "[]");
+    }
+    let raw = ["stone", "coal", "iron"];
+    assert_eq!(names(&runner, Section::Raw), raw);
+    assert_eq!(names(&runner, Section::Belts), ["belt", "steel_belt"]);
+    assert_eq!(names(&runner, Section::Made), [""; 0]);
+    runner.game.hold = Container::loose(Some(500));
+    play(&mut runner, 5, "[]");
+    assert_eq!(names(&runner, Section::Raw), raw, "none are left");
+    let again = Runner::load(&runner.save().unwrap()).unwrap();
+    assert_eq!(names(&again, Section::Raw), raw);
+}
+
+#[test]
+fn the_build_page_opens_where_it_was() {
+    let mut runner = at_the_pod();
+    let at = |runner: &Runner| runner.game.base.desk.unwrap().plan;
+    let open = |runner: &mut Runner| {
+        runner.game.base.desk = None;
+        assert_eq!(press(runner, "Use"), [Noise::Open]);
+    };
+    open(&mut runner);
+    assert_eq!(at(&runner), plan(&runner, furnace(&runner)));
+    let belt = plan(&runner, Product::Item(item(&runner, "belt")));
+    ask(&mut runner, Order::Pick(belt));
+    open(&mut runner);
+    assert_eq!(at(&runner), belt);
+    // A head that was built makes way for the next one.
+    let copper = plan(&runner, Product::Head(0, 1));
+    ask(&mut runner, Order::Pick(copper));
+    open(&mut runner);
+    assert_eq!(at(&runner), copper);
+    runner.game.heads[0] = 1;
+    open(&mut runner);
+    assert_eq!(at(&runner), plan(&runner, Product::Head(0, 2)));
+}
+
+fn furnace(runner: &Runner) -> Product {
+    Product::Item(item(runner, "furnace"))
 }
 
 #[test]

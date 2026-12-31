@@ -1103,6 +1103,15 @@ impl Game for Mine {
         game.base.block = game.base.block.and_then(item);
         let spare = std::mem::take(&mut game.base.spare).into_iter();
         game.base.spare = spare.filter_map(|(id, n)| Some((item(id)?, n))).collect();
+        let had = std::mem::take(&mut game.base.had).into_iter();
+        game.base.had = had.filter_map(item).collect();
+        if game.base.had.is_empty() {
+            // Older saves only know what the machines made and used.
+            let flow = &game.base.flow;
+            let ids = game.items.iter().map(|(id, _)| id);
+            let had = ids.filter(|&id| flow.total(id) != [0, 0]);
+            game.base.had = had.collect();
+        }
         let keeps = std::mem::take(&mut game.base.keeps);
         let keeps = keeps.into_iter();
         game.base.keeps = keeps.filter_map(|(id, n)| Some((item(id)?, n))).collect();

@@ -10,7 +10,7 @@ use oxel_tiles::TilePos;
 use overburden::base::{CARBON, Desk, FLIGHT, FUEL, IN, Machine, OUT, Order, Page, Station};
 use overburden::game::{Act, Held, KIT, Mine};
 use overburden::heads;
-use overburden::items::{Group, Plan, Product, Recipe};
+use overburden::items::{Group, Plan, Product, Recipe, Section};
 use overburden::setup::Sorter;
 use overburden::stores::{ARMFUL, parts};
 
@@ -25,7 +25,7 @@ use crate::sides;
 use crate::spout;
 use crate::stock::{self, Goods, Line, Purse, label};
 use crate::tree::{self, Tree};
-use crate::widgets::{DIM, Extra, Hand, Press, wrap};
+use crate::widgets::{DIM, Extra, Hand, Press};
 use crate::winch::Winch;
 
 /// Ticks a window takes to settle, and to change its height with its page.
@@ -43,7 +43,7 @@ const GAP: i32 = 9;
 const BOTTOM: i32 = 56;
 const STATUS: [i32; 2] = [160, 62];
 /// How wide the pod's window is, and how tall at most.
-const POD: [i32; 2] = [346, 262];
+const POD: [i32; 2] = [372, 262];
 const FURNACE: [i32; 2] = [346, 200];
 /// As with the pod, there may be more room than the winch needs.
 const WINCH: [i32; 2] = [346, 226];
@@ -57,9 +57,13 @@ pub const FOOT: i32 = 38;
 const LEAST: i32 = 220;
 /// How wide a number is with a button on each side of it.
 const STEPPER: i32 = 56;
-/// How tall a plan is with the gap below it, and each more line of its text.
-const CARD: i32 = 36;
-const LINE: i32 = 14;
+/// The room for the sections beside a list, and from one of them to the next.
+const RAIL: i32 = 26;
+const TAB: i32 = 25;
+/// The room below the plans for what the one picked is for.
+const ABOUT: i32 = 16;
+/// The least room for two columns of items beside each other.
+const PAIR: i32 = 300;
 /// Screen pixels that a notch of the wheel moves Oxel's lists by.
 const NOTCH: f32 = 36.0;
 /// The ID of the first list, for Oxel.
@@ -69,6 +73,22 @@ pub const FIRE: u32 = 0xffb35c;
 /// What filling a machine up adds, and a lock on a slot.
 const MORE: u32 = 0x9dff8a;
 const LOCK: [u32; 3] = [0xfff3b0, GOLD, 0xc98a1e];
+
+/// The sections of each page of the pod's, some of them side by side.
+const SELLS: &[&[Section]] = &[&[Section::Raw], &[Section::Made], &[Section::Blocks]];
+const STORES: &[&[Section]] = &[
+    &[Section::Raw, Section::Made],
+    &[Section::Blocks],
+    &[Section::Belts],
+    &[Section::Machines],
+    &[Section::Tools],
+];
+const BUILDS: &[&[Section]] = &[
+    &[Section::Tools],
+    &[Section::Machines],
+    &[Section::Belts],
+    &[Section::Blocks],
+];
 
 const PAGES: [(Page, &str); 3] = [
     (Page::Sell, "Sell"),
@@ -427,6 +447,17 @@ fn alone([width, height]: [i32; 2], size: [i32; 2]) -> Spot {
     }
 }
 
+/// How tall each of so many rows is in a list, and how many of them show. A list closes
+/// up a little if all of it fits then.
+fn spacing(tall: i32, rows: usize) -> (i32, usize) {
+    // For the grass on the first ground, and the edges of up to four of them.
+    let room = tall - 11;
+    let most = |each: i32| (room / each).max(1) as usize;
+    let mut tries = (ROW - 2..=ROW).rev();
+    let each = tries.find(|&each| most(each) >= rows).unwrap_or(ROW);
+    (each, most(each))
+}
+
 /// How many rows of a list show, and from which one on.
 fn part(all: usize, most: usize, first: usize) -> std::ops::Range<usize> {
     let first = first.min(all.saturating_sub(most));
@@ -496,22 +527,33 @@ impl Shelf {
         }
     }
 
-    /// Puts what is new first, and what can't be built yet last. The page does
-    /// this when it opens, so that nothing moves under the mouse.
+    /// Leaves out the tools that the robot has. The page does this when it opens, so
+    /// that nothing moves under the mouse.
     fn sort(&mut self, game: &Mine) {
         self.order = (0..game.plans.len())
-            .filter(|&plan| game.offers(plan))
+            .filter(|&plan| game.offers(plan) && !game.built(plan))
             .collect();
-        self.order.sort_by_key(|&plan| {
-            if self.new[plan] {
-                0
-            } else if !self.known[plan] {
-                3
-            } else {
-                1 + u32::from(game.built(plan))
-            }
-        });
     }
+
+    /// The plans of a section, from the top of the page down.
+    fn of(&self, game: &Mine, section: Section) -> Vec<usize> {
+        let order = self.order.iter().copied();
+        order
+            .filter(|&plan| game.plans[plan].section == section)
+            .collect()
+    }
+}
+
+/// What a section has to tell from the side of its page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Mark {
+    Nothing,
+    /// There is a new plan in it.
+    New,
+    /// Some of it sells.
+    Sells,
+    /// The first steps lead there.
+    Lead,
 }
 
 /// What a window belongs to.
@@ -544,8 +586,11 @@ pub struct Windows {
     /// Ticks since then.
     age: u32,
     page: Page,
-    /// The page before, and ticks since it was turned.
-    before: (Page, u32),
+    /// The sections that the pages of the pod's were last at, for as long as the game
+    /// runs. The build page is where its plan is.
+    racks: [usize; 2],
+    /// The plans that were last picked, one of each section.
+    picks: Vec<usize>,
     /// What is in the station.
     store: Vec<Line>,
     /// Ticks left to say yes to packing up.
@@ -554,10 +599,13 @@ pub struct Windows {
     /// how many of its rows don't show.
     list: Option<([i32; 4], usize)>,
     first: usize,
-    /// How many lists there have been, which tells them apart.
+    /// How many windows there have been, which tells their lists apart. Those of the
+    /// pod's window stay the same, and stay where they are.
     lists: u64,
-    /// The page that the first steps lead to.
-    pub lead: Option<Page>,
+    /// The list that `list` is about.
+    drawn: u64,
+    /// The page that the first steps lead to, and the plan there.
+    pub lead: Option<(Page, Option<usize>)>,
 }
 
 impl Windows {
@@ -578,12 +626,14 @@ impl Windows {
             open: None,
             age: 0,
             page: Page::Sell,
-            before: (Page::Sell, u32::MAX),
+            racks: [0; 2],
+            picks: Vec::new(),
             store: Vec::new(),
             sure: 0,
             list: None,
             first: 0,
             lists: 0,
+            drawn: 0,
             lead: None,
         })
     }
@@ -596,6 +646,12 @@ impl Windows {
         let pod = station.is_some_and(|station| station.machine == Machine::Pod);
         let picked = desk.filter(|_| pod).map(|desk| desk.plan);
         self.shelf.follow(game, picked);
+        if let Some(picked) = picked {
+            let section = game.plans[picked].section;
+            self.picks
+                .retain(|&plan| game.plans[plan].section != section);
+            self.picks.push(picked);
+        }
         if game.base.overview {
             if self.open == Some(Open::Overview) {
                 self.age = self.age.saturating_add(1);
@@ -623,7 +679,6 @@ impl Windows {
         };
         self.sure = self.sure.saturating_sub(1);
         self.age = self.age.saturating_add(1);
-        self.before.1 = self.before.1.saturating_add(1);
         let counts = game.items.iter().map(|(id, _)| station.store.count(id));
         let open = Some(Open::Station(desk.station, station.machine));
         if self.open != open {
@@ -633,7 +688,6 @@ impl Windows {
             self.sure = 0;
             self.lists += 1;
             self.page = desk.page;
-            self.before = (desk.page, u32::MAX);
             self.store = counts.map(Line::new).collect();
             self.winch.1.open(game, station);
             self.lab.1.open(game);
@@ -645,10 +699,8 @@ impl Windows {
             }
         }
         if self.page != desk.page {
-            self.before = (self.page, 0);
             self.shelf.sort(game);
             self.page = desk.page;
-            self.lists += 1;
         }
     }
 
@@ -693,18 +745,46 @@ impl Windows {
 
     /// Moves the list with the wheel, by a row for each notch. A pixel of the
     /// canvas is `scale` on the screen.
-    pub fn wheel(&mut self, hud: &mut Hud<'_>, scale: u32) {
+    pub fn wheel(&mut self, game: &Mine, hud: &mut Hud<'_>, scale: u32) {
         if self.open == Some(Open::Overview) {
             self.overview.wheel(hud, scale);
             return;
         }
-        let Some((rect, hidden)) = self.list else {
+        let id = self.list_id(game);
+        let Some((rect, hidden)) = self.list.filter(|_| self.drawn == id) else {
+            // Only the next picture tells how long it is. Until then it stays put.
+            let down = hud.ui.scroll_region(id, [-1.0, -1.0, 0.0, 0.0], f32::MAX);
+            self.first = (down / NOTCH).round() as usize;
             return;
         };
         let rect = rect.map(|side| side as f32 * scale as f32);
         let tall = rect[3] + hidden as f32 * NOTCH;
-        let down = hud.ui.scroll_region(LISTS + self.lists, rect, tall);
+        let down = hud.ui.scroll_region(id, rect, tall);
         self.first = (down / NOTCH).round() as usize;
+    }
+
+    /// The ID of the list that shows, for Oxel. It keeps how far down each one is.
+    fn list_id(&self, game: &Mine) -> u64 {
+        LISTS
+            + if self.is_pod() {
+                self.page as u64 * 8 + self.rack(game) as u64
+            } else {
+                64 + self.lists
+            }
+    }
+
+    /// The section that shows, by its number on the page.
+    fn rack(&self, game: &Mine) -> usize {
+        match self.page {
+            Page::Sell => self.racks[0],
+            Page::Store => self.racks[1],
+            Page::Build => {
+                let plan = game.base.desk.and_then(|desk| game.plans.get(desk.plan));
+                let mut racks = BUILDS.iter();
+                let at = plan.and_then(|plan| racks.position(|rack| rack[0] == plan.section));
+                at.unwrap_or(0)
+            }
+        }
     }
 
     /// Where the window that is open goes. `hold` is where the hold begins.
@@ -730,17 +810,6 @@ impl Windows {
         })
     }
 
-    /// How tall the window is on its way from one page to another.
-    fn height(&self, most: i32, plans: i32) -> i32 {
-        let tall = |page| match page {
-            Page::Build => most.min(TOP + FOOT + plans),
-            Page::Sell | Page::Store => most,
-        };
-        let (from, to) = (tall(self.before.0), tall(self.page));
-        let part = ease(self.before.1 as f32 / SETTLE);
-        from + ((to - from) as f32 * part).round() as i32
-    }
-
     /// Draws the window that is open.
     pub fn draw(
         &mut self,
@@ -752,6 +821,7 @@ impl Windows {
         hold: i32,
     ) {
         self.list = None;
+        self.drawn = self.list_id(game);
         if game.base.overview {
             self.mine(panel, goods, game, touch, hold);
             return;
@@ -771,14 +841,7 @@ impl Windows {
         };
         let Spot { x, y, w, .. } = spot;
         let pod = station.machine == Machine::Pod;
-        let h = if pod {
-            let cards = cards(panel.canvas(), game, w - 18);
-            let shown = self.shelf.order.iter();
-            let plans = shown.map(|&plan| card(&cards[plan])).sum();
-            self.height(spot.h, plans)
-        } else {
-            spot.h
-        };
+        let h = spot.h;
         let y = self.drop(y);
         let rect = [x, y, w, h];
         let sight = Sight {
@@ -959,7 +1022,8 @@ impl Windows {
             if !on {
                 touch.press(rect, Order::Turn(page));
             }
-            if self.lead == Some(page) && !on {
+            let leads = self.lead.is_some_and(|(to, _)| to == page);
+            if leads && !on {
                 let beat = libm::sinf(self.age as f32 * 0.1) * 0.5 + 0.5;
                 panel.round(
                     [at - 1, y + 33, wide + 2, 20],
@@ -978,6 +1042,51 @@ impl Windows {
         if let Some(key) = key {
             panel.key(at + 2, y + 37, &key, false);
         }
+    }
+
+    /// The sections of a page, down its left side. Returns the one that was clicked on.
+    fn rail(
+        &self,
+        panel: &mut Panel<'_>,
+        sight: Sight<'_>,
+        touch: &mut Touch,
+        [x, y]: [i32; 2],
+        racks: &[&[Section]],
+        marks: impl Fn(Section) -> Mark,
+    ) -> Option<usize> {
+        const SIDE: i32 = 22;
+        let Sight { goods, game, .. } = sight;
+        let shown = self.rack(game);
+        let beat = libm::sinf(self.age as f32 * 0.1) * 0.5 + 0.5;
+        let mut clicked = None;
+        for (i, rack) in racks.iter().enumerate() {
+            let at = y + TAB * i as i32;
+            let (on, near) = (i == shown, touch.hand.over([x, at, SIDE, SIDE]));
+            let mark = rack.iter().map(|&section| marks(section));
+            let mark = mark.max().unwrap_or(Mark::Nothing);
+            if mark == Mark::Lead && !on {
+                let around = [x - 1, at - 1, SIDE + 2, SIDE + 1];
+                panel.round(around, 3, over(GOLD, 0.35 + 0.6 * beat));
+                panel.round([x, at, SIDE, SIDE - 1], 3, ink(0x2b2023));
+            }
+            panel.rack([x, at], goods.section(game, rack[0]), on, near);
+            match mark {
+                Mark::New if !on => panel.lamp(x + SIDE - 6, at + 1, [0xfff3b0, GOLD]),
+                Mark::Sells => panel.sprite(goods.coin, x + SIDE - 9, at + SIDE - 10),
+                _ => {}
+            }
+            if near {
+                let name = match **rack {
+                    [section] => section.label(),
+                    _ => "Materials",
+                };
+                touch.hint = Some((name.to_owned(), false));
+                if touch.hand.clicked && !on {
+                    clicked = Some(i);
+                }
+            }
+        }
+        clicked
     }
 
     /// A button for `order` at the bottom. Returns whether the mouse is over it.
@@ -1041,19 +1150,19 @@ impl Windows {
     fn rows(
         panel: &mut Panel<'_>,
         touch: &mut Touch,
-        [x, y, w]: [i32; 3],
+        [x, y, w, tall]: [i32; 4],
         rows: Vec<(Row, Option<Offer>)>,
     ) {
         let (mut rows, offers): (Vec<Row>, Vec<_>) = rows.into_iter().unzip();
-        let at = places(&rows, x, y, ROW);
+        let at = places(&rows, x, y, tall);
         for ((row, offer), [_, top]) in rows.iter_mut().zip(offers).zip(at) {
             if let Some(offer) = offer
                 && row.open > 0.95
             {
-                row.picked = touch.take_up([x, top - 1, w, ROW], offer);
+                row.picked = touch.take_up([x, top - 1, w, tall], offer);
             }
         }
-        panel.rows(x, y, w, &rows, ROW);
+        panel.rows(x, y, w, &rows, tall);
     }
 
     /// Everything that sells, how much of it stays and what the rest is worth.
@@ -1067,13 +1176,30 @@ impl Windows {
     ) {
         let [x, y, w, h] = rect;
         let Sight { goods, game, .. } = sight;
-        let lines = carried.iter().zip(&self.store);
-        let items: Vec<(ItemId, Line)> = (game.items.iter().map(|(id, _)| id))
-            .zip(lines.map(|(here, there)| here.with(*there)))
-            .filter(|&(id, line)| line.open > 0.0 && game.worth(id) > 0)
+        let marks = |section| {
+            let some = |&item: &ItemId| game.surplus(item) > 0;
+            if game.kept(section).iter().any(some) {
+                Mark::Sells
+            } else {
+                Mark::Nothing
+            }
+        };
+        let to = self.rail(panel, sight, touch, [x + 9, y + TOP], SELLS, marks);
+        let sections = SELLS[self.racks[0]].iter();
+        self.racks[0] = to.unwrap_or(self.racks[0]);
+        let items: Vec<(ItemId, Line)> = sections
+            .flat_map(|&section| game.kept(section))
+            .filter(|&item| game.worth(item) > 0)
+            .filter_map(|item| {
+                let at = item.0 as usize;
+                let line = carried.get(at)?.with(*self.store.get(at)?);
+                Some((item, line.stays()))
+            })
             .collect();
+        // Beside the sections.
+        let [x, w] = [x + RAIL, w - RAIL];
         let (left, top, tall) = (x + 9, y + TOP + 13, h - TOP - FOOT - 13);
-        let most = ((tall - 13) / ROW).max(1) as usize;
+        let (high, most) = spacing(tall, items.len());
         let shown = part(items.len(), most, self.first);
         let hidden = items.len().saturating_sub(most);
         let wide = w - 18 - if hidden > 0 { 7 } else { 0 };
@@ -1109,6 +1235,8 @@ impl Windows {
             };
             row.inset = have;
             row.count = short(line.shown);
+            let room = wide - 25 - 8 - have - panel.canvas().width(&row.count);
+            row.name = row.name.map(|name| fitting(panel.canvas(), name, room));
             row.dim = sells == 0;
             let one = each.map(|inset| (format!("${worth}"), inset));
             row.prices = one.into_iter().chain([(total, 6)]).collect();
@@ -1117,23 +1245,23 @@ impl Windows {
         }
         let from = end - keep - STEPPER;
         let mut keeps = Vec::new();
-        let at = places(&rows, left, top, ROW);
+        let at = places(&rows, left, top, high);
         for ((&id, row), [_, line]) in ids.iter().zip(&mut rows).zip(at) {
             if row.open <= 0.95 {
                 continue;
             }
-            keeps.push((id, line + 1));
-            if !touch.hand.over([from, line, STEPPER, ROW]) {
-                row.picked = touch.take_up([left, line - 1, wide, ROW], sale(game, goods, id));
+            keeps.push((id, line + (high - 16) / 2));
+            if !touch.hand.over([from, line, STEPPER, high]) {
+                row.picked = touch.take_up([left, line - 1, wide, high], sale(game, goods, id));
             }
         }
         if rows.is_empty() {
             let middle = (x + w / 2, top + tall / 2);
-            panel.text_mid(middle.0, middle.1 - 12, "Nothing to sell yet", CREAM);
+            panel.text_mid(middle.0, middle.1 - 12, "Nothing here to sell yet", CREAM);
             let text = "Dig something up and bring it here";
             panel.text_mid(middle.0, middle.1 + 4, text, DIM);
         } else {
-            panel.rows(left, top, wide, &rows, ROW);
+            panel.rows(left, top, wide, &rows, high);
         }
         for (id, line) in keeps {
             Self::stepper(panel, sight, touch, id, [from, line]);
@@ -1225,38 +1353,62 @@ impl Windows {
         let text = format!("{} kg", goods.number(shown));
         Self::status(panel, rect, &text, DIM);
 
-        let items: Vec<(ItemId, &Line)> = (game.items.iter().map(|(id, _)| id))
-            .zip(&self.store)
-            .filter(|(_, line)| line.open > 0.0)
-            .collect();
+        let marks = |_| Mark::Nothing;
+        let to = self.rail(panel, sight, touch, [x + 9, y + TOP], STORES, marks);
+        let sections = STORES[self.racks[1]].iter();
+        self.racks[1] = to.unwrap_or(self.racks[1]);
+        let mut lists: Vec<Vec<ItemId>> = sections.map(|&section| game.kept(section)).collect();
+        let [left, inner] = [x + 9 + RAIL, w - 18 - RAIL];
         let (top, tall) = (y + TOP, h - TOP - FOOT);
-        let most = ((tall - 13) / ROW).max(1) as usize;
-        let hidden = items.len().saturating_sub(2 * most);
-        self.list = Some(([x + 9, top, w - 18, tall], hidden));
-        let window = part(items.len(), 2 * most, self.first);
+        let (_, full) = spacing(tall, usize::MAX);
+        let pair = inner >= PAIR;
+        if !pair {
+            lists = vec![lists.concat()];
+        } else if let [list] = &mut *lists {
+            // The second column goes on where the first one ends.
+            let rows = list.len().div_ceil(2).max(full);
+            let rest = list.split_off(rows.min(list.len()));
+            lists.push(rest);
+        }
+        let longest = lists.iter().map(Vec::len).max().unwrap_or(0);
+        let (each, most) = spacing(tall, longest);
+        let hidden = longest.saturating_sub(most);
+        self.list = Some(([left, top, inner, tall], hidden));
+        let window = part(longest, most, self.first);
         let bar = if hidden > 0 { 7 } else { 0 };
-        let wide = (w - 18 - 8 - bar) / 2;
+        let wide = if pair {
+            (inner - 8 - bar) / 2
+        } else {
+            inner - bar
+        };
         if hidden > 0 {
             let at = [x + w - 13, top, tall];
-            panel.scrollbar(at, window.start, 2 * most, items.len());
+            panel.scrollbar(at, window.start, most, longest);
         }
-        let mut columns = items[window].chunks(most);
-        for left in [x + 9, x + 9 + wide + 8] {
+        let none = lists.iter().all(Vec::is_empty);
+        for (at, list) in (0..).zip(lists) {
+            let left = left + at * (wide + 8);
             panel.well(left, top, wide, tall, 0x100d16);
-            let column = columns.next().unwrap_or_default();
             let mut rows: Vec<(Row, Option<Offer>)> = Vec::new();
-            for &(id, line) in column {
+            for id in list.into_iter().skip(window.start).take(most) {
+                let Some(line) = self.store.get(id.0 as usize) else {
+                    continue;
+                };
                 let some = station.store.count(id) > 0;
                 let offer = some.then(|| take(game, goods, station, id));
-                rows.extend(goods.row(game, id, line, true).map(|row| (row, offer)));
+                let mut row = goods.row(game, id, &line.stays(), true);
+                if let Some(row) = &mut row {
+                    row.dim = line.shown == 0;
+                }
+                rows.extend(row.map(|row| (row, offer)));
             }
             if !rows.is_empty() {
-                Self::rows(panel, touch, [left, top, wide], rows);
+                Self::rows(panel, touch, [left, top, wide, each], rows);
             }
         }
-        if items.is_empty() {
-            let line = top + tall / 2 - 4;
-            panel.text_mid(x + 9 + wide / 2, line, "Nothing in here yet", DIM);
+        if none {
+            let middle = (left + inner / 2, top + tall / 2 - 4);
+            panel.text_mid(middle.0, middle.1, "Nothing in here yet", DIM);
         }
         let order = (!game.hold.is_empty()).then_some(Order::PutAll);
         let part = |stack: &Stack| {
@@ -1288,37 +1440,65 @@ impl Windows {
         let Sight {
             goods, game, desk, ..
         } = sight;
-        let (top, tall) = (y + TOP, h - TOP - FOOT);
-        let texts = cards(panel.canvas(), game, w - 18);
-        // It ends where the last ones fit, and shows as many as fit from there.
-        let fit = |plans: &mut dyn Iterator<Item = &usize>| {
-            let mut room = tall;
-            let fits = plans.take_while(|&&plan| {
-                room -= card(&texts[plan]);
-                room >= 0
-            });
-            fits.count().max(1)
+        let wanted = match self.lead {
+            Some((Page::Build, plan)) => plan,
+            _ => None,
         };
-        let order = &self.shelf.order;
-        let hidden = order.len() - fit(&mut order.iter().rev()).min(order.len());
-        self.list = Some(([x + 9, top, w - 18, tall], hidden));
-        let first = self.first.min(hidden);
-        let most = fit(&mut order[first..].iter());
-        let shown = first..(first + most).min(order.len());
-        let wide = w - 18 - if hidden > 0 { 7 } else { 0 };
-        if hidden > 0 {
-            let at = [x + w - 13, top, tall - 3];
-            panel.scrollbar(at, first, order.len() - hidden, order.len());
-        }
-        let mut line = top;
-        for &i in &self.shelf.order[shown] {
-            let high = card(&texts[i]);
-            let rect = [x + 9, line, wide, high - 3];
-            line += high;
-            if line <= top + tall {
-                self.plan(panel, sight, touch, rect, i, &texts[i]);
+        let marks = |section| {
+            let is = |plan: usize| game.plans[plan].section == section;
+            if wanted.is_some_and(is) {
+                Mark::Lead
+            } else if (0..game.plans.len()).any(|plan| self.shelf.new[plan] && is(plan)) {
+                Mark::New
+            } else {
+                Mark::Nothing
+            }
+        };
+        if let Some(to) = self.rail(panel, sight, touch, [x + 9, y + TOP], BUILDS, marks) {
+            let plans = self.shelf.of(game, BUILDS[to][0]);
+            let last = self.picks.iter().find(|&plan| plans.contains(plan));
+            // One that can be picked already, if there is any.
+            let known = plans.iter().find(|&&plan| secret(game, plan).is_none());
+            if let Some(&plan) = last.or(known).or(plans.first()) {
+                touch.order = Some(Order::Pick(plan));
             }
         }
+        let plans = self.shelf.of(game, BUILDS[self.rack(game)][0]);
+        let [left, inner] = [x + 9 + RAIL, w - 18 - RAIL];
+        let (top, tall) = (y + TOP, h - TOP - FOOT - ABOUT);
+        let most = (tall / ROW).max(1) as usize;
+        let hidden = plans.len().saturating_sub(most);
+        self.list = Some(([left, top, inner, tall], hidden));
+        let shown = part(plans.len(), most, self.first);
+        let wide = inner - if hidden > 0 { 7 } else { 0 };
+        if hidden > 0 {
+            let at = [x + w - 13, top, ROW * most as i32 - 2];
+            panel.scrollbar(at, shown.start, most, plans.len());
+        }
+        let mut about = desk.plan;
+        for (i, &plan) in (0..).zip(&plans[shown]) {
+            let rect = [left, top + i * ROW, wide, ROW - 2];
+            if touch.hand.over(rect) {
+                about = plan;
+            }
+            self.plan(panel, sight, touch, rect, plan, wanted == Some(plan));
+        }
+        // What that one is for, and how many there are in storage.
+        let line = y + h - FOOT - 13;
+        let stored = match game.plans.get(about).map(|plan| plan.makes) {
+            Some(Product::Item(item)) => sight.station.store.count(item),
+            _ => 0,
+        };
+        let mut end = x + w - 10;
+        if stored > 0 {
+            let text = format!("{} in storage", goods.number(stored));
+            panel.text_to(end, line, &text, DIM);
+            end -= panel.canvas().width(&text) + 6;
+        }
+        let text = use_of(game, about);
+        // It may take the room beside the sections, too.
+        let from = left.min(end - panel.canvas().width(&text)).max(x + 9);
+        panel.text(from, line, &text, 0xc9bba8);
         let Some(plan) = game.plans.get(desk.plan) else {
             return;
         };
@@ -1356,7 +1536,7 @@ impl Windows {
         panel.text_mid(x + w - 9 - half / 2, y + h - 26, &text, color);
     }
 
-    /// One plan, its use and its costs.
+    /// One plan and its costs. It shines if the first steps lead to it.
     fn plan(
         &self,
         panel: &mut Panel<'_>,
@@ -1364,7 +1544,7 @@ impl Windows {
         touch: &mut Touch,
         [x, y, w, h]: [i32; 4],
         index: usize,
-        about: &[String],
+        wanted: bool,
     ) {
         let Sight { goods, game, .. } = sight;
         let picked = sight.desk.plan == index;
@@ -1374,7 +1554,7 @@ impl Windows {
         let ready = game.can_build(index);
         // What can be built right now is lit, and the rest is in the dark.
         let back = match (ready, locked) {
-            (true, _) => 0x2c2320,
+            (true, _) => 0x3a2a22,
             (false, true) => 0x121017,
             (false, false) => 0x191520,
         };
@@ -1388,47 +1568,41 @@ impl Windows {
         } else if near {
             panel.veil(x, y, w, h, WHITE, 0.05);
         }
+        let beat = libm::sinf(self.age as f32 * 0.1) * 0.5 + 0.5;
+        if wanted && !picked {
+            panel.veil(x, y, w, h, GOLD, 0.1 + 0.2 * beat);
+        }
         panel.inset(x, y, w, h);
         let (icon, name) = goods.product(game, plan.makes);
-        let hole = match (ready, locked) {
-            (true, _) => 0x4a3524,
-            (false, true) => 0x2a2533,
-            (false, false) => 0x15111c,
-        };
-        panel.well(x + 6, y + 4, 25, 25, hole);
-        panel.inset(x + 6, y + 4, 25, 25);
         let light = match (built, locked) {
             (_, true) => 0.0,
             (true, _) => 0.4,
             _ => 1.0,
         };
-        panel.lit_sprite(icon, x + 10, y + 8, light);
-        let (first, second) = match (built || locked, ready) {
-            (true, _) => (DIM, 0x7d7486),
-            (false, true) => (CREAM, 0xc9bba8),
-            (false, false) => (0xd8cfd4, DIM),
+        panel.lit_sprite(icon, x + 5, y, light);
+        let first = match (built || locked, ready) {
+            (true, _) => DIM,
+            (false, true) => CREAM,
+            (false, false) => 0xd8cfd4,
         };
-        panel.text(x + 39, y + 6, &name, first);
-        for (i, line) in (0..).zip(about) {
-            panel.text(x + 39, y + 20 + i * LINE, line, second);
-        }
-        let mut after = x + 39 + panel.canvas().width(&name) + 5;
+        let line = y + 4;
+        panel.text(x + 25, line, &name, first);
+        let mut after = x + 25 + panel.canvas().width(&name) + 5;
         if plan.count > 1 {
             let text = format!("×{}", plan.count);
-            panel.text(after, y + 6, &text, if locked { 0x7d7486 } else { GOLD });
+            panel.text(after, line, &text, if locked { 0x7d7486 } else { GOLD });
             after += panel.canvas().width(&text) + 5;
         }
         if self.shelf.new[index] {
-            let beat = libm::sinf(self.age as f32 * 0.1) * 0.5 + 0.5;
-            panel.badge(after, y + 6, "New", 0.4 * beat);
+            panel.badge(after, line, "New", 0.4 * beat);
         }
         let mut at = x + w - 8;
         if built {
-            panel.text_to(at, y + 6, "Built", DIM);
+            panel.text_to(at, line, "Built", DIM);
             return;
         }
         if locked {
-            panel.lock(at - 10, y + 5, [0x8d8496, 0x5f5a6c, 0x3d3948]);
+            panel.lock(at - 10, y + 3, [0x8d8496, 0x5f5a6c, 0x3d3948]);
             return;
         }
         let color = |fine| if fine { GOLD } else { RED };
@@ -1449,9 +1623,9 @@ impl Windows {
         }
         for (item, count, have, text) in takes {
             let wide = panel.canvas().width(&text) + 18;
-            panel.text_to(at, y + 6, &text, color(have >= count));
-            panel.sprite(goods.icon(item), at - wide, y + 1);
-            if touch.hand.over([at - wide, y, wide, 17]) {
+            panel.text_to(at, line, &text, color(have >= count));
+            panel.sprite(goods.icon(item), at - wide, y);
+            if touch.hand.over([at - wide, y, wide, h]) {
                 let text = format!("{}: you have {}", label(game, item), goods.number(have));
                 touch.hint = Some((text, have < count));
             }
@@ -1460,8 +1634,8 @@ impl Windows {
         if plan.coins > 0 {
             let text = goods.number(plan.coins);
             let wide = panel.canvas().width(&text) + 12;
-            panel.text_to(at, y + 6, &text, color(game.money >= plan.coins));
-            panel.sprite(goods.coin, at - wide, y + 6);
+            panel.text_to(at, line, &text, color(game.money >= plan.coins));
+            panel.sprite(goods.coin, at - wide, line);
         }
     }
 
@@ -1788,24 +1962,31 @@ impl Windows {
     }
 }
 
-/// What every plan is for, in lines that fit on cards `w` wide.
-fn cards(canvas: &Canvas<'_>, game: &Mine, w: i32) -> Vec<Vec<String>> {
-    // A scrollbar may still come beside them.
-    let lines = |(i, plan): (usize, &Plan)| {
-        let study = secret(game, i);
-        let study = study.map(|topic| {
-            // Most are called what they give, which is what the card is called.
-            let name = plan_name(game, plan);
-            let what = if name == topic { "it" } else { topic };
-            format!("Study {what} at the research station")
-        });
-        wrap(
-            canvas,
-            study.as_ref().unwrap_or(&plan.about),
-            w - 39 - 6 - 7,
-        )
+/// What a plan is for, or what has to be found out before it can be built.
+fn use_of(game: &Mine, plan: usize) -> String {
+    let Some(topic) = secret(game, plan) else {
+        return game
+            .plans
+            .get(plan)
+            .map_or_else(String::new, |plan| plan.about.clone());
     };
-    game.plans.iter().enumerate().map(lines).collect()
+    // Most are called what they give, which is what the plan is called.
+    let what = if plan_name(game, &game.plans[plan]) == topic {
+        "it"
+    } else {
+        topic
+    };
+    format!("Study {what} at the research station")
+}
+
+/// A name without the word that its section says anyway, if it is too wide.
+fn fitting(canvas: &Canvas<'_>, name: String, room: i32) -> String {
+    if canvas.width(&name) <= room {
+        return name;
+    }
+    let mut ends = [" brick", " bar", " ore"].iter();
+    let short = ends.find_map(|end| name.strip_suffix(end));
+    short.map_or_else(|| name.clone(), str::to_owned)
 }
 
 /// The name of what a plan makes.
@@ -1820,11 +2001,6 @@ fn plan_name(game: &Mine, plan: &Plan) -> String {
 /// What has to be studied before a plan can be built, by its name.
 fn secret(game: &Mine, plan: usize) -> Option<&str> {
     game.secret(plan).map(|topic| &*game.topics[topic].label)
-}
-
-/// How tall a plan with this text is.
-fn card(about: &[String]) -> i32 {
-    CARD + LINE * (about.len() as i32 - 1)
 }
 
 /// What a plan still lacks, items first and then coins.
@@ -2090,7 +2266,7 @@ mod tests {
     }
 
     #[test]
-    fn the_build_page_shows_new_plans_first_and_secrets_last() {
+    fn plans_keep_their_place_on_the_build_page() {
         let mut game = game();
         let find = |game: &Mine, name: &str| {
             let item = game.items.find(name).map(Product::Item);
@@ -2098,22 +2274,56 @@ mod tests {
             plans.position(|plan| Some(plan.makes) == item).unwrap()
         };
         let mut shelf = Shelf::new(&game);
-        let (rig, charge) = (find(&game, "rig"), find(&game, "charge"));
-        assert_eq!(shelf.order[0], find(&game, "furnace"));
-        let secrets = shelf.order.len() - 5;
-        assert!(shelf.order[secrets..].contains(&rig), "{:?}", shelf.order);
+        let charge = find(&game, "charge");
+        let tools = shelf.of(&game, Section::Tools);
+        assert_eq!(tools.last(), Some(&charge), "{tools:?}");
         assert!(!shelf.new.contains(&true), "nothing is new at first");
 
+        // One that was found out is new until it was picked, and stays where it is.
         let topic = game.secret(charge).unwrap();
         game.studied[topic] = true;
         shelf.follow(&game, None);
         shelf.sort(&game);
-        assert_eq!(shelf.order[0], charge);
-        // It stays there while the page is open, and is old news after that.
+        assert!(shelf.new[charge]);
+        assert_eq!(shelf.of(&game, Section::Tools), tools);
         shelf.follow(&game, Some(charge));
-        assert_eq!(shelf.order[0], charge);
+        assert!(!shelf.new[charge]);
+
+        // The next head comes below the one that was just built, and later instead of it.
+        let iron = tools[0] + 1;
+        game.heads[0] = 1;
+        shelf.follow(&game, None);
+        assert_eq!(shelf.of(&game, Section::Tools)[..2], [tools[0], iron]);
         shelf.sort(&game);
-        assert_ne!(shelf.order[0], charge);
+        let after = shelf.of(&game, Section::Tools);
+        assert_eq!((after[0], after.len()), (iron, tools.len()));
+    }
+
+    #[test]
+    fn every_plan_and_item_is_on_some_page() {
+        let game = game();
+        for plan in &game.plans {
+            assert!(BUILDS.contains(&&[plan.section][..]), "{plan:?}");
+        }
+        for (id, item) in game.items.iter() {
+            let section = game.section(id);
+            let has = |racks: &[&[Section]]| racks.iter().any(|rack| rack.contains(&section));
+            assert!(has(STORES), "{}", item.name);
+            assert!(has(SELLS) || game.worth(id) == 0, "{}", item.name);
+        }
+    }
+
+    #[test]
+    fn a_long_list_closes_up_only_if_it_fits_then() {
+        for (tall, rows, want) in [
+            (144, 7, (18, 7)),
+            (144, 8, (16, 8)),
+            (144, 9, (18, 7)),
+            (131, 7, (17, 7)),
+            (5, 3, (18, 1)),
+        ] {
+            assert_eq!(spacing(tall, rows), want, "{tall} {rows}");
+        }
     }
 
     #[test]

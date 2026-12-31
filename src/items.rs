@@ -64,6 +64,37 @@ impl Group {
     }
 }
 
+/// Where something is in the windows of the pod.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
+pub enum Section {
+    /// What comes out of the ground.
+    Raw,
+    /// What machines make of it.
+    Made,
+    /// The robot's own tools, and what it blasts with.
+    Tools,
+    /// What stands in the world and does something.
+    Machines,
+    /// What brings things from one place to another.
+    Belts,
+    /// What bases are built of.
+    Blocks,
+}
+
+impl Section {
+    /// Its name, for the player.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Raw => "Raw materials",
+            Self::Made => "Bars and goods",
+            Self::Tools => "Tools",
+            Self::Machines => "Machines",
+            Self::Belts => "Conveyors",
+            Self::Blocks => "Blocks",
+        }
+    }
+}
+
 /// An item as `items.ron` writes it.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -298,6 +329,13 @@ pub fn recipes(items: &Items) -> anyhow::Result<Vec<Recipe>> {
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
+struct SectionDef {
+    section: Section,
+    plans: Vec<PlanDef>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct PlanDef {
     makes: ProductDef,
     #[serde(default = "one")]
@@ -339,6 +377,8 @@ pub enum Product {
 pub struct Plan {
     /// What it builds.
     pub makes: Product,
+    /// Where the build page has it.
+    pub section: Section,
     /// How many of it at a time.
     pub count: u64,
     /// What that is for, in a few words.
@@ -353,11 +393,11 @@ pub struct Plan {
 ///
 /// # Errors
 ///
-/// Returns an error if `plans.ron` is not a list of plans for `items`.
+/// Returns an error if `plans.ron` is not a list of plans for `items`, by section.
 pub fn plans(items: &Items) -> anyhow::Result<Vec<Plan>> {
-    let defs: Vec<PlanDef> =
+    let defs: Vec<SectionDef> =
         ron::from_str(include_str!("../assets/plans.ron")).context("parse plans.ron")?;
-    let plan = |def: PlanDef| {
+    let plan = |(section, def): (Section, PlanDef)| {
         let takes = def
             .takes
             .iter()
@@ -378,11 +418,16 @@ pub fn plans(items: &Items) -> anyhow::Result<Vec<Plan>> {
         };
         Ok(Plan {
             makes,
+            section,
             count: def.count,
             about: def.about,
             coins: def.coins,
             takes: takes.collect::<anyhow::Result<_>>()?,
         })
     };
-    defs.into_iter().map(plan).collect()
+    let all = defs.into_iter().flat_map(|def| {
+        let plans = def.plans.into_iter();
+        plans.map(move |plan| (def.section, plan))
+    });
+    all.map(plan).collect()
 }

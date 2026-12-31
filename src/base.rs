@@ -1,6 +1,6 @@
 //! What stands in the world: the drop pod and the machines the robot builds.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use oxel_core::Command;
 use oxel_inventory::ItemId;
@@ -392,6 +392,13 @@ pub struct Base {
     /// How many of an item stay when the rest is sold. Of the others, storage
     /// sells nothing.
     pub keeps: BTreeMap<ItemId, u64>,
+    /// What there has ever been in the hold or in storage. The windows of the pod keep
+    /// a place for it when it runs out.
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub had: BTreeSet<ItemId>,
+    /// The plan that the build page was last at.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub plan: usize,
     /// The conveyors, and what rides on them.
     pub belts: Belts<ItemId>,
     /// The way that the next one goes, and the next loader.
@@ -431,6 +438,10 @@ impl Base {
     pub fn opened(&self) -> Option<&Station> {
         self.stations.get(self.desk?.station)
     }
+}
+
+fn is_zero(number: &usize) -> bool {
+    *number == 0
 }
 
 /// Whether a button that builds or takes, held down for so many ticks, does it again now.

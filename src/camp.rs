@@ -8,11 +8,11 @@ use oxel_tiles::glam::DVec2;
 use oxel_tiles::{Body, Grid, Kind, Shape, TilePos, TileSet};
 
 use crate::base::{
-    CARBON, Desk, FLIGHT, FUEL, IMPACT, IN, Machine, OUT, Order, Page, Rocket, Station, again,
+    Base, CARBON, Desk, FLIGHT, FUEL, IMPACT, IN, Machine, OUT, Order, Page, Rocket, Station, again,
 };
 use crate::belts::SPAN;
 use crate::game::{Act, Held, KIT, Mine, Noise, TOOLS};
-use crate::items::Product;
+use crate::items::{Group, Product, Section};
 use crate::lift::TALL;
 use crate::research::Standing;
 use crate::rig::TANK;
@@ -334,7 +334,11 @@ impl Mine {
     fn open_up(&mut self) {
         if let Some(station) = self.nearby() {
             let lab = self.base.stations[station].machine == Machine::Lab;
-            let plan = if lab { self.next_topic() } else { 0 };
+            let plan = if lab {
+                self.next_topic()
+            } else {
+                self.last_plan()
+            };
             self.base.desk = Some(Desk {
                 station,
                 page: Page::default(),
@@ -423,6 +427,9 @@ impl Mine {
                 };
                 desk.plan = plan.min(all.saturating_sub(1));
                 self.base.desk = Some(desk);
+                if pod {
+                    self.base.plan = desk.plan;
+                }
                 (pod || lab).then_some(Noise::Move)
             }
             Order::Put(item) => {
@@ -831,6 +838,53 @@ impl Mine {
         self.fly_rocket();
         self.look_for_trouble();
         self.base.flow.tick();
+        self.remember();
+    }
+
+    /// Notes what there is in the hold and in storage.
+    fn remember(&mut self) {
+        let Base { stations, had, .. } = &mut self.base;
+        let stores = stations.first().map(|pod| pod.store.stacks());
+        let stacks = self.hold.stacks().chain(stores.into_iter().flatten());
+        had.extend(stacks.map(|stack| stack.item));
+    }
+
+    /// Where the windows of the pod have an item.
+    pub fn section(&self, item: ItemId) -> Section {
+        let group = self.items.get(item).and_then(|item| item.kind.group);
+        match group {
+            Some(Group::Ground | Group::Ore | Group::Fuel) => Section::Raw,
+            Some(Group::Bar | Group::Goods) => Section::Made,
+            Some(Group::Brick) => Section::Blocks,
+            None => (self.plan_for(item)).map_or(Section::Tools, |plan| self.plans[plan].section),
+        }
+    }
+
+    fn plan_for(&self, item: ItemId) -> Option<usize> {
+        let mut plans = self.plans.iter();
+        plans.position(|plan| plan.makes == Product::Item(item))
+    }
+
+    /// What there has ever been of a section, in the order of the build page. It only
+    /// changes when there is something for the first time.
+    pub fn kept(&self, section: Section) -> Vec<ItemId> {
+        let all = self.base.had.iter().copied();
+        let mut kept: Vec<_> = all.filter(|&item| self.section(item) == section).collect();
+        kept.sort_by_key(|&item| self.plan_for(item));
+        kept
+    }
+
+    /// The plan that the build page was last at, or the next in its section if there is
+    /// no sense in that one any more.
+    fn last_plan(&self) -> usize {
+        let last = self.base.plan.min(self.plans.len().saturating_sub(1));
+        let section = self.plans.get(last).map(|plan| plan.section);
+        let mut plans = (last..self.plans.len()).chain(0..last);
+        let next = plans.find(|&plan| {
+            let same = Some(self.plans[plan].section) == section;
+            same && self.offers(plan) && !self.built(plan)
+        });
+        next.unwrap_or(last)
     }
 
     fn charge(&mut self) {

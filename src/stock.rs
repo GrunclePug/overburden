@@ -6,7 +6,7 @@ use oxel_inventory::ItemId;
 
 use overburden::game::{Act, KIT, Mine};
 use overburden::heads::{self, HEADS};
-use overburden::items::{Item, Product};
+use overburden::items::{Item, Product, Section};
 
 use crate::hud::ease;
 use crate::options::Options;
@@ -84,6 +84,8 @@ pub struct Goods {
     pub kit: Vec<SpriteId>,
     /// The pickaxe and the drill with each of their heads.
     heads: [Vec<SpriteId>; 2],
+    /// What stands for each section of the pod's windows.
+    sections: Vec<(Section, SpriteId)>,
     pub coin: SpriteId,
     pub options: Options,
     keys: Keys<MineScene>,
@@ -132,6 +134,14 @@ impl Goods {
             grounds: layers.chain([ground("made")]).collect(),
             kit: kit.collect::<Result<_, _>>()?,
             heads: [head(0, "pick")?, head(1, "drill")?],
+            sections: [
+                (Section::Raw, art.sprite("item_copper")?),
+                (Section::Made, art.sprite("item_copper_bar")?),
+                (Section::Machines, art.sprite("item_furnace")?),
+                (Section::Belts, art.sprite("item_belt")?),
+                (Section::Blocks, art.sprite("item_stone_brick")?),
+            ]
+            .into(),
             coin: art.sprite("coin")?,
             options: Options::default(),
             keys: Keys::<MineScene>::new(),
@@ -169,6 +179,13 @@ impl Goods {
 
     pub fn color(&self, item: ItemId) -> u32 {
         self.colors[item.0 as usize]
+    }
+
+    /// What stands for a section. For the tools it is the pickaxe that the robot has.
+    pub fn section(&self, game: &Mine, section: Section) -> SpriteId {
+        let mut all = self.sections.iter();
+        let icon = all.find(|(other, _)| *other == section);
+        icon.map_or_else(|| self.in_hand(game, 0), |&(_, icon)| icon)
     }
 
     /// The ground an item comes from.
@@ -260,6 +277,11 @@ impl Line {
             since: self.since.min(other.since),
             roll: self.roll.or(other.roll),
         }
+    }
+
+    /// The same in a list where every row keeps its place.
+    pub fn stays(self) -> Self {
+        Self { open: 1.0, ..self }
     }
 
     /// How brightly it still shines after getting more, from 0 to 1.
