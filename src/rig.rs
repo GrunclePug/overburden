@@ -89,11 +89,11 @@ impl Mine {
     /// What an auto drill brings up, and how many ticks a piece of it takes. It
     /// is nothing if the drill isn't good enough.
     pub fn yields(&self, station: &Station) -> Option<(ItemId, u32)> {
-        let ore = self.node_under(station)?.ore;
-        let tile = self.tiles.get(ore);
-        let speed = self.perks.rig.speed(tile);
-        let ticks = (tile.hardness / speed / TICK_DT).round() as u32;
-        (speed > 0.0).then_some((self.piece(ore)?, ticks.max(1)))
+        let node = self.node_under(station)?;
+        let speed = self.perks.rig.speed(self.tiles.get(node.ore));
+        let hardness = self.tiles.get(node.tile).hardness;
+        let ticks = (hardness / speed / TICK_DT).round() as u32;
+        (speed > 0.0).then_some((self.piece(node.ore)?, ticks.max(1)))
     }
 
     /// Whether an auto drill has room for another piece of this.

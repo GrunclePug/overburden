@@ -524,7 +524,7 @@ fn an_auto_drill_on_coal_feeds_itself() {
 
 #[test]
 fn beds_give_dirt_and_stone_without_end() {
-    for (rock, least) in [("dirt", 50), ("stone", 15)] {
+    for (rock, pace) in [("dirt", 40), ("stone", 20)] {
         let (mut runner, node) = at_a_node(rock);
         let game = &mut runner.game;
         let mut rig = Station::new(Machine::Rig, node.seat(), &game.items, &game.recipes);
@@ -537,7 +537,8 @@ fn beds_give_dirt_and_stone_without_end() {
         let game = &runner.game;
         let stash = game.base.stations[last].store.get(STASH).unwrap();
         assert_eq!(stash.item, game.items.find(rock).unwrap());
-        assert!(stash.count >= least, "{} {rock}", stash.count);
+        // The last piece may still be on its way.
+        assert!(stash.count.abs_diff(pace) <= 1, "{} {rock}", stash.count);
         assert!(node.tiles().all(|pos| game.node_at(pos).is_some()));
     }
 }
