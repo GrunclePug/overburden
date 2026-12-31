@@ -622,7 +622,7 @@ impl Mine {
             return;
         };
         if let Some(node) = self.node_at(pos).copied() {
-            self.gnaw(node, pos, tool, tick);
+            self.gnaw(node, pos, tick);
             return;
         }
         let kind = self.grid.get(pos).map_or(Kind::AIR, |cell| cell.front);

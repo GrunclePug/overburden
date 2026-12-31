@@ -7,18 +7,16 @@ use oxel_tiles::glam::DVec2;
 use oxel_tiles::{Cut, Kind, TilePos, Tool};
 
 use crate::base::{Machine, Station};
-use crate::game::{Held, KIT, Mine, Noise, REACH};
+use crate::game::{Held, KIT, Mine, Noise, REACH, TOOLS};
 
 /// How many tiles a node is wide and high.
 pub const SIZE: [i32; 2] = [3, 2];
 /// How far from the pointer an auto drill finds a node to stand on, in tiles.
 const SNAP: f64 = 7.0;
-/// How many times slower a tool digs a node than loose ore. A drill in hand still
-/// beats the first auto drill, but not the ground around the node.
-const SLOW: f64 = 15.0;
-/// The most power a tool has on a node. It is half that of the better auto drills,
-/// so that no tool takes their place.
-const MOST: f64 = 2.2;
+/// The power that each tool has on a node. The drill is as fast as the first auto
+/// drill, the pickaxe takes about three times as long and the laser half. That is
+/// far slower than in loose ore, so that no tool takes the place of auto drills.
+const BY_HAND: [f64; TOOLS] = [0.2, 0.55, 1.1];
 
 /// Where an ore never runs out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -79,41 +77,42 @@ impl Mine {
         stations.any(|station| self.node_under(station) == Some(node))
     }
 
-    /// How much of a node's hardness a tool takes off in a second. It is nothing
-    /// if the tool is too weak for the ore there.
-    fn gnaws(&self, node: &Node, tool: Tool) -> f64 {
+    /// How much of a node's hardness the tool in hand takes off in a second, if
+    /// there is one in hand and it is good enough for the ore there.
+    fn gnaws(&self, node: &Node) -> Option<f64> {
+        let Held::Tool(tool) = KIT[self.held].1 else {
+            return None;
+        };
+        let power = *BY_HAND.get(self.held)?;
         let tool = Tool {
-            power: (tool.power / SLOW).min(MOST),
+            power,
             weak: 0.0,
             ..tool
         };
-        tool.speed(self.tiles.get(node.ore))
+        Some(tool.speed(self.tiles.get(node.ore))).filter(|&speed| speed > 0.0)
     }
 
     /// How many ticks the tool in hand takes for a piece of a node, if there is
     /// one in hand and it is good enough.
     pub fn by_hand(&self, node: &Node) -> Option<u32> {
-        let Held::Tool(tool) = KIT[self.held].1 else {
-            return None;
-        };
-        let speed = self.gnaws(node, tool);
+        let speed = self.gnaws(node)?;
         let hardness = self.tiles.get(node.tile).hardness;
-        (speed > 0.0).then(|| (hardness / speed / TICK_DT).round() as u32)
+        Some((hardness / speed / TICK_DT).round() as u32)
     }
 
     /// Digs at a tile of a node for a tick. That gives a piece now and then and
     /// leaves the node whole. An auto drill has its node for itself, and who
     /// points past a node doesn't want to dig there.
-    pub(crate) fn gnaw(&mut self, node: Node, pos: TilePos, tool: Tool, tick: u64) {
+    pub(crate) fn gnaw(&mut self, node: Node, pos: TilePos, tick: u64) {
         let beat = tick.is_multiple_of(9);
         let to = TilePos::at(self.body.pos + self.aim.offset());
-        let speed = self.gnaws(&node, tool);
-        if speed <= 0.0 || !node.covers(to) || self.drilled(&node) {
+        let free = node.covers(to) && !self.drilled(&node);
+        let Some(speed) = self.gnaws(&node).filter(|_| free) else {
             if beat {
                 self.say(Noise::TooHard, pos.center(), node.tile);
             }
             return;
-        }
+        };
         let before = self.bite.filter(|(at, _)| node.at == *at);
         let done = before.map_or(0.0, |(_, cut)| cut.done) + speed * TICK_DT;
         // Many small steps must still add up to a whole piece.

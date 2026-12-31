@@ -450,9 +450,9 @@ fn dig_at(runner: &mut Runner, tool: usize, to: DVec2, ticks: u64) -> Vec<Noise>
 fn a_node_is_slow_by_hand_and_stays_whole() {
     // For each tool the least and the most pieces in a minute.
     let ores = [
-        ("coal", [(4, 6), (27, 30), (56, 60)]),
-        ("iron", [(0, 0), (7, 9), (16, 18)]),
-        ("crystal", [(0, 0), (0, 0), (4, 5)]),
+        ("coal", [(4, 6), (14, 15), (28, 30)]),
+        ("iron", [(0, 0), (3, 5), (7, 9)]),
+        ("crystal", [(0, 0), (0, 0), (2, 3)]),
     ];
     for (ore, paces) in ores {
         for (tool, (least, most)) in paces.into_iter().enumerate() {
