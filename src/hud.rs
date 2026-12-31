@@ -1136,9 +1136,6 @@ impl Board {
             }
             at += STEP as f32 * ease(place.open);
         }
-        if game.held == EMPTY && self.held.1 < NAMED && calm {
-            panel.tag(x + wide / 2, y - 19, "Nothing in hand");
-        }
         let open = self.windows.is_open();
         if self.full > 0 && !open {
             let dirt = self.lines.first().is_some_and(|line| line.shown > 0);
@@ -1154,7 +1151,8 @@ impl Board {
             said.push(around(panel, width / 2, text, y - 30));
         } else if !open {
             // The name of what it just took is in the way of a tip.
-            let named = self.held.1 < NAMED || passed.is_some();
+            let empty = game.held == EMPTY;
+            let named = self.held.1 < NAMED && !empty || passed.is_some();
             let wrench = self.step.0 == Some(Step::Wrench);
             let tips = self.goods.options.tips && (!named || wrench);
             if let Some(text) = &passed {
