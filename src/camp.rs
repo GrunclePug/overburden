@@ -513,7 +513,9 @@ impl Mine {
             }
             // Those are done already.
             Order::Wield(_) | Order::Hand(_) | Order::Copy | Order::Paste => return,
-            Order::Side(_) | Order::Rank(_) | Order::Name(_) | Order::Cut(_) => None,
+            Order::Side(_) | Order::Rank(_) | Order::Name(_) | Order::Alone(_) | Order::Cut(_) => {
+                None
+            }
         };
         if matches!(order, Order::Put(_) | Order::PutAll) && self.extend(desk.station) {
             return;

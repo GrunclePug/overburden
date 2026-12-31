@@ -19,8 +19,10 @@ use crate::items::{Group, Item, Items};
 pub struct Sort {
     /// When it gets its turn.
     pub rank: Rank,
-    /// What leaves only there, if anything.
+    /// The only things that leave there, if there are any.
     pub only: Filter,
+    /// Whether those leave nowhere else, but wait until there is room.
+    pub keeps: bool,
 }
 
 /// What the sides of a splitter are set to, in the order of [`Way::ALL`].
@@ -31,6 +33,7 @@ pub fn spelled_out(sides: &Sides, items: &Items) -> [Side<ItemId>; 4] {
     std::array::from_fn(|at| Side {
         rank: sides[at].rank,
         only: sides[at].only.picked(items).collect(),
+        keeps: sides[at].keeps,
     })
 }
 
@@ -245,6 +248,7 @@ impl Mine {
                 sides.map(|side| Sort {
                     rank: side.rank,
                     only: Filter::items(side.only),
+                    keeps: side.keeps,
                 })
             };
             let sides = told.unwrap_or_else(old);
@@ -349,6 +353,10 @@ impl Mine {
                 side.only = Filter::default();
                 true
             }
+            Order::Alone(alone) if !side.only.is_empty() => {
+                side.keeps = alone;
+                true
+            }
             Order::Twist => {
                 sides.rotate_right(1);
                 let side = sorter.side.turned();
@@ -357,6 +365,9 @@ impl Mine {
             }
             _ => false,
         };
+        for side in &mut sides {
+            side.keeps &= !side.only.is_empty();
+        }
         self.set_sides(sorter.at, sides);
         let noise = if done { Noise::Move } else { Noise::Refuse };
         self.say(noise, self.body.pos, Kind::AIR);

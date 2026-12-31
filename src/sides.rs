@@ -31,6 +31,7 @@ pub const TURN: u32 = 45;
 const FIRST: [u32; 2] = [0xfff3b0, GOLD];
 const LAST: [u32; 2] = [0xa9c6f5, 0x4f77bd];
 const SHUT: [u32; 2] = [0xf7b3a2, 0xc2402f];
+const OFF: [u32; 2] = [0x6d6478, 0x38323f];
 
 /// The light of a rank. What takes turns has none.
 pub fn light(rank: Rank) -> Option<[u32; 2]> {
@@ -84,17 +85,13 @@ fn pick(game: &Mine, sorter: Sorter, pick: Pick) -> Offer {
     if shut(sorter.side) {
         return Err("Nothing leaves here".to_owned());
     }
-    let look = |way: Way| Look::of(game, &sides[way as usize].only, pick);
-    let picked = |way: Way| matches!(look(way), Look::On | Look::Within);
-    let mut others = Way::ALL.into_iter().filter(|&way| way != sorter.side);
-    let others = others.any(|way| picked(way) && !shut(way));
+    let only = &sides[sorter.side as usize].only;
     let name = called(game, pick);
-    let text = match (look(sorter.side), others) {
-        (Look::On, true) => format!("Don't send {name} here"),
-        (Look::On, false) => format!("Let {name} go anywhere again"),
-        (Look::Within, _) => format!("Send the others here, but no {name}"),
-        (_, true) => format!("Send {name} here too"),
-        (_, false) => format!("Send {name} only here"),
+    let text = match Look::of(game, only, pick) {
+        Look::On => format!("No more {name} here"),
+        Look::Within => format!("Let the others out here, but no {name}"),
+        _ if only.is_empty() => format!("Let nothing but {name} out here"),
+        _ => format!("Let {name} out here too"),
     };
     Ok((picker::order(pick), text))
 }
@@ -220,19 +217,20 @@ pub fn draw(
     let shut = side.rank == Rank::Never;
     let comes = joint == Some(Joint::In);
     let free = side.only.is_empty();
-    let sorts = |side: &Sort| side.rank != Rank::Never && !side.only.is_empty();
-    let sorts = sides.iter().any(sorts);
+    let keeps = |side: &Sort| side.rank != Rank::Never && side.keeps;
+    let keeps = sides.iter().any(keeps);
     let text = match free {
         _ if shut => "Open this side again to filter it",
         _ if comes => "Pick a side that leads out to filter it",
-        false => "These only go here",
-        true if sorts => "Anything no other side is for",
+        false => "Just these",
+        true if keeps => "Anything that no other side keeps",
         true => "Takes anything. Pick what to filter.",
     };
     panel.text(x + EDGE + 1, y + LIST - 14, text, DIM);
     if !free && !comes && !shut {
         let at = [x + w - EDGE, y + LIST - 20];
-        picker::anything(panel, touch, at, "Let everything through again");
+        let wide = picker::anything(panel, touch, at, "Let everything through again");
+        alone(panel, touch, [at[0] - wide - 4, at[1]], side.keeps);
     }
     let place = [x + EDGE, y + LIST, w - 2 * EDGE];
     shelf(panel, shown, touch, game, place, |one| {
@@ -250,6 +248,23 @@ pub fn draw(
     let turn = ("Turn it", shown.key(Act::Other), Vec::new());
     let order = turns.then_some(Order::Twist);
     Windows::button(panel, touch, rect, Half::Right, turn, order);
+}
+
+/// The switch that keeps what a side is for off all the others, ending at `x`.
+fn alone(panel: &mut Panel<'_>, touch: &mut Touch, [x, y]: [i32; 2], on: bool) {
+    let text = "Only here";
+    let wide = panel.canvas().width(text) + 24;
+    let hint = if on {
+        "Let these out on other sides too"
+    } else {
+        "Send these nowhere else"
+    };
+    let rect = [x - wide, y, wide, 19];
+    let near = touch.take_up(rect, Ok((Order::Alone(!on), hint.to_owned())));
+    panel.page([rect[0], y, wide], "", on, near);
+    let color = if on { WHITE } else { CREAM };
+    panel.text_mid(rect[0] + wide / 2 + 5, y + 4, text, color);
+    panel.lamp(rect[0] + 6, y + 6, if on { FIRST } else { OFF });
 }
 
 /// The splitter with its four sides, to pick one.

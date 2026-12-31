@@ -199,12 +199,12 @@ pub fn draw(panel: &mut Panel<'_>, sight: Sight<'_>, touch: &mut Touch, rect: [i
 }
 
 /// The chip that ends a filter. Its right edge is at `x`.
-pub fn anything(panel: &mut Panel<'_>, touch: &mut Touch, [x, y]: [i32; 2], hint: &str) {
+pub fn anything(panel: &mut Panel<'_>, touch: &mut Touch, [x, y]: [i32; 2], hint: &str) -> i32 {
     let text = "Anything";
     let wide = panel.canvas().width(text) + 14;
     let offer = Ok((Order::Lock(None), hint.to_owned()));
     let near = touch.take_up([x - wide, y, wide, 19], offer);
-    panel.chip(x, y, text, false, near);
+    panel.chip(x, y, text, false, near)
 }
 
 /// Everything there is to pick, each group with its name above it. `look` says how

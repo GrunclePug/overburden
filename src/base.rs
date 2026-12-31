@@ -390,9 +390,12 @@ pub enum Order {
     Side(Way),
     /// Say when that side gets its turn.
     Rank(Rank),
-    /// Let an item leave only on that side, or anywhere again. A loader takes it
-    /// as well, or no longer. A hatch lets it out next in line.
+    /// Let only this item leave on that side, with others that were named, or no
+    /// longer. A loader takes it as well, or no longer. A hatch lets it out next in
+    /// line.
     Name(ItemId),
+    /// Say whether what was named for that side leaves nowhere else.
+    Alone(bool),
     /// The same for a whole group. A furnace takes nothing else.
     Group(Group),
     /// Take what is at this place out of a hatch's line.
@@ -432,6 +435,7 @@ impl From<Order> for Command {
             Order::Paste => (23, 0),
             Order::Group(group) => (24, group as u32),
             Order::Cut(at) => (25, small(at)),
+            Order::Alone(alone) => (27, u32::from(alone)),
             Order::Keep(item, keep) => {
                 b = keep.map_or(0, |keep| keep.saturating_add(1));
                 (14, item.0)
@@ -478,6 +482,7 @@ impl Order {
             21 => Self::Name(ItemId(a)),
             22 => Self::Copy,
             23 => Self::Paste,
+            27 => Self::Alone(a == 1),
             24 => Self::Group(*Group::ALL.get(a as usize)?),
             25 => Self::Cut(a as usize),
             26 => Self::More(a as usize),

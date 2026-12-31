@@ -999,6 +999,7 @@ fn a_splitter_sorts_as_its_window_says() {
         Order::Name(coal),
         Order::Name(iron),
         Order::Name(iron),
+        Order::Alone(true),
         Order::Side(Way::Up),
         Order::Rank(Rank::First),
         Order::Side(Way::Down),
@@ -1013,6 +1014,8 @@ fn a_splitter_sorts_as_its_window_says() {
         [Rank::First, Rank::Even, Rank::Last, Rank::Even]
     );
     assert_eq!(click(&mut runner, Order::Build(0)), [Noise::Refuse]);
+    // There is nothing to keep on a side that takes anything.
+    assert_eq!(click(&mut runner, Order::Alone(true)), [Noise::Refuse]);
     step(&mut runner, Some(Act::Use));
     let mut turns = [coal, copper, iron].into_iter().cycle().peekable();
     let mut ends = [[0; 3]; 3];
@@ -1039,9 +1042,46 @@ fn a_splitter_sorts_as_its_window_says() {
     click(&mut runner, Order::Lock(None));
     step(&mut runner, Some(Act::Other));
     let sides = runner.game.base.sides(at).unwrap();
-    assert!(sides.iter().all(|side| side.only.is_empty()));
+    assert!(sides.iter().all(|side| side.only.is_empty() && !side.keeps));
     assert_eq!(sides[Way::Right as usize].rank, Rank::First);
     assert_eq!(runner.game.base.sorter.unwrap().side, Way::Down);
+}
+
+#[test]
+fn a_side_for_coal_shares_it_with_one_for_anything() {
+    let mut runner = start();
+    let at = sky(&runner);
+    sorter(&mut runner, at);
+    let [coal, copper] = ["coal", "copper"].map(|name| item(&runner, name));
+    let mut sides = Sides::default();
+    sides[Way::Right as usize].only = Filter::items([coal]);
+    sides[Way::Down as usize].rank = Rank::Never;
+    assert!(runner.game.set_sides(at, sides));
+    // They come in step with the two ways out.
+    let mut turns = [coal, copper].into_iter().cycle().peekable();
+    let mut ends = [[0_u32; 2]; 2];
+    // First both ends take all that comes, and then the right one is full.
+    for full in [false, true] {
+        let before = ends;
+        for _ in 0..1600 {
+            turns.next_if(|&item| runner.game.base.belts.put(at.offset(-3, 0), item));
+            step(&mut runner, None);
+            let stops = [at.offset(3, 0), at.offset(0, -3)];
+            for (i, stop) in stops.into_iter().enumerate().skip(usize::from(full)) {
+                if let Some(item) = runner.game.base.belts.pick(stop, |_| true) {
+                    ends[i][usize::from(item == copper)] += 1;
+                }
+            }
+        }
+        let [right, up] = [0, 1].map(|i| [0, 1].map(|j| ends[i][j] - before[i][j]));
+        let [half, all] = if full { [0, 45] } else { [22, 22] };
+        assert_eq!(right[1], 0, "{right:?} {up:?}");
+        assert!(
+            right[0] >= half && up[0] >= all && up[1] >= 45,
+            "{right:?} {up:?}"
+        );
+        assert!(full || right[0].abs_diff(up[0]) <= 1, "{right:?} {up:?}");
+    }
 }
 
 #[test]
@@ -1096,6 +1136,7 @@ fn settings_go_from_one_to_another() {
     sides[Way::Right as usize] = Sort {
         rank: Rank::First,
         only: Filter::items([coal]),
+        keeps: true,
     };
     runner.game.set_sides(first, sides.clone());
     let set = |runner: &Runner, at| runner.game.base.sides(at);

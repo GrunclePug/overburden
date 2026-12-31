@@ -393,6 +393,7 @@ fn groups_sort_and_load() {
     let mut sides = Sides::default();
     sides[Way::Right as usize] = Sort {
         only: Filter::tag(Group::Ore.tag()),
+        keeps: true,
         ..Sort::default()
     };
     assert!(runner.game.set_sides(at, sides.clone()));
