@@ -3,6 +3,7 @@
 // then its ores. What is made comes after that. `kg` and `worth` are for one.
 // Pieces of the ground can be placed again, and so can what names a `block`. What
 // names a `beam` too makes walls out of that block, and pillars and beams.
+// Nobody buys bricks, which are there to build with like all that has no group.
 // A `group` is what loaders, splitters and hatches can pick as a whole.
 [
     (name: "dirt", label: "Dirt", group: Some(Ground), tile: Some("dirt"), kg: 1, worth: 0),
@@ -14,15 +15,15 @@
     (name: "gold", label: "Gold ore", group: Some(Ore), tile: Some("gold"), kg: 8, worth: 30),
     (name: "granite", label: "Granite", group: Some(Ground), tile: Some("granite"), kg: 4, worth: 3),
     (name: "crystal", label: "Crystal", group: Some(Ore), tile: Some("crystal"), kg: 4, worth: 140),
-    (name: "brick", label: "Brick", group: Some(Brick), block: Some("brick"), beam: Some("brick_beam"), kg: 3, worth: 3),
-    (name: "stone_brick", label: "Stone brick", group: Some(Brick), block: Some("stone_brick"), beam: Some("stone_beam"), kg: 3, worth: 2),
-    (name: "coal_brick", label: "Coal brick", group: Some(Brick), block: Some("coal_brick"), beam: Some("coal_beam"), kg: 2, worth: 4),
-    (name: "copper_brick", label: "Copper brick", group: Some(Brick), block: Some("copper_brick"), beam: Some("copper_beam"), kg: 5, worth: 8),
-    (name: "deepstone_brick", label: "Deepstone brick", group: Some(Brick), block: Some("deepstone_brick"), beam: Some("deepstone_beam"), kg: 5, worth: 4),
-    (name: "iron_brick", label: "Iron brick", group: Some(Brick), block: Some("iron_brick"), beam: Some("iron_beam"), kg: 7, worth: 22),
-    (name: "gold_brick", label: "Gold brick", group: Some(Brick), block: Some("gold_brick"), beam: Some("gold_beam"), kg: 14, worth: 60),
-    (name: "granite_brick", label: "Granite brick", group: Some(Brick), block: Some("granite_brick"), beam: Some("granite_beam"), kg: 6, worth: 6),
-    (name: "crystal_brick", label: "Crystal brick", group: Some(Brick), block: Some("crystal_brick"), beam: Some("crystal_beam"), kg: 7, worth: 280),
+    (name: "brick", label: "Brick", group: Some(Brick), block: Some("brick"), beam: Some("brick_beam"), kg: 3, worth: 0),
+    (name: "stone_brick", label: "Stone brick", group: Some(Brick), block: Some("stone_brick"), beam: Some("stone_beam"), kg: 3, worth: 0),
+    (name: "coal_brick", label: "Coal brick", group: Some(Brick), block: Some("coal_brick"), beam: Some("coal_beam"), kg: 2, worth: 0),
+    (name: "copper_brick", label: "Copper brick", group: Some(Brick), block: Some("copper_brick"), beam: Some("copper_beam"), kg: 5, worth: 0),
+    (name: "deepstone_brick", label: "Deepstone brick", group: Some(Brick), block: Some("deepstone_brick"), beam: Some("deepstone_beam"), kg: 5, worth: 0),
+    (name: "iron_brick", label: "Iron brick", group: Some(Brick), block: Some("iron_brick"), beam: Some("iron_beam"), kg: 7, worth: 0),
+    (name: "gold_brick", label: "Gold brick", group: Some(Brick), block: Some("gold_brick"), beam: Some("gold_beam"), kg: 14, worth: 0),
+    (name: "granite_brick", label: "Granite brick", group: Some(Brick), block: Some("granite_brick"), beam: Some("granite_beam"), kg: 6, worth: 0),
+    (name: "crystal_brick", label: "Crystal brick", group: Some(Brick), block: Some("crystal_brick"), beam: Some("crystal_beam"), kg: 7, worth: 0),
     (name: "copper_bar", label: "Copper bar", group: Some(Bar), kg: 5, worth: 14),
     (name: "iron_bar", label: "Iron bar", group: Some(Bar), kg: 6, worth: 40),
     (name: "gold_bar", label: "Gold bar", group: Some(Bar), kg: 12, worth: 95),

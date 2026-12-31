@@ -3,7 +3,7 @@
 use overburden::base::{FLIGHT, FUEL, IN, LANDING, Machine, Order, Page, Station};
 use overburden::game::{Act, EMPTY, Held, KIT, Mine, Noise, TOOLS};
 use overburden::heads::{self, HEADS};
-use overburden::items::{Product, Section};
+use overburden::items::{Group, Product, Section};
 use overburden::trouble::Trouble;
 use oxel_core::{Command, InputScript, SimRunner};
 use oxel_inventory::ItemId;
@@ -370,12 +370,12 @@ fn storage_takes_resources_first_and_gives_them_back_by_the_handful() {
     };
     // First goes what isn't there to build with, and then the rest.
     assert_eq!(ask(&mut runner, Order::PutAll), [Noise::Move]);
-    assert_eq!(held(&runner), [0, 0, 30, 2, 1]);
+    assert_eq!(held(&runner), [0, 5, 30, 2, 1]);
     assert_eq!(ask(&mut runner, Order::PutAll), [Noise::Move]);
     assert_eq!(held(&runner), [0; 5]);
     assert_eq!(ask(&mut runner, Order::PutAll), [Noise::Refuse]);
 
-    // The light parts come back in one go.
+    // The light parts come back in one go, without the bricks.
     assert_eq!(ask(&mut runner, Order::TakeAll), [Noise::Move]);
     assert_eq!(held(&runner), [0, 0, 30, 2, 0]);
     assert_eq!(ask(&mut runner, Order::TakeAll), [Noise::Refuse]);
@@ -552,6 +552,27 @@ fn goods_are_paid_when_the_rocket_is_gone() {
     assert_eq!(runner.game.money, 40, "the next one took the rest");
     press(&mut runner, "Use");
     assert_eq!(press(&mut runner, "Use"), [Noise::Refuse]);
+}
+
+#[test]
+fn nobody_buys_bricks() {
+    let mut runner = at_the_pod();
+    let bricks: Vec<ItemId> = (runner.game.items.iter())
+        .filter(|(_, item)| item.kind.group == Some(Group::Brick))
+        .map(|(id, _)| id)
+        .collect();
+    assert_eq!(bricks.len(), 9);
+    for &brick in &bricks {
+        let game = &mut runner.game;
+        game.hold.put(&game.items, Stack::new(brick, 3)).unwrap();
+        // Not even with a number to keep from before that.
+        game.base.keeps.insert(brick, 0);
+        assert_eq!(game.surplus(brick), 0);
+        assert_eq!(ask(&mut runner, Order::Sell(brick)), [Noise::Refuse]);
+    }
+    assert_eq!(ask(&mut runner, Order::SellAll), [Noise::Refuse]);
+    assert_eq!(ask(&mut runner, Order::SellHold(None)), [Noise::Refuse]);
+    assert!(bricks.iter().all(|&id| runner.game.hold.count(id) == 3));
 }
 
 #[test]

@@ -68,7 +68,7 @@ pub(crate) fn fetch(
 }
 
 /// The parts that the robot has with it to build with: all that is there to be put
-/// down and isn't heavy.
+/// down and isn't heavy, but no bricks, of which there can be any number.
 pub fn parts(items: &Items) -> impl Iterator<Item = ItemId> {
     let part = |item: &Entry<Item>| item.kind.group.is_none() && item.weight <= SMALL;
     items
@@ -193,7 +193,7 @@ impl Mine {
         let mut loads: Vec<_> = loads.filter(|load| load.count() > 0).collect();
         let part = |load: &Load| {
             let item = self.items.get(load.item);
-            item.is_some_and(|item| item.kind.group.is_none())
+            item.is_some_and(|item| item.kind.is_for_building())
         };
         if station == 0 && !loads.iter().all(part) {
             // What there is to build with stays until everything else is away.

@@ -10,7 +10,7 @@ use oxel_tiles::TilePos;
 use overburden::base::{CARBON, Desk, FLIGHT, FUEL, IN, Machine, OUT, Order, Page, Station};
 use overburden::game::{Act, Held, KIT, Mine};
 use overburden::heads;
-use overburden::items::{Group, Plan, Product, Recipe, Section};
+use overburden::items::{Group, Item, Plan, Product, Recipe, Section};
 use overburden::setup::Sorter;
 use overburden::stores::{ARMFUL, parts};
 
@@ -75,7 +75,7 @@ const MORE: u32 = 0x9dff8a;
 const LOCK: [u32; 3] = [0xfff3b0, GOLD, 0xc98a1e];
 
 /// The sections of each page of the pod's, some of them side by side.
-const SELLS: &[&[Section]] = &[&[Section::Raw], &[Section::Made], &[Section::Blocks]];
+const SELLS: &[&[Section]] = &[&[Section::Raw], &[Section::Made]];
 const STORES: &[&[Section]] = &[
     &[Section::Raw, Section::Made],
     &[Section::Blocks],
@@ -1411,14 +1411,14 @@ impl Windows {
             panel.text_mid(middle.0, middle.1, "Nothing in here yet", DIM);
         }
         let order = (!game.hold.is_empty()).then_some(Order::PutAll);
-        let part = |stack: &Stack| {
-            let item = game.items.get(stack.item);
-            item.is_some_and(|item| item.kind.group.is_none())
+        let all = |what: fn(&Item) -> bool| {
+            let mut stacks = game.hold.stacks();
+            stacks.all(|stack| (game.items.get(stack.item)).is_some_and(|item| what(&item.kind)))
         };
-        let text = if !game.hold.is_empty() && game.hold.stacks().all(part) {
-            "Store the parts"
-        } else {
-            "Store resources"
+        let text = match game.hold.is_empty() {
+            false if all(|item| item.group.is_none()) => "Store the parts",
+            false if all(Item::is_for_building) => "Store the rest",
+            _ => "Store resources",
         };
         let text = (text, goods.key(Act::Use), Vec::new());
         Self::button(panel, touch, rect, Half::Left, text, order);

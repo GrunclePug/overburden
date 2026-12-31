@@ -141,6 +141,13 @@ pub struct Item {
     pub builds: Option<Machine>,
 }
 
+impl Item {
+    /// Whether the robot has it to build with, so that it is put away last.
+    pub fn is_for_building(&self) -> bool {
+        matches!(self.group, None | Some(Group::Brick))
+    }
+}
+
 /// Every item there is, lowest tier first. Weights are in kilograms.
 pub type Items = Catalog<Item>;
 

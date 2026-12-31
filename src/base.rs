@@ -462,7 +462,7 @@ pub enum Order {
     /// Put all of an item in, or as much as fits. Machines get it from storage
     /// too: see [`crate::stores`].
     Put(ItemId),
-    /// Put in everything that fits, as [`Mine::filling`] says. The parts to build
+    /// Put in everything that fits, as [`Mine::filling`] says. Bricks and parts to build
     /// with only go to storage once there is nothing else.
     ///
     /// [`Mine::filling`]: crate::game::Mine::filling
