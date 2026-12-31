@@ -11,7 +11,7 @@ use oxel_core::{Command, InputScript, SimRunner};
 use oxel_inventory::ItemId;
 use oxel_inventory::container::Stack;
 use oxel_tiles::glam::DVec2;
-use oxel_tiles::{Aim, Body, Kind, TilePos};
+use oxel_tiles::{Aim, Body, Kind, TilePos, Way};
 
 type Runner = SimRunner<Mine>;
 
@@ -649,24 +649,59 @@ fn crystal_nodes_take_better_drills() {
 }
 
 #[test]
-fn worlds_from_before_the_nodes_get_them_where_nothing_was_dug() {
+fn a_node_that_an_older_world_has_no_room_for_moves_to_untouched_rock() {
     let (mut runner, node) = at_a_node("iron");
-    let all = runner.game.nodes.len();
+    let all = runner.game.nodes.clone();
     drill_at(&mut runner, node);
     give(&mut runner, "coal", 3);
     press(&mut runner, "Use");
     let same = Runner::load(&runner.save().unwrap()).unwrap();
-    assert_eq!(same.game.nodes.len(), all);
+    assert_eq!(same.game.nodes, all);
     assert_eq!(same.game.base.stations.len(), 2);
     // A tunnel went through here, and the drill just stood on the ground.
     runner.game.grid.set_front(node.at.offset(2, 1), Kind::AIR);
     let old = Runner::load(&runner.save().unwrap()).unwrap();
-    assert_eq!(old.game.nodes.len(), all - 1);
     assert_eq!(front(&old, node.at), node.ore);
     assert_eq!(old.game.base.stations.len(), 1);
     let pod = &old.game.base.stations[0].store;
     let back = ["rig", "coal"].map(|name| pod.count(item(&old, name)));
     assert_eq!(back, [1, 2], "one piece was burning");
+
+    let nodes = &old.game.nodes;
+    assert_eq!(nodes.len(), all.len());
+    let new: Vec<_> = nodes.iter().filter(|node| !all.contains(node)).collect();
+    let [new] = new[..] else {
+        panic!("{new:?}");
+    };
+    assert_eq!(new.ore, node.ore);
+    assert!(new.middle().distance(node.middle()) < 40.0, "{new:?}");
+    assert!(new.tiles().all(|pos| front(&old, pos) == node.tile));
+    let mut others = nodes.iter().filter(|other| *other != new);
+    assert!(others.all(|other| other.middle().distance(new.middle()) >= 24.0));
+    let around = (-6..=6).flat_map(|y| (-6..=6).map(move |x| new.at.offset(x, y)));
+    assert!(around.filter(|&pos| front(&old, pos) == new.ore).count() >= 30);
+    // It stays there.
+    let mut again = Runner::load(&old.save().unwrap()).unwrap();
+    assert_eq!(again.game.nodes, *nodes);
+    assert_eq!(again.game.grid, old.game.grid);
+    // Until that spot is needed too.
+    again.game.grid.set_front(new.at, Kind::AIR);
+    let last = Runner::load(&again.save().unwrap()).unwrap();
+    assert_eq!(last.game.nodes.len(), all.len());
+    assert!(!last.game.nodes.contains(new));
+}
+
+#[test]
+fn a_node_does_not_take_the_place_of_what_was_built_there() {
+    let (mut runner, node) = at_a_node("copper");
+    let all = runner.game.nodes.len();
+    let at = node.at.offset(1, 0);
+    assert!(runner.game.base.belts.lay(at, Way::Right));
+    let old = Runner::load(&runner.save().unwrap()).unwrap();
+    assert_eq!(old.game.nodes.len(), all);
+    assert!(!old.game.nodes.contains(&node));
+    assert!(old.game.base.belts.has(at));
+    assert_ne!(front(&old, at), node.tile);
 }
 
 fn front(runner: &Runner, pos: TilePos) -> Kind {

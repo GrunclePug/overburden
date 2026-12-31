@@ -2,12 +2,15 @@
 //! where that never does. Nothing breaks them. An auto drill that stands on one brings up piece
 //! after piece, and tools get some out of it too, but slowly.
 
+use std::collections::BTreeSet;
+
 use oxel_core::TICK_DT;
 use oxel_tiles::glam::DVec2;
-use oxel_tiles::{Cut, Kind, TilePos, Tool};
+use oxel_tiles::{Cut, Edits, Grid, Kind, Shape, TilePos, Tool};
 
 use crate::base::{Machine, Station};
 use crate::game::{Mine, Noise, REACH, TOOLS};
+use crate::world;
 
 /// How many tiles a node is wide and high.
 pub const SIZE: [i32; 2] = [3, 2];
@@ -165,20 +168,102 @@ impl Mine {
         (TilePos::at(to).offset(-(w / 2), 1 - h), false)
     }
 
-    /// Forgets the nodes in ground that was dug up in an older version, and
-    /// makes ore of what is left of them.
-    pub(crate) fn check_nodes(&mut self) {
-        let grid = &mut self.grid;
-        self.nodes.retain(|node| {
-            let whole = |pos| grid.get(pos).is_some_and(|cell| cell.front == node.tile);
-            if node.tiles().all(whole) {
-                return true;
+    /// Finds the nodes in a world that was saved. The seed says where they are, but in an
+    /// older version one could have been dug up or built on before it was there. Such
+    /// a node goes to the nearest rock that nobody has touched. From then on it is
+    /// among the `edits`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `layers.ron` is not a list of layers.
+    pub(crate) fn settle_nodes(&mut self, edits: &Edits) -> anyhow::Result<()> {
+        let front = |grid: &Grid, pos| grid.get(pos).map(|cell| cell.front);
+        let is_whole = |game: &Self, node: &Node| {
+            let mut tiles = node.tiles();
+            tiles.all(|pos| front(&game.grid, pos) == Some(node.tile) && !game.stands_in(pos))
+        };
+        let nodes = std::mem::take(&mut self.nodes);
+        let (nodes, mut lost): (Vec<_>, Vec<_>) =
+            nodes.into_iter().partition(|node| is_whole(self, node));
+        if lost.is_empty() {
+            self.nodes = nodes;
+            return Ok(());
+        }
+        let width = self.grid.width();
+        let mut touched = BTreeSet::new();
+        for run in &edits.0 {
+            for at in (run.at..run.at + run.len).filter_map(|at| i32::try_from(at).ok()) {
+                touched.insert(TilePos::new(at % width, at / width));
             }
-            let left: Vec<TilePos> = node.tiles().filter(|&pos| whole(pos)).collect();
-            for pos in left {
-                grid.set_front(pos, node.ore);
+        }
+        // What is left of them is what was there before.
+        for node in &lost {
+            for pos in node.tiles() {
+                if front(&self.grid, pos) == Some(node.tile) && !touched.contains(&pos) {
+                    let open = world::hollow(self.noise, f64::from(pos.x), f64::from(pos.y));
+                    let kind = if open { Kind::AIR } else { node.ore };
+                    self.grid.set_front(pos, kind);
+                }
             }
-            false
-        });
+        }
+        // Some have moved already.
+        let mut moved: Vec<Node> = Vec::new();
+        for &at in &touched {
+            let kinds: Vec<&Node> = lost.iter().collect();
+            let found = kinds.into_iter().find_map(|old| {
+                let node = Node { at, ..*old };
+                let new = moved.iter().chain(&nodes).all(|other| !other.covers(at));
+                (new && node.tiles().all(|pos| touched.contains(&pos)) && is_whole(self, &node))
+                    .then_some(node)
+            });
+            let Some(node) = found else {
+                continue;
+            };
+            let away = |old: &Node| old.middle().distance(node.middle());
+            let same = lost
+                .iter()
+                .enumerate()
+                .filter(|(_, old)| old.tile == node.tile);
+            let old = same.min_by(|(_, a), (_, b)| away(a).total_cmp(&away(b)));
+            if let Some((index, _)) = old {
+                lost.remove(index);
+                moved.push(node);
+            }
+        }
+        for old in lost {
+            let others: Vec<Node> = nodes.iter().chain(&moved).copied().collect();
+            let whole = |pos: TilePos| {
+                let kind = front(&self.grid, pos).filter(|_| !touched.contains(&pos));
+                let kind = kind.map(|kind| self.tiles.get(kind));
+                let rock = kind.is_some_and(|def| def.shape == Shape::Solid);
+                rock && !others.iter().any(|node| node.covers(pos)) && !self.stands_in(pos)
+            };
+            let place = world::moved((&self.tiles, self.noise), &old, &others, whole)?;
+            let Some((node, vein)) = place else {
+                continue;
+            };
+            for pos in vein {
+                self.grid.set_front(pos, node.ore);
+            }
+            for pos in node.tiles() {
+                self.grid.set_front(pos, node.tile);
+            }
+            moved.push(node);
+        }
+        moved.sort_by_key(|node| node.at);
+        self.nodes = nodes;
+        self.nodes.append(&mut moved);
+        Ok(())
+    }
+
+    /// Whether the robot or something that was built is on this tile.
+    fn stands_in(&self, pos: TilePos) -> bool {
+        let base = &self.base;
+        let apart = (pos.center() - self.body.pos).abs();
+        let half = self.body.half + 0.5;
+        base.belts.has(pos)
+            || base.ducts.has(pos)
+            || base.stations.iter().any(|station| station.covers(pos))
+            || (apart.x < half.x && apart.y < half.y)
     }
 }

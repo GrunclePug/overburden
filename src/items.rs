@@ -107,7 +107,11 @@ pub fn items(tiles: &TileSet, strata: &[Stratum]) -> anyhow::Result<Items> {
     let defs: Vec<ItemDef> =
         ron::from_str(include_str!("../assets/items.ron")).context("parse items.ron")?;
     let mut found = strata.iter().enumerate().flat_map(|(layer, stratum)| {
-        let ores = stratum.ores.iter().map(move |&ore| (layer, ore, false));
+        // An ore belongs to the first layer that has it.
+        let above = &strata[..layer];
+        let new = move |ore: &&Kind| !above.iter().any(|above| above.ores.contains(ore));
+        let ores = stratum.ores.iter().filter(new);
+        let ores = ores.map(move |&ore| (layer, ore, false));
         std::iter::once((layer, stratum.rock, true)).chain(ores)
     });
     let mut items = Vec::new();

@@ -1,19 +1,22 @@
 // The ground from the top down. A layer begins `from` tiles below the grass,
 // give or take a few. Its ores grow in veins about `vein` tiles wide, and the
-// closer `cutoff` is to 1, the rarer they are. The richest veins have `nodes`,
-// which never run out, and the rock itself can have some too. `more` of them were
-// added later, which leaves the ones of older worlds in their place.
+// closer `cutoff` is to 1, the rarer they are. `noise` is which of the world's
+// noises lays them out: every ore has its own, and another number would move it. The
+// richest veins have `nodes`, which never run out, and the rock itself can have some
+// too. `more` were added later, one number for each time, which leaves the ones of
+// older worlds in their place.
 [
     (rock: "dirt", from: 0, nodes: 4),
     (rock: "stone", from: 26, nodes: 4, ores: [
-        (tile: "coal", vein: 5.0, cutoff: 0.735, nodes: 3, more: 3),
-        (tile: "copper", vein: 4.0, cutoff: 0.755, nodes: 3, more: 2),
+        (tile: "coal", noise: 10, vein: 5.0, cutoff: 0.735, nodes: 3, more: [3, 3]),
+        (tile: "copper", noise: 11, vein: 4.0, cutoff: 0.755, nodes: 3, more: [2, 2]),
     ]),
     (rock: "deepstone", from: 120, ores: [
-        (tile: "iron", vein: 4.5, cutoff: 0.74, nodes: 4),
-        (tile: "gold", vein: 3.5, cutoff: 0.79, nodes: 2, more: 1),
+        (tile: "iron", noise: 12, vein: 4.5, cutoff: 0.74, nodes: 4, more: [0, 3]),
+        (tile: "gold", noise: 13, vein: 3.5, cutoff: 0.79, nodes: 2, more: [1, 1]),
+        (tile: "coal", noise: 15, vein: 5.0, cutoff: 0.78, more: [0, 3]),
     ]),
     (rock: "granite", from: 260, ores: [
-        (tile: "crystal", vein: 3.5, cutoff: 0.78, nodes: 3),
+        (tile: "crystal", noise: 14, vein: 3.5, cutoff: 0.78, nodes: 3),
     ]),
 ]

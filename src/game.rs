@@ -1021,7 +1021,6 @@ impl Game for Mine {
             run.cell.back = now(run.cell.back)?;
         }
         game.grid.apply(&game.tiles, &edits)?;
-        game.check_nodes();
         game.digs = state.get("digs")?;
         game.body = state.get("body")?;
         game.stride = state.get("stride")?;
@@ -1075,6 +1074,7 @@ impl Game for Mine {
             // It had a limit once.
             pod.store.set_limit(None);
         }
+        game.settle_nodes(&edits)?;
         let mut stations = std::mem::take(&mut game.base.stations);
         for station in &mut stations {
             game.refit(station);

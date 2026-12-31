@@ -4,6 +4,7 @@ use anyhow::Context as _;
 use oxel_tiles::{Cell, Grid, Kind, Noise, TilePos, TileSet};
 use serde::Deserialize;
 
+use crate::base::Machine;
 use crate::node::{self, Node};
 
 /// The world's width in tiles.
@@ -31,8 +32,13 @@ const CLOSE: i32 = 48;
 /// The columns below the pod between its feet. Nothing that can't be dug is ever in
 /// them, all the way down, so that there is room for a shaft with conveyors.
 const SHAFT: std::ops::Range<i32> = WIDTH as i32 / 2 - 2..WIDTH as i32 / 2 + 2;
-/// The least distance of a node that was added later from any other.
-const CLOSER: f64 = 28.0;
+/// The least distance of a node that was added later from any other, by when it was.
+/// All that came after the first go by the last.
+const CLOSER: [f64; 2] = [28.0, 24.0];
+/// The same for one that had to move, if there is such a place, or else at least so
+/// far. It also keeps so many tiles from where layers meet and from the sides.
+const MOVED: [f64; 2] = [24.0, 12.0];
+const RIM: i32 = 9;
 
 /// A layer as `layers.ron` writes it.
 #[derive(Debug, Deserialize)]
@@ -50,13 +56,16 @@ struct LayerDef {
 #[serde(deny_unknown_fields)]
 struct OreDef {
     tile: String,
+    /// Which noise lays out its veins. Another number would move them.
+    noise: u64,
     vein: f64,
     cutoff: f64,
-    nodes: usize,
-    /// How many more there are than there once were. They go where the others leave
-    /// room, so that those are where they always were.
     #[serde(default)]
-    more: usize,
+    nodes: usize,
+    /// How many were added later, one number for each time. They go where the
+    /// others leave room, so that those are where they always were.
+    #[serde(default)]
+    more: Vec<usize>,
 }
 
 /// A layer with its tiles looked up.
@@ -76,7 +85,7 @@ struct Ore {
     vein: f64,
     cutoff: f64,
     nodes: usize,
-    more: usize,
+    more: Vec<usize>,
     noise: Noise,
 }
 
@@ -84,6 +93,12 @@ impl Ore {
     /// How much of it there is somewhere, from 0 to 1.
     fn rich(&self, x: f64, y: f64) -> f64 {
         self.noise.layered(x / self.vein, y / self.vein, 2)
+    }
+
+    /// Whether there is some at `pos`, which is so far from a node of it.
+    fn shows(&self, pos: TilePos, away: Option<f64>) -> bool {
+        let more = away.map_or(0.0, |away| RICHER * (1.0 - away / RICH));
+        self.rich(f64::from(pos.x), f64::from(pos.y)) > self.cutoff - more
     }
 }
 
@@ -152,11 +167,9 @@ pub fn strata(tiles: &TileSet) -> anyhow::Result<Vec<Stratum>> {
 /// The layers, softest first.
 fn layers(tiles: &TileSet, noise: Noise) -> anyhow::Result<Vec<Layer>> {
     let defs = defs()?;
-    // Every ore has noise of its own.
-    let mut streams = 10..;
     defs.into_iter()
         .map(|def| {
-            let ores = def.ores.into_iter().zip(&mut streams).map(|(ore, id)| {
+            let ores = def.ores.into_iter().map(|ore| {
                 Ok(Ore {
                     tile: kind(tiles, &ore.tile)?,
                     node: kind(tiles, &format!("{}_node", ore.tile))?,
@@ -164,7 +177,7 @@ fn layers(tiles: &TileSet, noise: Noise) -> anyhow::Result<Vec<Layer>> {
                     cutoff: ore.cutoff,
                     nodes: ore.nodes,
                     more: ore.more,
-                    noise: noise.fork(id),
+                    noise: noise.fork(ore.noise),
                 })
             });
             let rock = kind(tiles, &def.rock)?;
@@ -207,7 +220,7 @@ pub(crate) fn surface(noise: Noise, x: i32) -> i32 {
 }
 
 /// Whether there is a cave here.
-fn hollow(noise: Noise, x: f64, y: f64) -> bool {
+pub(crate) fn hollow(noise: Noise, x: f64, y: f64) -> bool {
     let cave = noise.fork(3).layered(x / 26.0, y / 15.0, 3);
     (cave - 0.5).abs() < 0.028
 }
@@ -218,12 +231,13 @@ fn in_shaft(x: i32) -> bool {
 }
 
 /// Picks a place for so many nodes of an ore: where its veins are richest, and at
-/// least `apart` from the others.
+/// least `apart` from the others. If they should be `clear`, places with few caves
+/// around come before richer ones.
 fn ore_nodes(
     nodes: &mut Vec<Node>,
     (layers, index): (&[Layer], usize),
     ore: &Ore,
-    (count, apart): (usize, f64),
+    (count, apart, clear): (usize, f64, bool),
     noise: Noise,
     tops: &[i32],
 ) {
@@ -239,10 +253,19 @@ fn ore_nodes(
         let end = end.unwrap_or(i32::from(HEIGHT) - top);
         for depth in (from + EDGE..end - EDGE).step_by(3) {
             let at = TilePos::new(x, top + depth);
-            let (x, y) = (f64::from(x), f64::from(at.y));
-            if !hollow(noise, x, y) {
-                places.push((ore.rich(x, y), at));
+            let open = |at: TilePos| hollow(noise, f64::from(at.x), f64::from(at.y));
+            if open(at) {
+                continue;
             }
+            let around = (-6..=6).step_by(3);
+            let around = around.flat_map(|dy| (-6..=6).step_by(3).map(move |dx| (dx, dy)));
+            let caves = if clear {
+                around.filter(|&(dx, dy)| open(at.offset(dx, dy))).count()
+            } else {
+                0
+            };
+            let rich = ore.rich(f64::from(x), f64::from(at.y));
+            places.push((rich - caves as f64 / 25.0, at));
         }
     }
     places.sort_by(|a, b| b.0.total_cmp(&a.0));
@@ -265,12 +288,13 @@ fn ore_nodes(
 
 /// Picks a place for every node. `tops` is where the ground begins in every column.
 /// Those of ore come first, then those of the rock itself, and then what was added
-/// later, so that every node is where it always was.
-fn nodes(layers: &[Layer], noise: Noise, tops: &[i32]) -> Vec<Node> {
+/// later, so that every node is where it always was. Also says how many of them have
+/// firm rock around. The rest came later and leave the caves of older worlds open.
+fn nodes(layers: &[Layer], noise: Noise, tops: &[i32]) -> (Vec<Node>, usize) {
     let mut nodes: Vec<Node> = Vec::new();
     for (index, layer) in layers.iter().enumerate() {
         for ore in &layer.ores {
-            let count = (ore.nodes, APART);
+            let count = (ore.nodes, APART, false);
             ore_nodes(&mut nodes, (layers, index), ore, count, noise, tops);
         }
     }
@@ -308,13 +332,83 @@ fn nodes(layers: &[Layer], noise: Noise, tops: &[i32]) -> Vec<Node> {
             nodes.extend(found);
         }
     }
-    for (index, layer) in layers.iter().enumerate() {
-        for ore in &layer.ores {
-            let count = (ore.more, CLOSER);
-            ore_nodes(&mut nodes, (layers, index), ore, count, noise, tops);
+    let ores = || layers.iter().flat_map(|layer| &layer.ores);
+    let times = ores().map(|ore| ore.more.len()).max().unwrap_or(0);
+    let mut firm = nodes.len();
+    for time in 0..times {
+        let apart = CLOSER[time.min(CLOSER.len() - 1)];
+        for (index, layer) in layers.iter().enumerate() {
+            for ore in &layer.ores {
+                let count = (ore.more.get(time).copied().unwrap_or(0), apart, time > 0);
+                ore_nodes(&mut nodes, (layers, index), ore, count, noise, tops);
+            }
+        }
+        if time == 0 {
+            firm = nodes.len();
         }
     }
-    nodes
+    (nodes, firm)
+}
+
+/// Finds another place for a node that lost its own, near to that one: rock of the
+/// same layer that is `whole` for as far as an auto drill needs. Also says where the
+/// vein around it is.
+///
+/// # Errors
+///
+/// Returns an error if `layers.ron` is not a list of layers made of `tiles`.
+pub(crate) fn moved(
+    (tiles, noise): (&TileSet, Noise),
+    old: &Node,
+    others: &[Node],
+    whole: impl Fn(TilePos) -> bool,
+) -> anyhow::Result<Option<(Node, Vec<TilePos>)>> {
+    let layers = layers(tiles, noise)?;
+    let depth = |at: TilePos| at.y - surface(noise, at.x);
+    let above = |layer: &Layer| layer.from <= depth(old.at);
+    let index = layers.iter().rposition(above).unwrap_or(0);
+    let layer = &layers[index];
+    let end = layers.get(index + 1).map(|next| next.from);
+    let middle = i32::from(WIDTH) / 2;
+    let ([w, h], [_, seat]) = (node::SIZE, Machine::Rig.size());
+    let fits = |at: TilePos| {
+        let rock = old.ore != layer.rock || (at.x - middle).abs() >= BASE;
+        let mut tiles = (-2..w + 2).flat_map(|x| (-seat..h + 2).map(move |y| at.offset(x, y)));
+        rock && !in_shaft(at.x) && tiles.all(&whole)
+    };
+    let mut best: Option<(f64, Node)> = None;
+    for apart in MOVED {
+        for x in RIM..i32::from(WIDTH) - RIM {
+            let top = surface(noise, x);
+            let end = end.map_or(i32::from(HEIGHT), |end| top + end) - RIM;
+            for y in top + layer.from + RIM..end {
+                let at = TilePos::new(x, y);
+                let node = Node { at, ..*old };
+                let away = node.middle().distance(old.middle());
+                let far = |other: &Node| other.middle().distance(node.middle()) >= apart;
+                let nearer = best.is_none_or(|(least, _)| away < least);
+                if nearer && others.iter().all(far) && fits(at) {
+                    best = Some((away, node));
+                }
+            }
+        }
+        if best.is_some() {
+            break;
+        }
+    }
+    let Some((_, node)) = best else {
+        return Ok(None);
+    };
+    let ore = layer.ores.iter().find(|ore| ore.tile == node.ore);
+    let reach = RICH as i32;
+    let around = (-reach..=reach).flat_map(|y| (-reach..=reach).map(move |x| (x, y)));
+    let around = around.map(|(x, y)| node.at.offset(x, y));
+    let vein = around.filter(|&pos| {
+        let away = node.middle().distance(pos.center());
+        let rich = ore.is_some_and(|ore| away < RICH && ore.shows(pos, Some(away)));
+        rich && whole(pos) && !node.covers(pos)
+    });
+    Ok(Some((node, vein.collect())))
 }
 
 /// Fills the world from the top, layer by layer, with caves throughout, and
@@ -325,7 +419,7 @@ pub(crate) fn generate(tiles: &TileSet, seed: u64) -> anyhow::Result<(Grid, Vec<
     let first = layers.first().context("layers.ron has no layers")?;
     let grass = kind(tiles, "grass")?;
     let tops: Vec<i32> = (0..i32::from(WIDTH)).map(|x| surface(noise, x)).collect();
-    let nodes = nodes(&layers, noise, &tops);
+    let (nodes, firm) = nodes(&layers, noise, &tops);
     let grid = Grid::generate(WIDTH, HEIGHT, |p| {
         let depth = p.y - tops[p.x as usize];
         if depth < 0 {
@@ -341,15 +435,15 @@ pub(crate) fn generate(tiles: &TileSet, seed: u64) -> anyhow::Result<(Grid, Vec<
             .find(|layer| at >= f64::from(layer.from))
             .unwrap_or(first);
         let back = if depth == 0 { Kind::AIR } else { layer.rock };
-        let near = nodes.iter().find_map(|node| {
+        let near = nodes.iter().enumerate().find_map(|(index, node)| {
             let away = node.middle().distance(p.center());
-            (away < RICH).then_some((node, away))
+            (away < RICH).then_some((index, node, away))
         });
-        if let Some((node, _)) = near.filter(|(node, _)| node.covers(p)) {
+        if let Some((_, node, _)) = near.filter(|(_, node, _)| node.covers(p)) {
             let front = node.tile;
             return Cell { front, back };
         }
-        let firm = near.is_some_and(|(_, away)| away < FIRM);
+        let firm = near.is_some_and(|(index, _, away)| index < firm && away < FIRM);
         if depth > 6 && !firm && hollow(noise, x, y) {
             return Cell {
                 front: Kind::AIR,
@@ -357,10 +451,8 @@ pub(crate) fn generate(tiles: &TileSet, seed: u64) -> anyhow::Result<(Grid, Vec<
             };
         }
         let ore = layer.ores.iter().find(|ore| {
-            let more = near
-                .filter(|(node, _)| node.ore == ore.tile)
-                .map_or(0.0, |(_, away)| RICHER * (1.0 - away / RICH));
-            ore.rich(x, y) > ore.cutoff - more
+            let own = near.filter(|(_, node, _)| node.ore == ore.tile);
+            ore.shows(p, own.map(|(_, _, away)| away))
         });
         let front = match ore {
             _ if depth == 0 => grass,
@@ -416,6 +508,43 @@ mod tests {
         }
     }
 
+    /// Players built on these, so no update may move them.
+    #[test]
+    fn nodes_stay_where_they_were() {
+        let old: [(&str, &[(i32, i32)]); 7] = [
+            (
+                "coal",
+                &[
+                    (155, 121),
+                    (170, 154),
+                    (185, 125),
+                    (212, 105),
+                    (218, 140),
+                    (35, 140),
+                ],
+            ),
+            (
+                "copper",
+                &[(116, 143), (20, 165), (266, 109), (68, 148), (80, 120)],
+            ),
+            ("crystal", &[(140, 434), (203, 378), (287, 423)]),
+            ("dirt", &[(116, 78), (191, 71), (242, 77), (53, 80)]),
+            ("gold", &[(140, 234), (287, 280), (95, 196)]),
+            ("iron", &[(140, 267), (185, 297), (290, 202), (59, 301)]),
+            ("stone", &[(131, 105), (245, 160), (284, 137), (29, 111)]),
+        ];
+        let tiles = tiles().unwrap();
+        let (_, nodes) = generate(&tiles, 959_868).unwrap();
+        for (name, places) in old {
+            let ore = kind(&tiles, name).unwrap();
+            for &(x, y) in places {
+                let at = TilePos::new(x, y);
+                let there = nodes.iter().any(|node| node.at == at && node.ore == ore);
+                assert!(there, "{name} at {at:?}");
+            }
+        }
+    }
+
     #[test]
     fn nodes_are_rare_and_lie_in_rich_veins() {
         let tiles = tiles().unwrap();
@@ -423,10 +552,10 @@ mod tests {
             let (grid, nodes) = generate(&tiles, seed).unwrap();
             let layers = layers(&tiles, Noise::new(seed)).unwrap();
             let front = |pos| grid.get(pos).map(|cell: Cell| cell.front);
-            for ore in layers.iter().flat_map(|layer| &layer.ores) {
-                let count = nodes.iter().filter(|node| node.ore == ore.tile).count();
-                let name = &tiles.get(ore.tile).name;
-                assert_eq!(count, ore.nodes + ore.more, "{seed}: {name}");
+            for (name, most) in [("coal", 12), ("copper", 7), ("iron", 7), ("gold", 4)] {
+                let ore = kind(&tiles, name).unwrap();
+                let count = nodes.iter().filter(|node| node.ore == ore).count();
+                assert_eq!(count, most, "{seed}: {name}");
             }
             for layer in &layers {
                 let own = || nodes.iter().filter(|node| node.ore == layer.rock);
@@ -435,9 +564,10 @@ mod tests {
                 assert!(own().all(|node| away(node) >= BASE), "{seed}");
                 assert!(layer.nodes == 0 || own().any(|node| away(node) <= CLOSE));
             }
-            let first: usize = (layers.iter())
-                .map(|layer| layer.nodes + layer.ores.iter().map(|ore| ore.nodes).sum::<usize>())
-                .sum();
+            let ores = || layers.iter().flat_map(|layer| &layer.ores);
+            let first = layers.iter().map(|layer| layer.nodes).sum::<usize>()
+                + ores().map(|ore| ore.nodes).sum::<usize>();
+            let second = first + ores().filter_map(|ore| ore.more.first()).sum::<usize>();
             for (i, node) in nodes.iter().enumerate() {
                 let name = &tiles.get(node.ore).name;
                 let shaft = node.tiles().any(|pos| SHAFT.contains(&pos.x));
@@ -452,7 +582,11 @@ mod tests {
                 let around = (-6..=6).flat_map(|y| (-6..=6).map(move |x| node.at.offset(x, y)));
                 let rich = around.filter(|&pos| front(pos) == Some(node.ore)).count();
                 assert!(rich >= 30, "{seed}: only {rich} {name} at {:?}", node.at);
-                let least = if i < first { APART } else { CLOSER };
+                let least = match i {
+                    _ if i < first => APART,
+                    _ if i < second => CLOSER[0],
+                    _ => CLOSER[1],
+                };
                 for other in &nodes[..i] {
                     assert!(other.middle().distance(node.middle()) >= least);
                 }
