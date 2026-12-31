@@ -74,7 +74,7 @@ fn meets(game: &Mine, index: usize, pos: TilePos, way: Way, gap: u8) -> Option<M
         _ => None,
     };
     let mut lanes = base.belts.lanes(pos);
-    let ends = lanes.any(|lane| !lane.splits && lane.way == way.back());
+    let ends = lanes.any(|lane| lane.leads(way.back()));
     (index == 0 && base.ducts.has(pos))
         .then_some(Meets::Duct)
         .or_else(|| there.find_map(joins))

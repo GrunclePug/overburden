@@ -12,7 +12,7 @@ use oxel_tiles::{Belts, Kind, Lane, TilePos, Way};
 
 use crate::base::{FUEL, IN, Machine, OUT, Station};
 use crate::game::{Act, Held, KIT, Mine, Noise};
-use crate::hatch::{after, behind};
+use crate::hatch::{after, behind, spouts};
 use crate::items::{Items, Recipe};
 use crate::rig::{STASH, TANK};
 use crate::setup::Copied;
@@ -730,7 +730,12 @@ impl Mine {
         }
         self.run_hatches(&mut belts);
         let (items, stations) = (&self.items, &mut self.base.stations);
-        belts.step(&SPEEDS, |pos, _, &item| {
+        let spouts = spouts(stations, &belts);
+        belts.step_beside(&SPEEDS, |pos, way, &item| {
+            // What a hatch lets out onto a splitter doesn't go back in there.
+            if spouts.contains(&(pos, way)) {
+                return false;
+            }
             let to = behind(stations, pos).ok().flatten();
             to.is_some_and(|i| stations[i].feed(items, item, u64::MAX))
         });

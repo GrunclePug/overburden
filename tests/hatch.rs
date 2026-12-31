@@ -8,7 +8,7 @@ use overburden::setup::{Copied, Sides, Sort, flip, flip_group};
 use oxel_core::{InputFrame, SimRunner};
 use oxel_inventory::container::{Container, Stack};
 use oxel_inventory::{Filter, ItemId};
-use oxel_tiles::{Aim, Kind, Rank, TilePos, Way};
+use oxel_tiles::{Aim, Joint, Kind, Rank, TilePos, Way};
 
 type Runner = SimRunner<Mine>;
 
@@ -732,6 +732,32 @@ fn a_splitter_beside_a_hatch_is_filled() {
         }
     }
     assert!(got.iter().all(|got| (33..=38).contains(got)), "{got:?}");
+    // With nowhere else to go, nothing goes back into the hatch, but it does into another
+    // one that lets nothing out.
+    wait(&mut runner, 300);
+    let coals = |runner: &Runner| (runner.game.stored(coal), riding(runner));
+    let before = coals(&runner);
+    wait(&mut runner, 200);
+    assert_eq!(coals(&runner), before);
+    runner.game.base.belts.take_up(at.offset(-1, 1));
+    assert_eq!(runner.game.joint(splitter, Way::Left), None);
+    wait(&mut runner, 200);
+    assert_eq!(coals(&runner), (before.0, before.1 - 1));
+    let pod = runner.game.base.stations[0].at;
+    let other = pod.offset(-1, 2);
+    hatch(&mut runner, other, &[]);
+    runner.game.base.belts.split(other.offset(0, 1));
+    assert_eq!(
+        runner.game.joint(other.offset(0, 1), Way::Up),
+        Some(Joint::Out)
+    );
+    runner
+        .game
+        .base
+        .belts
+        .put_along(other.offset(0, 1), Way::Up, coal);
+    wait(&mut runner, 60);
+    assert_eq!(coals(&runner), (before.0 + 1, before.1 - 1));
 }
 
 #[test]

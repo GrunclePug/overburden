@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 
 use oxel_inventory::ItemId;
 use oxel_inventory::container::{Container, Rule, Slot, Stack};
-use oxel_tiles::{Belts, Kind, Lane, Net, TilePos, Way};
+use oxel_tiles::{Belts, Joint, Kind, Lane, Net, TilePos, Way};
 use serde::{Deserialize, Serialize};
 
 use crate::base::{Base, Machine, Order, Station};
@@ -246,6 +246,16 @@ fn splits(belts: &Belts<ItemId>, pos: TilePos, side: Way) -> bool {
     lanes.any(|lane| lane.splits && lane.leads(side.back()))
 }
 
+/// The hatches that fill a splitter, and the way there from it.
+pub(crate) fn spouts(stations: &[Station], belts: &Belts<ItemId>) -> Vec<(TilePos, Way)> {
+    let hatches = stations
+        .iter()
+        .filter(|station| lets_out(stations, station));
+    let sides = hatches.flat_map(|hatch| Way::ALL.map(|way| (hatch.at, way)));
+    let sides = sides.filter(|&(at, way)| splits(belts, way.after(at), way));
+    sides.map(|(at, way)| (at, way.back())).collect()
+}
+
 /// Whether a line begins on a tile and runs past a hatch, which has the tile on this
 /// side.
 fn begins_past(belts: &Belts<ItemId>, stations: &[Station], pos: TilePos, side: Way) -> bool {
@@ -337,6 +347,23 @@ impl Mine {
         let stations = &self.base.stations;
         let mut hatches = stations.iter().filter(|s| s.at == side.after(pos));
         hatches.any(|station| lets_out(stations, station))
+    }
+
+    /// How things go through a side of a splitter: to a conveyor or a machine, or from
+    /// one, or not at all.
+    pub fn joint(&self, splitter: TilePos, side: Way) -> Option<Joint> {
+        if self.has_spout(splitter, side) {
+            return Some(Joint::In);
+        }
+        let to = side.after(splitter);
+        let belts = &self.base.belts;
+        let machine = behind(&self.base.stations, to).ok().flatten();
+        let machine = machine.map(|index| self.base.stations[index].machine);
+        let feeds = machine.is_some_and(|machine| {
+            machine.smelts() || matches!(machine, Machine::Pod | Machine::Rig | Machine::Post)
+        });
+        let ends = (feeds && !belts.has(to)).then_some(Joint::Out);
+        belts.joint(splitter, side).or(ends)
     }
 
     /// The way that things come onto the conveyor on a tile, if its line begins there

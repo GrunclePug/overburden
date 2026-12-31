@@ -244,8 +244,7 @@ impl Lines {
         for &(pos, lane) in under.iter().filter(|(_, lane)| lane.splits) {
             frame.sprite(self.splitter, pos.center(), Sprite::default());
             if let Some(sides) = lane.sides() {
-                let comes =
-                    |way| belts.joint(pos, way) == Some(Joint::In) || game.has_spout(pos, way);
+                let comes = |way| game.joint(pos, way) == Some(Joint::In);
                 let leads = |way| lane.leads(way) && !comes(way);
                 self.marks(sides, leads, pos.center(), frame);
             }

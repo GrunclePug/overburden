@@ -52,12 +52,9 @@ fn name(way: Way) -> &'static str {
     }
 }
 
-/// How what is on a side leads. Things only come in from a hatch.
+/// How what is on a side leads.
 fn leading(game: &Mine, sorter: Sorter) -> Option<Joint> {
-    if game.has_spout(sorter.at, sorter.side) {
-        return Some(Joint::In);
-    }
-    game.base.belts.joint(sorter.at, sorter.side)
+    game.joint(sorter.at, sorter.side)
 }
 
 /// What a rank is called, and what it means.

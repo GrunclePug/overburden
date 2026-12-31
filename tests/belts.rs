@@ -7,7 +7,7 @@ use overburden::setup::{Copied, Fixture, Sides, Sort};
 use oxel_core::{InputFrame, InputScript, SimRunner};
 use oxel_inventory::container::Stack;
 use oxel_inventory::{Filter, ItemId};
-use oxel_tiles::{Aim, Kind, Lane, Rank, TilePos, Way};
+use oxel_tiles::{Aim, Joint, Kind, Lane, Rank, TilePos, Way};
 
 type Runner = SimRunner<Mine>;
 
@@ -744,6 +744,47 @@ fn a_coal_line_feeds_every_furnace_along_it() {
     for furnace in furnaces {
         assert_eq!(inside(&runner, furnace, FUEL), 10, "and no more than that");
     }
+}
+
+#[test]
+fn a_splitter_feeds_the_machine_above_it() {
+    let mut runner = start();
+    // Two furnaces right on a line of coal, with a splitter under the first and the end
+    // of the line under the other.
+    let from = sky(&runner);
+    let small = put(&mut runner, Machine::Furnace, from.offset(1, -3));
+    let blast = put(&mut runner, Machine::BlastFurnace, from.offset(5, -6));
+    line(&mut runner, from, 7, &[]);
+    runner.game.base.belts.turn(from.offset(6, 0), Way::Up);
+    let splitter = from.offset(2, 0);
+    runner.game.base.belts.split(splitter);
+    assert_eq!(runner.game.joint(splitter, Way::Up), Some(Joint::Out));
+    assert_eq!(runner.game.joint(splitter, Way::Right), Some(Joint::Out));
+    assert_eq!(runner.game.joint(splitter, Way::Left), Some(Joint::In));
+    assert_eq!(runner.game.joint(splitter, Way::Down), None);
+    let coal = item(&runner, "coal");
+    let feed = |runner: &mut Runner, ticks: usize| {
+        for _ in 0..ticks {
+            runner.game.base.belts.put(from, coal);
+            step(runner, None);
+        }
+    };
+    feed(&mut runner, 400);
+    let (first, second) = (inside(&runner, small, FUEL), inside(&runner, blast, FUEL));
+    assert!(first > 0 && second > 0, "{first} {second}");
+    // The coal for the steel has a slot of its own, and both fill up.
+    feed(&mut runner, 6000);
+    let full = |index: usize| {
+        let slots = runner.game.base.stations[index].store.slots();
+        let mut coals = slots
+            .iter()
+            .filter(|slot| slot.takes(&runner.game.items, coal));
+        coals.all(|slot| {
+            slot.stack
+                .is_some_and(|stack| Some(stack.count) == slot.most)
+        })
+    };
+    assert!(full(small) && full(blast));
 }
 
 #[test]

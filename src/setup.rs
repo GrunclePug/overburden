@@ -323,10 +323,9 @@ impl Mine {
     /// The side of a splitter that the player most likely wants to set: one that is
     /// set already, or else one where things leave.
     fn main_side(&self, at: TilePos) -> Way {
-        let belts = &self.base.belts;
         let sides = self.base.sides(at).unwrap_or_default();
         let set = |way: &Way| sides[*way as usize] != Sort::default();
-        let leaves = |way: &Way| belts.joint(at, *way) == Some(Joint::Out);
+        let leaves = |way: &Way| self.joint(at, *way) == Some(Joint::Out);
         let mut ways = Way::ALL.into_iter();
         let first = ways.clone().find(set).or_else(|| ways.find(leaves));
         first.unwrap_or_default()
