@@ -13,7 +13,7 @@ Overburden is a 2D mining game for Linux in the spirit of Terraria. A robot land
 * **Layers**: Dig through four kinds of ground, each with its own ores and each harder than the one above.
 * **Drop pod**: Home. It charges the battery, sells your goods to the ship in orbit by rocket, and has a workshop. Sell just your hold, or your hold and storage together down to how many of each you want to keep.
 * **Storage**: The pod keeps any amount of anything. Whatever you build, study or fill takes from your hold first and then from storage, wherever you are.
-* **Furnaces**: Burn coal to turn ore into bars, which are worth more, and dirt into bricks. Build as many as you like, anywhere there is level ground, and lock one to a single ore if you want.
+* **Furnaces**: Burn coal to turn ore into bars, which are worth more, and dirt into bricks. Build as many as you like, anywhere there is level ground, and lock one to a single ore if you want. Each piece melts by itself, so a little of one ore never holds up the next.
 * **Tools**: Keep the pickaxe for careful work, and build a drill and then a laser to go fast. Hard rock needs a better tool.
 * **Smart or precise digging**: Dig whatever is in the way towards the pointer, or switch to only the block right under it.
 * **Elevators**: Build a winch over a shaft you dug and ride its car up and down. Open the winch and put in bars to make it go deeper.

@@ -15,6 +15,7 @@ use overburden::game::{Held, KIT, Mine};
 use overburden::hatch::Pick;
 use overburden::setup::{Copied, Fixture, members, spelled_out};
 
+use crate::necks;
 use crate::sides;
 use crate::smoke::PIXEL;
 
@@ -387,6 +388,7 @@ impl Lines {
     /// The ducts.
     pub fn draw_ducts(&self, game: &Mine, frame: &mut Frame<'_>) {
         self.ducts(game, BEHIND, frame);
+        necks::draw(game, BEHIND, frame);
     }
 
     fn ducts(&self, game: &Mine, tint: [f32; 4], frame: &mut Frame<'_>) {

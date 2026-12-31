@@ -230,6 +230,14 @@ pub struct Recipe {
     pub by_hand: bool,
 }
 
+impl Recipe {
+    /// How many ticks it takes to melt so many pieces, which may be more than go into
+    /// one batch.
+    pub fn until(&self, pieces: u64) -> u64 {
+        u64::from(self.ticks) * pieces / self.takes.1
+    }
+}
+
 /// What a furnace makes, lowest tier first.
 ///
 /// # Errors

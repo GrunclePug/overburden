@@ -993,6 +993,7 @@ impl Game for Mine {
         game.base = state.get("base")?;
         for station in &mut game.base.stations {
             station.store.renumber(item);
+            station.melt.renumber(item);
             station.outlet.renumber(item);
             station.last = station.last.and_then(item);
             if station.machine == Machine::Loader {

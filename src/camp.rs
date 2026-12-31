@@ -682,7 +682,7 @@ impl Mine {
         // Those after it moved up by one.
         self.base.riding = self.base.riding.map(|i| i - usize::from(i > index));
         let kit = self.kit(station.machine).map(|kit| Stack::new(kit, 1));
-        let inside = station.store.stacks().copied();
+        let inside = station.store.stacks().chain(station.melt.stacks()).copied();
         let spent = self.spent(&station);
         for stack in kit.into_iter().chain(inside).chain(spent) {
             let left = stack.count - self.hold.put_some(&self.items, stack);
@@ -706,11 +706,12 @@ impl Mine {
                 continue;
             }
             let recipe = station.recipe(&self.recipes).copied();
+            // Each piece melts by itself, so that a few of one ore never keep another
+            // out. The last one of a batch waits until there is room for the bars.
             let ready = recipe.filter(|recipe| {
-                let takes = recipe.takes;
                 let batch = Stack::new(recipe.makes.0, recipe.makes.1);
-                station.store.count(takes.0) >= takes.1
-                    && station.store.can_make(&self.items, &[batch])
+                station.melted(recipe) + 1 < recipe.takes.1
+                    || station.store.can_make(&self.items, &[batch])
             });
             if ready.is_some() && station.heat == 0 && station.store.take_from(FUEL, 1).is_some() {
                 station.heat = BURN;
@@ -721,16 +722,24 @@ impl Mine {
             match ready {
                 Some(recipe) if hot => {
                     station.done += 1;
-                    if station.done >= recipe.ticks {
+                    let melted = station.melted(&recipe);
+                    let piece = recipe.until(melted + 1) - recipe.until(melted);
+                    if u64::from(station.done) >= piece {
                         station.done = 0;
-                        let count = recipe.takes.1;
+                        let ore = recipe.takes.0;
                         let batch = Stack::new(recipe.makes.0, recipe.makes.1);
                         // While the ore is still in its slot, a bar that could go
                         // there too can only come out.
-                        if station.store.make(&self.items, batch).is_ok()
-                            && station.store.take_from(IN, count).is_some()
-                        {
-                            made.push((station.middle(), batch.item));
+                        let goes = if melted + 1 < recipe.takes.1 {
+                            station.melt.put_some(&self.items, Stack::new(ore, 1)) > 0
+                        } else {
+                            let makes = station.store.make(&self.items, batch).is_ok()
+                                && station.melt.take(ore, melted).is_ok();
+                            made.extend(makes.then(|| (station.middle(), batch.item)));
+                            makes
+                        };
+                        if goes {
+                            station.store.take_from(IN, 1);
                         }
                     }
                 }

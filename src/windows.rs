@@ -290,9 +290,8 @@ impl State {
             return Self::NeedsOre;
         };
         let batch = Stack::new(recipe.makes.0, recipe.makes.1);
-        if station.store.count(recipe.takes.0) < recipe.takes.1 {
-            Self::NeedsOre
-        } else if !station.store.can_make(&game.items, &[batch]) {
+        let last = station.melted(recipe) + 1 >= recipe.takes.1;
+        if last && !station.store.can_make(&game.items, &[batch]) {
             Self::Full
         } else if station.heat == 0 && station.store.get(FUEL).is_none() {
             Self::NeedsCoal
@@ -311,22 +310,24 @@ impl State {
     }
 }
 
-/// How many batches a furnace still makes, the ticks that takes, and whether
-/// its coal lasts for all that it could make.
+/// How many batches a furnace still makes, the ticks until it stops, and whether
+/// its coal lasts for all that it could do.
 fn ahead(station: &Station, recipe: &Recipe) -> (u64, u64, bool) {
     let slot = &station.store.slots()[OUT];
     let made = slot.stack.map_or(0, |stack| stack.count);
     let room = slot.most.unwrap_or(u64::MAX).saturating_sub(made) / recipe.makes.1;
-    let batches = room.min(station.store.count(recipe.takes.0) / recipe.takes.1);
-    let ticks = u64::from(recipe.ticks);
-    let done = u64::from(station.done);
+    // It stops before the last piece of a batch that there is no room for.
+    let (melted, each) = (station.melted(recipe), recipe.takes.1);
+    let most = room.saturating_mul(each).saturating_add(each - 1);
+    let pieces = most.min(melted + station.store.count(recipe.takes.0));
+    let done = recipe.until(melted) + u64::from(station.done);
     let coal = station.store.get(FUEL).map_or(0, |stack| stack.count);
     let heat = u64::from(station.heat) + coal * u64::from(BURN);
-    let need = (batches * ticks).saturating_sub(done);
+    let need = recipe.until(pieces).saturating_sub(done);
     if heat >= need {
-        (batches, need, true)
+        (pieces / each, need, true)
     } else {
-        ((heat + done) / ticks, heat, false)
+        ((heat + done) / u64::from(recipe.ticks), heat, false)
     }
 }
 
@@ -1397,7 +1398,8 @@ impl Windows {
         let (left, top, wide) = (x + 204, y + 50, w - 90 - 204 - 12);
         panel.well(left, top, wide, 9, 0x0d0a12);
         if let Some(recipe) = recipe {
-            let done = station.done as f32 / recipe.ticks.max(1) as f32;
+            let done = recipe.until(station.melted(recipe)) + u64::from(station.done);
+            let done = done as f32 / recipe.ticks.max(1) as f32;
             let full = (wide as f32 * done.min(1.0)).round() as i32;
             panel.rect(left, top, full, 9, FIRE);
             panel.veil(left, top, full, 2, WHITE, 0.43);
@@ -1417,6 +1419,7 @@ impl Windows {
             panel.text_to(x + w - 29 - number, y + 135, "Sells for", DIM);
         }
         self.pack(panel, touch, [x + w - 10, y + 112], false);
+        Self::melt(panel, sight, touch, [x + 12, y + 148]);
 
         Self::fill(panel, sight, touch, rect, Half::Left, "Nothing to put in");
         let text = made.map_or("bars".to_owned(), |item| {
@@ -1427,6 +1430,39 @@ impl Windows {
         let order = made.is_some_and(room).then_some(Order::TakeAll);
         let text = (&*text, goods.key(Act::Other), Vec::new());
         Self::button(panel, touch, rect, Half::Right, text, order);
+    }
+
+    /// What a furnace has melted of each ore that doesn't make a batch yet.
+    fn melt(panel: &mut Panel<'_>, sight: Sight<'_>, touch: &mut Touch, [x, y]: [i32; 2]) {
+        let Sight {
+            goods,
+            game,
+            station,
+            ..
+        } = sight;
+        let some = |recipe: &&Recipe| station.melted(recipe) > 0;
+        let mut left = x;
+        for recipe in game.recipes.iter().filter(some) {
+            if left == x {
+                panel.text(x, y + 4, "Melted", DIM);
+                left += panel.canvas().width("Melted") + 6;
+            }
+            let (ore, need) = recipe.takes;
+            let melted = station.melted(recipe);
+            let text = format!("{melted} of {need}");
+            let wide = 18 + panel.canvas().width(&text);
+            panel.lit_sprite(goods.icon(ore), left, y, 1.0);
+            panel.text(left + 18, y + 4, &text, GOLD);
+            if touch.hand.over([left, y, wide, 16]) {
+                let more = need - melted;
+                let ore = stock::short(label(game, ore)).to_lowercase();
+                let made = many(&stock::short(label(game, recipe.makes.0)).to_lowercase());
+                let made = made.rsplit(' ').next().unwrap_or(&made);
+                let hint = format!("{more} more {ore} for the next {made}");
+                touch.hint = Some((hint, false));
+            }
+            left += wide + 8;
+        }
     }
 
     /// Everything a furnace takes, to lock it to one of them and free it again.
@@ -1617,7 +1653,6 @@ fn words(game: &Mine, station: &Station, state: State, next: Option<ItemId>) -> 
                 format!("Coal for {}", count_of(&batches.to_string(), &made))
             }
         },
-        State::NeedsOre if slot.stack.is_some() => format!("Put in more {}", many(from)),
         State::NeedsOre if slot.filter.is_some() => {
             format!("It takes nothing but {}", many(from))
         }
@@ -1746,10 +1781,16 @@ mod tests {
         assert_eq!(ahead(&station, &recipe), (lasts / each, lasts, false));
         give(&mut station, "coal", 20);
         station.done = 30;
-        assert_eq!(ahead(&station, &recipe), (20, 20 * each - 30, true));
+        // One piece is left over, which melts too.
+        let half = each / 2;
+        assert_eq!(ahead(&station, &recipe), (20, 20 * each + half - 30, true));
         give(&mut station, "copper_bar", 95);
-        assert_eq!(ahead(&station, &recipe), (5, 5 * each - 30, true));
+        assert_eq!(ahead(&station, &recipe), (5, 5 * each + half - 30, true));
         give(&mut station, "copper_bar", 5);
+        assert_eq!(State::of(&station, &game), State::Working);
+        let copper = Stack::new(item("copper"), 1);
+        station.melt.put(&game.items, copper).unwrap();
+        assert_eq!(ahead(&station, &recipe).0, 0);
         assert_eq!(State::of(&station, &game), State::Full);
     }
 

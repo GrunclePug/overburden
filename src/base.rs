@@ -103,10 +103,14 @@ pub struct Station {
     /// a charging post keep coal in [`crate::rig::TANK`], and the drill what it
     /// brings up in [`crate::rig::STASH`]. A loader has one thing in its arm.
     pub store: Container,
+    /// The ore that a furnace has melted, until there is enough of it for a batch.
+    /// A little of one kind stays there while it works on another.
+    #[serde(default = "nothing", skip_serializing_if = "Container::is_empty")]
+    pub melt: Container,
     /// Ticks of heat left from the coal that burns now.
     pub heat: u32,
-    /// Ticks of work done on the batch in the furnace or the piece that an auto
-    /// drill is at. In a charging post it isn't 0 while it works, and in a loader
+    /// Ticks of work done on the piece that a furnace melts or that an auto drill
+    /// is at. In a charging post it isn't 0 while it works, and in a loader
     /// it is how far the arm has swung.
     pub done: u32,
     /// The car of a winch.
@@ -124,6 +128,11 @@ pub struct Station {
     /// The station that a hatch is on.
     #[serde(skip)]
     pub host: Option<usize>,
+}
+
+/// Room for anything, with nothing in it.
+fn nothing() -> Container {
+    Container::loose(None)
 }
 
 impl Station {
@@ -155,6 +164,7 @@ impl Station {
             machine,
             at,
             store,
+            melt: nothing(),
             heat: 0,
             done: 0,
             lift: None,
@@ -200,6 +210,13 @@ impl Station {
     pub fn stands_on(&self, pos: TilePos) -> bool {
         let leg = self.machine.has_leg(pos.x - self.at.x);
         leg && self.covers(pos.offset(0, -1)) && !self.covers(pos)
+    }
+
+    /// How many pieces for the next batch of a recipe a furnace has melted. There is
+    /// always at least one to go.
+    pub fn melted(&self, recipe: &Recipe) -> u64 {
+        let last = recipe.takes.1.saturating_sub(1);
+        self.melt.count(recipe.takes.0).min(last)
     }
 
     /// What a furnace makes of what is in it now.

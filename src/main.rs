@@ -7,6 +7,7 @@ mod furnace;
 mod hud;
 mod lines;
 mod menu;
+mod necks;
 mod options;
 mod panel;
 mod picker;

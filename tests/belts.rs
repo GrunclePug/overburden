@@ -692,6 +692,88 @@ fn loaders_make_a_furnace_work_by_itself() {
     assert_eq!(stored(&runner, "copper_bar"), 20);
 }
 
+#[test]
+fn a_little_of_one_ore_never_keeps_another_out() {
+    let mut runner = start();
+    let pod = runner.game.base.stations[0].at;
+    let at = pod.offset(8, 4);
+    let furnace = put(&mut runner, Machine::Furnace, at);
+    let give = |runner: &mut Runner, name: &str, count| {
+        let stack = Stack::new(item(runner, name), count);
+        let game = &mut runner.game;
+        let store = &mut game.base.stations[furnace].store;
+        store.put(&game.items, stack).is_ok()
+    };
+    let made = |runner: &Runner| {
+        let bars = runner.game.base.stations[furnace].store.get(OUT);
+        bars.map(|stack| (stack.item, stack.count))
+    };
+    let bars = |runner: &mut Runner| {
+        let store = &mut runner.game.base.stations[furnace].store;
+        store.take_from(OUT, 100);
+    };
+    let [copper, gold] = ["copper", "gold"].map(|name| item(&runner, name));
+    assert!(give(&mut runner, "coal", 9) && give(&mut runner, "copper", 3));
+    let recipe = *runner.game.base.stations[furnace]
+        .recipe(&runner.game.recipes)
+        .unwrap();
+    assert!(!give(&mut runner, "gold", 1), "one kind at a time");
+    // Two of them take as long as ever.
+    play(&mut runner, u64::from(recipe.ticks) - 1, "[]");
+    assert_eq!(made(&runner), None);
+    play(&mut runner, 1, "[]");
+    assert_eq!(made(&runner), Some((recipe.makes.0, 1)));
+    bars(&mut runner);
+    // The third one melts and leaves room for gold.
+    play(&mut runner, u64::from(recipe.ticks), "[]");
+    assert_eq!(inside(&runner, furnace, IN), 0);
+    let melted = |runner: &Runner, ore| runner.game.base.stations[furnace].melt.count(ore);
+    assert_eq!((melted(&runner, copper), made(&runner)), (1, None));
+    assert!(give(&mut runner, "gold", 3));
+    play(&mut runner, 1000, "[]");
+    assert_eq!(made(&runner), Some((item(&runner, "gold_bar"), 1)));
+    assert_eq!((melted(&runner, copper), melted(&runner, gold)), (1, 1));
+
+    // It is all still there in a save, and in one from before there is nothing.
+    let saved = &runner.game.base.stations[furnace];
+    let text = ron::to_string(saved).unwrap();
+    assert_eq!(&ron::from_str::<Station>(&text).unwrap().melt, &saved.melt);
+    let empty = Station::new(
+        Machine::Furnace,
+        at,
+        &runner.game.items,
+        &runner.game.recipes,
+    );
+    let text = ron::to_string(&empty).unwrap();
+    assert!(!text.contains("melt"));
+    assert_eq!(ron::from_str::<Station>(&text).unwrap(), empty);
+
+    // Another piece makes a bar of it, once there is room for one.
+    assert!(give(&mut runner, "copper", 1));
+    play(&mut runner, 1000, "[]");
+    assert_eq!(
+        inside(&runner, furnace, IN),
+        1,
+        "the bars of gold are in the way"
+    );
+    bars(&mut runner);
+    play(&mut runner, 1000, "[]");
+    assert_eq!(made(&runner), Some((recipe.makes.0, 1)));
+    assert_eq!((melted(&runner, copper), melted(&runner, gold)), (0, 1));
+
+    // Packed up, it gives back what it had melted.
+    let game = &mut runner.game;
+    game.body.pos = at.offset(1, 1).center();
+    game.base.desk = Some(Desk {
+        station: furnace,
+        page: Page::default(),
+        plan: 0,
+    });
+    click(&mut runner, Order::PackUp);
+    let has = |item| runner.game.hold.count(item) + runner.game.stored(item);
+    assert_eq!((has(copper), has(gold), has(recipe.makes.0)), (0, 1, 1));
+}
+
 /// An auto drill on a node of copper with three pieces of coal, and room around it.
 fn drill(runner: &mut Runner) -> (usize, TilePos) {
     let game = &mut runner.game;

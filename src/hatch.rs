@@ -219,7 +219,7 @@ fn lets_out(stations: &[Station], hatch: &Station) -> bool {
 }
 
 /// The tiles around a station, and the way that leads there from it.
-fn rim(station: &Station) -> impl Iterator<Item = (TilePos, Way)> {
+pub fn rim(station: &Station) -> impl Iterator<Item = (TilePos, Way)> {
     let [w, h] = station.machine.size();
     let sides = (0..h).flat_map(move |y| [(-1, y, Way::Left), (w, y, Way::Right)]);
     let ends = (0..w).flat_map(move |x| [(x, -1, Way::Up), (x, h, Way::Down)]);

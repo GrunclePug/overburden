@@ -4,12 +4,11 @@
 use oxel_core::TICK_DT;
 use oxel_inventory::container::{Container, Rule, Slot, Stack};
 use oxel_tiles::glam::DVec2;
-use oxel_tiles::{Floor, Kind, TilePos, Way};
+use oxel_tiles::{Floor, Kind, TilePos};
 use serde::{Deserialize, Serialize};
 
 use crate::base::{Machine, Station};
 use crate::game::{Mine, Noise};
-use crate::hatch::Outlet;
 use crate::items::Length;
 use crate::world::SURFACE;
 
@@ -135,16 +134,8 @@ impl Station {
     /// A winch with its first length and the car at the top.
     pub fn winch(at: TilePos, lengths: &[Length]) -> Self {
         Self {
-            machine: Machine::Winch,
-            at,
-            store: room(lengths.get(1)),
-            heat: 0,
-            done: 0,
             lift: Some(Lift::default()),
-            way: Way::default(),
-            outlet: Outlet::default(),
-            last: None,
-            host: None,
+            ..Self::holding(Machine::Winch, at, room(lengths.get(1)))
         }
     }
 
