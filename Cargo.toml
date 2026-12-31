@@ -1,6 +1,6 @@
 [package]
 name = "overburden"
-version = "0.35.0"
+version = "0.36.0"
 edition = "2024"
 rust-version = "1.100"
 description = "A side-on 2D mining game in pixel art, where a robot digs down through ever harder layers"
@@ -27,12 +27,12 @@ required-features = ["client"]
 # Oxel is pinned to one commit until its next release has these crates. Then
 # each `rev` becomes `tag = "v0.172.0"`.
 [dependencies]
-oxel-2d = { git = "https://github.com/GrunclePug/oxel", rev = "c1aa92b299751e2fd5954695be114daea45695a2", optional = true }
-oxel-audio = { git = "https://github.com/GrunclePug/oxel", rev = "c1aa92b299751e2fd5954695be114daea45695a2", optional = true }
-oxel-chunks = { git = "https://github.com/GrunclePug/oxel", rev = "c1aa92b299751e2fd5954695be114daea45695a2" }
-oxel-core = { git = "https://github.com/GrunclePug/oxel", rev = "c1aa92b299751e2fd5954695be114daea45695a2" }
-oxel-inventory = { git = "https://github.com/GrunclePug/oxel", rev = "c1aa92b299751e2fd5954695be114daea45695a2", default-features = false }
-oxel-tiles = { git = "https://github.com/GrunclePug/oxel", rev = "c1aa92b299751e2fd5954695be114daea45695a2" }
+oxel-2d = { git = "https://github.com/GrunclePug/oxel", rev = "8d204891e26932819e5557e7c3f4b0362c362445", optional = true }
+oxel-audio = { git = "https://github.com/GrunclePug/oxel", rev = "8d204891e26932819e5557e7c3f4b0362c362445", optional = true }
+oxel-chunks = { git = "https://github.com/GrunclePug/oxel", rev = "8d204891e26932819e5557e7c3f4b0362c362445" }
+oxel-core = { git = "https://github.com/GrunclePug/oxel", rev = "8d204891e26932819e5557e7c3f4b0362c362445" }
+oxel-inventory = { git = "https://github.com/GrunclePug/oxel", rev = "8d204891e26932819e5557e7c3f4b0362c362445", default-features = false }
+oxel-tiles = { git = "https://github.com/GrunclePug/oxel", rev = "8d204891e26932819e5557e7c3f4b0362c362445" }
 anyhow = "1.0.105"
 ron = "0.12.3"
 serde = { version = "1.0.230", features = ["derive"] }

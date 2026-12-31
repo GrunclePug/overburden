@@ -26,4 +26,13 @@
     (makes: Item("post"), about: "Burns coal to charge the robot anywhere", coins: 100, takes: [("copper_bar", 8), ("brick", 10)]),
     (makes: Item("rig"), about: "Digs a node for as long as it has coal", coins: 300, takes: [("copper_bar", 12), ("brick", 8)]),
     (makes: Tool("Laser"), about: "Cuts through anything down to granite", coins: 20000, takes: [("steel", 15), ("gold_bar", 10), ("lens", 5)]),
+    (makes: Item("door"), about: "Opens by itself when the robot comes", takes: [("copper_bar", 2), ("brick", 4)]),
+    (makes: Item("stone_brick"), about: "For floors, walls and pillars", takes: [("stone", 2)]),
+    (makes: Item("coal_brick"), about: "For floors, walls and pillars", takes: [("coal", 2)]),
+    (makes: Item("copper_brick"), about: "For floors, walls and pillars", takes: [("copper", 2)]),
+    (makes: Item("deepstone_brick"), about: "For floors, walls and pillars", takes: [("deepstone", 2)]),
+    (makes: Item("iron_brick"), about: "For floors, walls and pillars", takes: [("iron", 2)]),
+    (makes: Item("gold_brick"), about: "For floors, walls and pillars", takes: [("gold", 2)]),
+    (makes: Item("granite_brick"), about: "For floors, walls and pillars", takes: [("granite", 2)]),
+    (makes: Item("crystal_brick"), about: "For floors, walls and pillars", takes: [("crystal", 2)]),
 ]

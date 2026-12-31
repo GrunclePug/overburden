@@ -41,8 +41,16 @@ pub(crate) enum Stroke {
     Lay(Vec<Laid>),
     /// It takes up whatever the pointer passes. It was here last.
     Clear(TilePos),
-    /// It places blocks along the way of the pointer, which was here last.
-    Build(TilePos),
+    /// It places blocks along the way of the pointer, which was here last. They go `over`
+    /// softer ground, or else only where nothing is.
+    Build { last: TilePos, over: bool },
+    /// It draws a pillar or a beam from here, which goes this way once that is settled.
+    Beam {
+        from: TilePos,
+        upright: Option<bool>,
+    },
+    /// It takes off walls or pillars, and was here last.
+    Bare(TilePos),
     /// It draws a duct, which is this far and goes this way once that is settled.
     Duct {
         from: TilePos,
@@ -272,6 +280,12 @@ impl Mine {
                     self.corner(&mut path);
                     self.stroke = Stroke::Lay(path);
                 }
+                other if held == Held::Block => {
+                    self.stroke = other;
+                    if self.stroke == Stroke::None {
+                        self.reshape();
+                    }
+                }
                 other => {
                     self.stroke = other;
                     self.turn(turns);
@@ -279,7 +293,8 @@ impl Mine {
             }
         }
         let main = input.held(Act::Dig);
-        let clears = parts && input.held(Act::Torch);
+        let behind = held == Held::Block && self.form().is_behind();
+        let clears = (parts || behind) && input.held(Act::Torch);
         if !main && !clears {
             self.stroke = Stroke::None;
         }

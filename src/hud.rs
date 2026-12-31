@@ -7,6 +7,7 @@ use oxel_core::libm;
 use oxel_tiles::{Kind, TilePos};
 
 use overburden::base::{Machine, Order, Station};
+use overburden::blocks::Form;
 use overburden::game::{Act, EMPTY, Held, KIT, Mine, Noise, TOOLS};
 use overburden::heads;
 use overburden::items::Item;
@@ -298,6 +299,8 @@ pub struct Board {
     /// Blocks placed, and platforms.
     stacked: u32,
     floored: u32,
+    /// What bricks were put down as.
+    form: Form,
     /// What to do next, and ticks since that came up.
     step: (Option<Step>, u32),
     /// Whether the menu is over it, which has the mouse.
@@ -361,6 +364,7 @@ impl Board {
             unlabelled: (game.base.unlabelled, NAMED),
             stacked: 0,
             floored: 0,
+            form: game.base.form,
             aboard: 0,
             out: if game.landing() { 0 } else { u32::MAX },
             aside: 0,
@@ -476,6 +480,11 @@ impl Board {
             (before, ticks) if before == game.base.unlabelled => (before, ticks.saturating_add(1)),
             (before, _) => (!before, 0),
         };
+        if self.form != game.base.form {
+            self.form = game.base.form;
+            self.held.1 = 0;
+            self.known.shaped = true;
+        }
         if self.precise.0 != game.base.precise {
             self.precise = (game.base.precise, true);
             self.held.1 = 0;
@@ -786,6 +795,18 @@ impl Board {
     /// What a click with the wrench would take, or how many better ones it takes to
     /// replace what they would, and whether there are enough.
     fn marked(&self, game: &Mine) -> Option<(String, bool)> {
+        if let Some(&part) = game.marks.first()
+            && let Held::Behind(form) = game.kit_of(part)
+        {
+            let name = if form == Form::Wall { "wall" } else { "pillar" };
+            return Some(match game.marks.len() {
+                1 => (format!("Remove {name}"), true),
+                many => (
+                    format!("Remove {name} ×{}", self.goods.number(many as u64)),
+                    true,
+                ),
+            });
+        }
         let kits = game.marks.iter().map(|&part| game.kit_of(part));
         // If there are better ones among them, the plain name does for all.
         let kit = kits.filter_map(|kit| KIT.iter().position(|(_, held)| *held == kit));
@@ -1163,8 +1184,12 @@ impl Board {
                         format!("{name} ×{}", self.goods.number(place.stock))
                     }
                     (_, Held::Block) => {
-                        let name = label(game, game.block());
-                        format!("{name} ×{}", self.goods.number(place.stock))
+                        let (name, pieces) = (label(game, game.block()), game.pieces(game.block()));
+                        match game.form() {
+                            Form::Block => format!("{name} ×{}", self.goods.number(place.stock)),
+                            Form::Wall => format!("{name} wall ×{}", self.goods.number(pieces)),
+                            Form::Beam => format!("{name} pillar ×{}", self.goods.number(pieces)),
+                        }
                     }
                     (_, Held::Tool) => heads::label(i, game.heads[i]),
                     (name, _) => name.to_owned(),

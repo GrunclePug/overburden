@@ -725,6 +725,8 @@ impl Windows {
                 place(canvas, picker::SIZE, picker::SIZE[1], hold)
             }
             Machine::Hatch => place(canvas, spout::SIZE, spout::SIZE[1], hold),
+            // It has none.
+            Machine::Door => return None,
         })
     }
 
@@ -794,7 +796,7 @@ impl Windows {
             Machine::Rig | Machine::Post => self.feeders.icon(station.machine),
             Machine::Loader => self.loader[0],
             Machine::SteelLoader => self.loader[1],
-            Machine::Hatch => self.hatch,
+            Machine::Hatch | Machine::Door => self.hatch,
         };
         let name = station.machine.label();
         let esc = Self::head(panel, touch, rect, icon, name);

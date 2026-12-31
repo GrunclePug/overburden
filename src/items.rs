@@ -24,11 +24,20 @@ pub enum Group {
     Bar,
     /// What else is made to be used or sold.
     Goods,
+    /// What walls are built of.
+    Brick,
 }
 
 impl Group {
     /// Every group, in the order that they show.
-    pub const ALL: [Self; 5] = [Self::Ground, Self::Ore, Self::Fuel, Self::Bar, Self::Goods];
+    pub const ALL: [Self; 6] = [
+        Self::Ground,
+        Self::Ore,
+        Self::Fuel,
+        Self::Bar,
+        Self::Goods,
+        Self::Brick,
+    ];
 
     /// Its tag in a [`Filter`](oxel_inventory::Filter).
     pub fn tag(self) -> &'static str {
@@ -38,6 +47,7 @@ impl Group {
             Self::Fuel => "fuel",
             Self::Bar => "bar",
             Self::Goods => "goods",
+            Self::Brick => "brick",
         }
     }
 
@@ -49,6 +59,7 @@ impl Group {
             Self::Fuel => "Fuel",
             Self::Bar => "Bars",
             Self::Goods => "Goods",
+            Self::Brick => "Bricks",
         }
     }
 }
@@ -65,6 +76,8 @@ struct ItemDef {
     tile: Option<String>,
     #[serde(default)]
     block: Option<String>,
+    #[serde(default)]
+    beam: Option<String>,
     kg: u64,
     worth: u64,
     #[serde(default)]
@@ -83,6 +96,9 @@ pub struct Item {
     /// The tile that it is placed as, if it can be. For a piece of the ground that
     /// is the same.
     pub block: Option<Kind>,
+    /// The tile that its pillars and beams are, if it makes any. Then it makes walls as
+    /// well, of the tile that it is placed as.
+    pub beam: Option<Kind>,
     /// The layer it comes from, as an index into [`crate::game::Mine::strata`],
     /// or `None` if it is made.
     pub layer: Option<usize>,
@@ -121,6 +137,8 @@ pub fn items(tiles: &TileSet, strata: &[Stratum]) -> anyhow::Result<Items> {
         let tile = tile.map(|name| world::kind(tiles, name)).transpose()?;
         let block = def.block.as_deref();
         let block = block.map(|name| world::kind(tiles, name)).transpose()?;
+        let beam = def.beam.as_deref();
+        let beam = beam.map(|name| world::kind(tiles, name)).transpose()?;
         let from = found.next();
         ensure!(
             tile == from.map(|(_, kind, _)| kind),
@@ -136,6 +154,7 @@ pub fn items(tiles: &TileSet, strata: &[Stratum]) -> anyhow::Result<Items> {
                 group: def.group,
                 tile,
                 block: block.or(tile),
+                beam,
                 layer: from.map(|(layer, _, _)| layer),
                 rock: from.is_some_and(|(_, _, rock)| rock),
                 worth: def.worth,

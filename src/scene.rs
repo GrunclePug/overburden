@@ -1,16 +1,20 @@
 //! How it looks: the sky, the ground, the robot and chips flying off.
 
 use oxel_2d::glam::{DVec2, Vec2};
-use oxel_2d::{Art, ArtError, Frame, Hud, Keys, Pointer, Scene, Shell, Sprite, SpriteId, srgb_rgb};
+use oxel_2d::{
+    Art, ArtError, Frame, Hud, Keys, Pointer, Scene, Shell, Sprite, SpriteId, WALL, srgb_rgb,
+};
 use oxel_core::{Command, Rng, Sim, libm};
 use oxel_tiles::{Kind, Lamp, TilePos};
 
 use overburden::base::{Machine, Order};
 use overburden::blast::BLAST;
+use overburden::blocks::Form;
 use overburden::game::{Act, Held, KIT, Mine, Noise};
 use overburden::heads::HEADS;
 use overburden::world::{HEIGHT, SURFACE, WIDTH};
 
+use crate::doors::Doors;
 use crate::elevator::Elevators;
 use crate::furnace::Furnaces;
 use crate::hud::Board;
@@ -59,6 +63,7 @@ pub struct MineScene {
     elevators: Elevators,
     works: Works,
     lines: Lines,
+    doors: Doors,
     rng: Rng,
     tick: u64,
     /// Ticks that the wrench still turns after it took something up.
@@ -78,6 +83,9 @@ pub struct MineScene {
 
 /// The colour a tile's pieces have, by name.
 fn color(name: &str) -> [f32; 4] {
+    // Bricks and pillars are as what they are made of.
+    let name = name.strip_suffix("_beam").unwrap_or(name);
+    let name = name.strip_suffix("_brick").unwrap_or(name);
     let [r, g, b] = match name {
         "grass" | "dirt" => [0x8a, 0x5e, 0x3a],
         "stone" | "stone_platform" => [0x8b, 0x92, 0xa0],
@@ -97,7 +105,7 @@ fn color(name: &str) -> [f32; 4] {
         "charge" => [0xff, 0x5a, 0x4a],
         "furnace" | "blast_furnace" | "lab" | "post" | "belt" => [0x7d, 0x88, 0x9a],
         "steel_belt" | "steel_loader" => [0x5f, 0x93, 0xd6],
-        "winch" | "rig" | "loader" | "splitter" => [0xd9, 0x72, 0x2b],
+        "winch" | "rig" | "loader" | "splitter" | "door" => [0xd9, 0x72, 0x2b],
         _ => [0xb9, 0x82, 0x46],
     };
     srgb_rgb(r, g, b)
@@ -368,7 +376,7 @@ impl MineScene {
         let mut turn = libm::atan2(look.y, look.x);
         let mut out = 1.0;
         let placing = match KIT[game.held].1 {
-            Held::Nothing => return,
+            Held::Nothing | Held::Behind(_) => return,
             Held::Tool | Held::Wrench => None,
             Held::Torch => Some((self.torch, 0.75)),
             Held::Charge => Some((self.works.charge(), 1.0)),
@@ -399,6 +407,7 @@ impl MineScene {
                     Machine::Furnace | Machine::BlastFurnace | Machine::Pod => {
                         self.furnaces.small(machine)
                     }
+                    Machine::Door => self.doors.small(),
                     machine => self.works.small(machine),
                 };
                 Some((small, 1.0))
@@ -509,6 +518,7 @@ impl Scene for MineScene {
             furnaces: Furnaces::new(art)?,
             elevators: Elevators::new(art)?,
             lines: Lines::new(art, game, &pieces)?,
+            doors: Doors::new(art)?,
             works: Works::new(art, game, pieces)?,
             rng: Rng::new(sim.seed()),
             tick: 0,
@@ -660,6 +670,7 @@ impl Scene for MineScene {
         self.lines.draw_ducts(game, frame);
         self.lines.draw(game, alpha, frame);
         self.lines.draw_platforms(game, frame);
+        self.doors.draw(game, frame);
         self.elevators.draw(game, alpha, frame);
         self.furnaces.draw(game, frame);
         self.works.draw(game, alpha, frame);
@@ -675,7 +686,7 @@ impl Scene for MineScene {
         match KIT[game.held].1 {
             _ if game.landing() => {}
             Held::Wrench => Lines::draw_marks(game, frame),
-            Held::Tool | Held::Nothing => {}
+            Held::Tool | Held::Behind(_) | Held::Nothing => {}
             Held::Machine(machine) if !carries(game, machine) => {}
             Held::Belt(_)
             | Held::Splitter
@@ -686,21 +697,27 @@ impl Scene for MineScene {
                 Lines::draw_marks(game, frame);
             }
             Held::Machine(Machine::Winch) => self.elevators.ghost(game, frame),
+            Held::Machine(Machine::Door) => self.doors.ghost(game, frame),
             Held::Machine(machine @ (Machine::Furnace | Machine::BlastFurnace | Machine::Pod)) => {
                 self.furnaces.ghost(game, machine, frame);
             }
             Held::Machine(machine) => self.works.ghost(game, machine, frame),
             Held::Block => {
-                let kind = game.block_kind().unwrap_or(Kind::AIR);
-                if let Some((spot, fits)) = game.block_spot() {
-                    let fits = fits && game.hold.count(game.block()) > 0;
-                    let tint = if fits {
-                        [1.0, 1.0, 1.0, 0.75]
-                    } else {
-                        [1.0, 0.25, 0.2, 0.3]
+                if let Some(spot) = game.block_spot() {
+                    let some = match spot.form.is_behind() {
+                        true => game.pieces(game.block()) > 0,
+                        false => game.hold.count(game.block()) > 0,
                     };
-                    frame.preview(grid, tiles, spot, kind, tint);
+                    let tint = match spot.form {
+                        _ if !(spot.fits && some) => [1.0, 0.25, 0.2, 0.3],
+                        Form::Block => [1.0, 1.0, 1.0, 0.75],
+                        // A little brighter than the walls that are there.
+                        Form::Wall => [1.6 * WALL, 1.6 * WALL, 1.6 * WALL, 0.75],
+                        Form::Beam => [0.9, 0.9, 0.9, 0.75],
+                    };
+                    frame.preview(grid, tiles, spot.pos, spot.kind, tint);
                 }
+                Lines::draw_marks(game, frame);
             }
             held @ (Held::Torch | Held::Charge) => {
                 let spot = match held {

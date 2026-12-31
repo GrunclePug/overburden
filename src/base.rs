@@ -9,6 +9,7 @@ use oxel_tiles::glam::DVec2;
 use oxel_tiles::{Belts, Net, Rank, TilePos, Way};
 use serde::{Deserialize, Serialize};
 
+use crate::blocks::Form;
 use crate::flow::Flow;
 use crate::hatch::Outlet;
 use crate::items::{Group, Items, Recipe};
@@ -66,6 +67,8 @@ pub enum Machine {
     SteelLoader,
     /// It lets things in and out of storage. See [`crate::hatch`].
     Hatch,
+    /// It opens when the robot comes. See [`crate::door`].
+    Door,
 }
 
 impl Machine {
@@ -105,6 +108,7 @@ impl Machine {
             Self::Loader => "Loader",
             Self::SteelLoader => "Steel loader",
             Self::Hatch => "Hatch",
+            Self::Door => "Door",
         }
     }
 
@@ -118,6 +122,7 @@ impl Machine {
             Self::Lab => [5, 4],
             Self::Rig => [3, 4],
             Self::Post => [2, 3],
+            Self::Door => [1, 3],
             Self::Loader | Self::SteelLoader | Self::Hatch => [1, 1],
         }
     }
@@ -144,7 +149,7 @@ pub struct Station {
     pub heat: u32,
     /// Ticks of work done on the piece that a furnace melts or that an auto drill
     /// is at. In a charging post it isn't 0 while it works, and in a loader
-    /// it is how far the arm has swung.
+    /// it is how far the arm has swung. Of a door it is how far that is open.
     pub done: u32,
     /// The car of a winch.
     #[serde(default)]
@@ -192,7 +197,7 @@ impl Station {
                 Container::fixed(slots)
             }
             Machine::Rig | Machine::Post => bins(machine, items),
-            Machine::Lab | Machine::Hatch => Container::fixed(Vec::new()),
+            Machine::Lab | Machine::Hatch | Machine::Door => Container::fixed(Vec::new()),
             Machine::Loader | Machine::SteelLoader => {
                 Container::fixed(vec![Slot::new(Rule::Any, Some(1))])
             }
@@ -320,7 +325,8 @@ impl Station {
             | Machine::Lab
             | Machine::Loader
             | Machine::SteelLoader
-            | Machine::Hatch => false,
+            | Machine::Hatch
+            | Machine::Door => false,
         }
     }
 }
@@ -392,6 +398,12 @@ pub struct Base {
     pub way: Way,
     /// The item that is placed as blocks, unless it is dirt.
     pub block: Option<ItemId>,
+    /// What bricks are put down as.
+    #[serde(skip_serializing_if = "Form::is_first")]
+    pub form: Form,
+    /// The pieces of wall that are left of the last brick of each kind.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub spare: BTreeMap<ItemId, u8>,
     /// Whether a tool digs only the tile under the pointer. Otherwise it finds
     /// what is in the way there.
     pub precise: bool,

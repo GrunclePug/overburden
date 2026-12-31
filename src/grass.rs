@@ -1,7 +1,7 @@
 //! Grass: dirt under the open sky turns green, soonest beside other grass.
 
 use oxel_core::Rng;
-use oxel_tiles::{Grid, Kind, TilePos, TileSet};
+use oxel_tiles::{Cell, Grid, Kind, Shape, TilePos, TileSet};
 
 use crate::world;
 
@@ -63,16 +63,16 @@ fn sunlit(grid: &Grid, tiles: &TileSet, x: i32) -> Option<TilePos> {
     let column = || (0..grid.height()).map(|y| TilePos { x, y });
     let ground = column().find(|&pos| grid.solid(tiles, pos))?;
     // The ground's own wall is still there where it was dug away.
-    let shaft = column()
-        .take_while(|&pos| pos != ground)
-        .filter(|&pos| grid.get(pos).is_some_and(|cell| cell.back != Kind::AIR));
+    let shaft = column().take_while(|&pos| pos != ground).filter(|&pos| {
+        let wall = |cell: Cell| tiles.get(cell.back).shape != Shape::Open;
+        grid.get(pos).is_some_and(wall)
+    });
     (shaft.count() <= DEEP).then_some(ground)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use oxel_tiles::Cell;
 
     /// Seven columns with the sky down to row 10, all dirt with a wall behind.
     fn field() -> (Grid, TileSet, Grass) {

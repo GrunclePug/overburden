@@ -20,6 +20,7 @@ use serde::{Deserialize, Serialize};
 use crate::base::{Base, IMPACT, LANDING, Machine};
 use crate::belts::{SPEEDS, Stroke};
 use crate::blast::Charge;
+use crate::blocks::Form;
 use crate::grass::Grass;
 use crate::heads::HEADS;
 use crate::items::{self, Items, Length, Plan, Recipe};
@@ -124,7 +125,8 @@ pub enum Act {
     /// Open the window of the station nearby, or do the main thing in it.
     Use,
     /// Do the other thing in a station's window. Without one, turn the conveyor or
-    /// the loader under the pointer or in hand.
+    /// the loader under the pointer or in hand, or make a wall or a pillar of the
+    /// bricks in hand.
     Other,
     /// Turn to the next page of a station's window.
     Page,
@@ -231,6 +233,8 @@ pub enum Held {
     Duct,
     /// It becomes ground again: see [`Mine::block`].
     Block,
+    /// It is a wall or a pillar that was made of blocks. Those are what is in hand then.
+    Behind(Form),
     /// It is laid in a row to walk on. See [`crate::platform`].
     Platform,
     /// The hand is empty.
@@ -252,7 +256,7 @@ impl Held {
 
 /// What the robot has at hand: the tools, weakest first, the wrench, what it can
 /// place, and nothing.
-pub const KIT: [(&str, Held); 22] = [
+pub const KIT: [(&str, Held); 23] = [
     ("Pickaxe", Held::Tool),
     ("Drill", Held::Tool),
     ("Laser", Held::Tool),
@@ -260,6 +264,7 @@ pub const KIT: [(&str, Held); 22] = [
     ("Torch", Held::Torch),
     ("Block", Held::Block),
     ("Platform", Held::Platform),
+    ("Door", Held::Machine(Machine::Door)),
     ("Blasting charge", Held::Charge),
     ("Conveyor", Held::Belt(0)),
     ("Steel conveyor", Held::Belt(1)),
@@ -500,8 +505,7 @@ impl Mine {
             if self.grid.solid(&self.tiles, pos) {
                 return false;
             }
-            let wall = self.grid.get(pos).map_or(Kind::AIR, |cell| cell.back);
-            under += usize::from(wall != Kind::AIR);
+            under += usize::from(self.is_walled(pos));
         }
         under <= DAYLIGHT
     }
@@ -919,6 +923,7 @@ impl Game for Mine {
             | Held::Splitter
             | Held::Duct
             | Held::Platform
+            | Held::Behind(_)
             | Held::Nothing => {}
             Held::Machine(machine) if input.pressed(Act::Dig) && self.stroke == Stroke::None => {
                 self.erect(machine);
@@ -928,7 +933,9 @@ impl Game for Mine {
         self.digs.heal(sim.tick.0, HEAL);
         let fresh = |(_, cut): &(TilePos, Cut)| sim.tick.0.saturating_sub(cut.tick) < HEAL;
         self.bite = self.bite.filter(fresh);
-        if input.pressed(Act::Torch) && !busy && self.held != EMPTY {
+        // With a wall in hand that button takes walls off.
+        let clears = KIT[self.held].1 == Held::Block && self.form().is_behind();
+        if input.pressed(Act::Torch) && !busy && !clears && self.held != EMPTY {
             self.place(self.torch);
         }
         if input.pressed(Act::Dump) {
@@ -1094,6 +1101,8 @@ impl Game for Mine {
             copied.renumber(item);
         }
         game.base.block = game.base.block.and_then(item);
+        let spare = std::mem::take(&mut game.base.spare).into_iter();
+        game.base.spare = spare.filter_map(|(id, n)| Some((item(id)?, n))).collect();
         let keeps = std::mem::take(&mut game.base.keeps);
         let keeps = keeps.into_iter();
         game.base.keeps = keeps.filter_map(|(id, n)| Some((item(id)?, n))).collect();

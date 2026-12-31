@@ -106,7 +106,8 @@ impl Mine {
             | Machine::Lab
             | Machine::Loader
             | Machine::SteelLoader
-            | Machine::Hatch => None,
+            | Machine::Hatch
+            | Machine::Door => None,
         }
     }
 

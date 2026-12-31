@@ -119,9 +119,12 @@ impl Mine {
         if self.landing() {
             return None;
         }
-        // The player clicks on small ones instead.
+        // The player clicks on small ones instead, and doors open by themselves.
         let from = self.body.pos;
-        let large = |&(i, _): &(usize, f64)| !self.base.stations[i].machine.is_small();
+        let large = |&(i, _): &(usize, f64)| {
+            let machine = self.base.stations[i].machine;
+            !machine.is_small() && machine != Machine::Door
+        };
         let gaps = self.base.stations.iter().map(|station| gap(station, from));
         let near = gaps
             .enumerate()
@@ -629,7 +632,7 @@ impl Mine {
     /// The item that putting down this thing in [`KIT`] takes, if any.
     pub fn item_of(&self, index: usize) -> Option<ItemId> {
         match KIT.get(index)?.1 {
-            Held::Tool | Held::Wrench | Held::Torch | Held::Nothing => None,
+            Held::Tool | Held::Wrench | Held::Torch | Held::Behind(_) | Held::Nothing => None,
             Held::Charge => Some(self.charge),
             Held::Machine(machine) => self.kit(machine),
             Held::Belt(grade) => self.belts.get(usize::from(grade)).copied(),
@@ -755,6 +758,7 @@ impl Mine {
                 self.run_rig(index);
             }
         }
+        self.run_doors();
         let mut made = Vec::new();
         let flow = &mut self.base.flow;
         for station in &mut self.base.stations {

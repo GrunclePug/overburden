@@ -54,6 +54,8 @@ pub enum Step {
     Precise,
     /// Place the block that is in hand.
     Stack,
+    /// Make walls and pillars of the bricks in hand.
+    Shape,
     /// Lay the platform that is in hand.
     Floor,
     /// Place the loader that is in hand.
@@ -99,6 +101,8 @@ pub struct Known {
     pub bettered: bool,
     /// How to place blocks.
     pub stacked: bool,
+    /// What else bricks are for.
+    pub shaped: bool,
     /// What platforms are for.
     pub floored: bool,
     /// What a loader does.
@@ -243,6 +247,7 @@ pub fn next(game: &Mine, known: Known) -> Option<Step> {
         Held::Belt(_) if !known.laid => return Some(Step::Lay),
         Held::Belt(_) if !known.crossed => return Some(Step::Cross),
         Held::Block if !known.stacked => return Some(Step::Stack),
+        Held::Block if !known.shaped && game.makes_walls() => return Some(Step::Shape),
         Held::Platform if !known.floored => return Some(Step::Floor),
         Held::Machine(Machine::Loader | Machine::SteelLoader) if !known.loaded => {
             return Some(Step::Load);
@@ -471,6 +476,10 @@ impl Step {
                 let dig = goods.key(Act::Dig)?;
                 format!("Hold {dig} to build. Click something in your hold to build with that.")
             }
+            Self::Shape => {
+                let turn = goods.key(Act::Other)?;
+                format!("{turn} makes walls or pillars of them, behind everything")
+            }
             Self::Floor => {
                 let (dig, down) = (goods.key(Act::Dig)?, goods.key(Act::Down)?);
                 format!("Hold {dig} to draw a floor. Jump up through it, and tap {down} to drop down.")
@@ -537,6 +546,7 @@ mod tests {
         wrenched: false,
         bettered: false,
         stacked: false,
+        shaped: false,
         floored: false,
         loaded: false,
         hatched: false,

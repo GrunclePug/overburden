@@ -6,6 +6,7 @@ use oxel_tiles::{Kind, Net, TilePos, Way};
 
 use crate::base::{Machine, Station};
 use crate::belts::{FAST, Stroke, on, walk};
+use crate::blocks::Form;
 use crate::game::{Act, Held, KIT, Mine, Noise};
 use crate::hatch::around;
 
@@ -27,6 +28,8 @@ pub enum Part {
     Duct(TilePos),
     /// The torch on this tile.
     Torch(TilePos),
+    /// The wall, pillar or beam on this tile.
+    Behind(TilePos),
     /// A machine, a loader or a hatch, as an index into
     /// [`crate::base::Base::stations`].
     Station(usize),
@@ -45,6 +48,10 @@ impl Mine {
             Part::Platform(_) => Held::Platform,
             Part::Duct(_) => Held::Duct,
             Part::Torch(_) => Held::Torch,
+            Part::Behind(pos) => {
+                let built = self.built_behind(pos);
+                Held::Behind(built.map_or(Form::Wall, |(_, form)| form))
+            }
             Part::Station(index) => Held::Machine(self.base.stations[index].machine),
         }
     }
@@ -56,7 +63,8 @@ impl Mine {
             | Part::Splitter(pos)
             | Part::Platform(pos)
             | Part::Duct(pos)
-            | Part::Torch(pos) => vec![pos],
+            | Part::Torch(pos)
+            | Part::Behind(pos) => vec![pos],
             Part::Station(index) => tiles(&self.base.stations[index]).collect(),
         }
     }
@@ -81,8 +89,12 @@ impl Mine {
             .grid
             .get(pos)
             .is_some_and(|cell| cell.front == self.torch);
+        // What is behind a machine or a block only comes off after that.
+        let covered = on(&base.stations, pos).is_some() || self.grid.solid(&self.tiles, pos);
+        let wall = self.built_behind(pos).filter(|_| !covered);
         let station = station.map(Part::Station).into_iter();
         let behind = duct.into_iter().chain(torch.then_some(Part::Torch(pos)));
+        let behind = behind.chain(wall.map(|_| Part::Behind(pos)));
         let front = station.chain(lanes).chain(platform);
         front.chain(behind).collect()
     }
@@ -107,7 +119,7 @@ impl Mine {
     }
 
     /// Everything of its kind that belongs to a part: the line of a conveyor, a whole
-    /// floor, the run of a duct, the loaders along the same conveyors and the hatches on the
+    /// floor or wall, the run of a duct, the loaders along the same conveyors and the hatches on the
     /// same duct. Anything else, only if they touch.
     pub(crate) fn line_of(&self, part: Part) -> Vec<Part> {
         let base = &self.base;
@@ -132,6 +144,11 @@ impl Mine {
             }
             Part::Duct(pos) => base.ducts.run(pos).iter().map(Part::Duct).collect(),
             Part::Torch(_) => vec![part],
+            Part::Behind(pos) => {
+                let walls = self.walls_of(pos).into_iter();
+                let parts = walls.filter(|&pos| self.parts(pos).contains(&Part::Behind(pos)));
+                parts.map(Part::Behind).collect()
+            }
             Part::Station(index) => {
                 let first = &base.stations[index];
                 let along = self.along_with(first);
@@ -281,6 +298,7 @@ impl Mine {
                 Part::Torch(pos) => {
                     self.grid.set_front(pos, Kind::AIR);
                 }
+                Part::Behind(pos) => _ = self.bare(pos),
                 Part::Station(index) => stations.push(index),
             }
         }

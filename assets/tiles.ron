@@ -25,4 +25,25 @@
     (name: "torch", shape: Open, hardness: 0.1, glow: (1.0, 0.72, 0.36)),
     (name: "brick", hardness: 2.0),
     (name: "stone_platform", shape: Platform, tier: 9),
+    // Bricks are harder than what they are made of, and a block takes the place of
+    // whatever is softer.
+    (name: "stone_brick", hardness: 2.7),
+    (name: "coal_brick", hardness: 3.0),
+    (name: "copper_brick", hardness: 4.0),
+    (name: "deepstone_brick", hardness: 8.0, tier: 1),
+    (name: "iron_brick", hardness: 10.0, tier: 1),
+    (name: "gold_brick", hardness: 12.0, tier: 1),
+    (name: "granite_brick", hardness: 27.0, tier: 2),
+    (name: "crystal_brick", hardness: 34.0, tier: 2, glow: (0.25, 0.1, 0.42)),
+    // Pillars and beams stand behind everything, as walls do, and one can see past
+    // them. Only the wrench takes them off.
+    (name: "brick_beam", shape: Open, hardness: 2.0),
+    (name: "stone_beam", shape: Open, hardness: 2.7),
+    (name: "coal_beam", shape: Open, hardness: 3.0),
+    (name: "copper_beam", shape: Open, hardness: 4.0),
+    (name: "deepstone_beam", shape: Open, hardness: 8.0),
+    (name: "iron_beam", shape: Open, hardness: 10.0),
+    (name: "gold_beam", shape: Open, hardness: 12.0),
+    (name: "granite_beam", shape: Open, hardness: 27.0),
+    (name: "crystal_beam", shape: Open, hardness: 34.0),
 ]

@@ -2,6 +2,7 @@
 
 mod alerts;
 mod chart;
+mod doors;
 mod elevator;
 mod feeders;
 mod furnace;

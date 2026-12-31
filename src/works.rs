@@ -297,7 +297,8 @@ impl Works {
                 | Machine::Winch
                 | Machine::Loader
                 | Machine::SteelLoader
-                | Machine::Hatch => {}
+                | Machine::Hatch
+                | Machine::Door => {}
             }
             let mine = [Machine::Lab, Machine::Rig, Machine::Post];
             if placed && mine.contains(&station.machine) {
@@ -401,7 +402,8 @@ impl Works {
                 | Machine::Winch
                 | Machine::Loader
                 | Machine::SteelLoader
-                | Machine::Hatch => {}
+                | Machine::Hatch
+                | Machine::Door => {}
             }
         }
         for charge in &game.charges {
@@ -974,7 +976,8 @@ impl Works {
             | Machine::Winch
             | Machine::Loader
             | Machine::SteelLoader
-            | Machine::Hatch => {}
+            | Machine::Hatch
+            | Machine::Door => {}
         }
     }
 

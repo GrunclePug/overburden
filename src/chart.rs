@@ -212,7 +212,7 @@ impl Chart {
                 Machine::Lab => &LAB,
                 Machine::Rig => &RIG,
                 Machine::Post => &POST,
-                Machine::Loader | Machine::SteelLoader | Machine::Hatch => continue,
+                Machine::Loader | Machine::SteelLoader | Machine::Hatch | Machine::Door => continue,
             };
             let foot = station.foot();
             let left = (foot.x / scale) as i32 - 3;
@@ -265,7 +265,7 @@ fn top(game: &Mine, x: i32) -> i32 {
     let ground = |y: &i32| {
         let cell = game.grid.get(TilePos::new(x, *y));
         let solid = |kind| game.tiles.get(kind).shape == Shape::Solid;
-        cell.is_some_and(|cell| cell.back != Kind::AIR || solid(cell.front))
+        cell.is_some_and(|cell| solid(cell.back) || solid(cell.front))
     };
     (0..i32::from(HEIGHT)).find(ground).unwrap_or(SURFACE)
 }

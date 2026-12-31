@@ -6,8 +6,9 @@
 pub mod base;
 pub mod belts;
 pub mod blast;
-mod blocks;
+pub mod blocks;
 mod camp;
+pub mod door;
 pub mod flow;
 pub mod game;
 mod grass;

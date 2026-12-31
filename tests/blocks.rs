@@ -183,7 +183,7 @@ fn blocks_go_nowhere_that_something_is() {
         assert_eq!(front(&runner, place), "air", "{what}");
     }
     // Beyond its reach nothing happens at all.
-    assert_eq!(drag(&mut runner, Act::Dig, &[at.offset(9, 0)]), []);
+    assert_eq!(drag(&mut runner, Act::Dig, &[at.offset(17, 0)]), []);
     assert_eq!(count(&runner, "dirt"), 20);
     drag(&mut runner, Act::Dig, &[at]);
     assert_eq!(count(&runner, "dirt"), 19);
