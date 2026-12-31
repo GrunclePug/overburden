@@ -8,6 +8,7 @@ use oxel_tiles::{Kind, TilePos};
 
 use overburden::base::{Machine, Order, Station};
 use overburden::game::{Act, EMPTY, Held, KIT, Mine, Noise, TOOLS};
+use overburden::heads;
 use overburden::items::Item;
 use overburden::lift::{TALL, Trip};
 use overburden::node::{self, Node};
@@ -44,6 +45,8 @@ const NAMED: u32 = 110;
 const NEWS: u32 = 240;
 /// Ticks the interface takes to slide in once the robot is out of its pod.
 const ARRIVAL: f32 = 34.0;
+/// And to make room for a window that takes all of it.
+const ASIDE: u32 = 12;
 /// Ticks a prompt takes to unfold.
 const PROMPT: f32 = 9.0;
 /// Ticks a car stands still before the keys that drive it show.
@@ -266,6 +269,8 @@ pub struct Board {
     aboard: u32,
     /// Ticks since the robot got out of its pod.
     out: u32,
+    /// Ticks that the rest has made room for a window that takes all of it.
+    aside: u32,
     /// How far the hold has widened for prices, from 0 to 1.
     prices: f32,
     /// What is in reach while no window is open, and ticks since then.
@@ -347,6 +352,7 @@ impl Board {
             floored: 0,
             aboard: 0,
             out: if game.landing() { 0 } else { u32::MAX },
+            aside: 0,
             prices: 0.0,
             near: None,
             step: (None, 0),
@@ -370,6 +376,11 @@ impl Board {
         self.again |= self.pressing.is_some_and(overburden::base::again);
         if !game.landing() {
             self.out = self.out.saturating_add(1);
+            self.aside = if self.windows.is_alone() {
+                (self.aside + 1).min(ASIDE)
+            } else {
+                self.aside.saturating_sub(1)
+            };
         }
         self.windows.tick(game);
         self.purse.follow(game.money);
@@ -547,6 +558,7 @@ impl Board {
         let [width, _] = panel.canvas().size();
         // It slides in from the edges.
         let away = 1.0 - ease(self.out as f32 / ARRIVAL);
+        let away = away.max(ease(self.aside as f32 / ASIDE as f32));
         let slide = |far: i32| (far as f32 * away).round() as i32;
         self.windows.shade(&mut panel);
         // A window makes room for the hold as it is with prices, whichever
@@ -554,11 +566,12 @@ impl Board {
         let widest = if self.windows.is_pod() { 1.0 } else { 0.0 };
         let hold = width - self.hold_width(widest) - 8;
         let spot = self.windows.spot(panel.canvas().size(), hold);
-        if !spot.is_some_and(|spot| spot.covers) {
+        let alone = self.windows.is_alone();
+        if alone || !spot.is_some_and(|spot| spot.covers) {
             self.status(&mut panel, game, -slide(170));
         }
         if self.goods.options.strip {
-            let room = spot.map_or(width, |spot| spot.x);
+            let room = spot.filter(|_| !alone).map_or(width, |spot| spot.x);
             self.strip(&mut panel, game, -slide(230), room);
         }
         if !self.windows.is_open() {
@@ -611,7 +624,7 @@ impl Board {
         let more = match KIT[game.held].1 {
             _ if game.drilled(node) => None,
             Held::Machine(Machine::Rig) => None,
-            Held::Tool(_) => Some(game.by_hand(node).map_or_else(
+            Held::Tool => Some(game.by_hand(node).map_or_else(
                 || "Needs a better tool".to_owned(),
                 |ticks| format!("{} by hand", rate(ticks)),
             )),
@@ -1042,7 +1055,7 @@ impl Board {
             let icon = if block {
                 self.goods.icon(game.block())
             } else {
-                self.goods.kit[i]
+                self.goods.in_hand(game, i)
             };
             let at_hand = bar.iter().position(|&index| index == i);
             if let Some(at) = at_hand.filter(|_| game.owns(i) && !self.windows.is_open()) {
@@ -1070,6 +1083,7 @@ impl Board {
                         let name = label(game, game.block());
                         format!("{name} ×{}", self.goods.number(place.stock))
                     }
+                    (_, Held::Tool) => heads::label(i, game.heads[i]),
                     (name, _) => name.to_owned(),
                 };
                 // Beside a long hold, too.

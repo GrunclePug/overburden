@@ -5,6 +5,7 @@ use oxel_2d::{Art, ArtError, Input, Keys, SpriteId};
 use oxel_inventory::ItemId;
 
 use overburden::game::{Act, KIT, Mine};
+use overburden::heads::{self, HEADS};
 use overburden::items::{Item, Product};
 
 use crate::hud::ease;
@@ -69,6 +70,8 @@ pub struct Goods {
     pub grounds: Vec<Ground>,
     /// What the robot has at hand.
     pub kit: Vec<SpriteId>,
+    /// The pickaxe and the drill with each of their heads.
+    heads: [Vec<SpriteId>; 2],
     pub coin: SpriteId,
     pub options: Options,
     keys: Keys<MineScene>,
@@ -82,15 +85,37 @@ impl Goods {
         let layers = game.strata.iter();
         let layers = layers.map(|layer| ground(&game.tiles.get(layer.rock).name));
         let kit = [
-            "pick", "drill", "laser", "wrench", "torch", "block", "platform", "charge", "belt",
-            "loader", "splitter", "hatch", "duct", "furnace", "winch", "lab", "rig", "post",
+            "pick_plain",
+            "drill_plain",
+            "laser",
+            "wrench",
+            "torch",
+            "block",
+            "platform",
+            "charge",
+            "belt",
+            "loader",
+            "splitter",
+            "hatch",
+            "duct",
+            "furnace",
+            "winch",
+            "lab",
+            "rig",
+            "post",
         ];
         let kit = kit.iter().map(|name| art.sprite(&format!("icon_{name}")));
+        let head = |tool: usize, name: &str| {
+            let all = HEADS[tool].iter();
+            all.map(|head| art.sprite(&format!("icon_{name}_{}", head.name)))
+                .collect::<Result<Vec<_>, _>>()
+        };
         Ok(Self {
             icons: icons.collect::<Result<_, _>>()?,
             colors: colors.collect(),
             grounds: layers.chain([ground("made")]).collect(),
             kit: kit.collect::<Result<_, _>>()?,
+            heads: [head(0, "pick")?, head(1, "drill")?],
             coin: art.sprite("coin")?,
             options: Options::default(),
             keys: Keys::<MineScene>::new(),
@@ -140,7 +165,20 @@ impl Goods {
         match product {
             Product::Item(item) => (self.icon(item), label(game, item).to_owned()),
             Product::Tool(tool) => (self.kit[tool], KIT[tool].0.to_owned()),
+            Product::Head(tool, head) => (self.head(tool, head), heads::label(tool, head)),
         }
+    }
+
+    /// A tool with one of its heads.
+    fn head(&self, tool: usize, head: usize) -> SpriteId {
+        let heads = self.heads.get(tool);
+        heads.map_or(self.kit[tool], |heads| heads[head])
+    }
+
+    /// Something in [`KIT`] as the robot has it.
+    pub fn in_hand(&self, game: &Mine, index: usize) -> SpriteId {
+        let head = game.heads.get(index);
+        head.map_or(self.kit[index], |&head| self.head(index, head))
     }
 
     /// An item's row, with the number that `line` shows.

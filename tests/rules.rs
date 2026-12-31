@@ -2,6 +2,8 @@
 
 use overburden::base::{FLIGHT, FUEL, IN, LANDING, Machine, Order, Page, Station};
 use overburden::game::{Act, EMPTY, Held, KIT, Mine, Noise, TOOLS};
+use overburden::heads::{self, HEADS};
+use overburden::items::Product;
 use oxel_core::{Command, InputScript, SimRunner};
 use oxel_inventory::ItemId;
 use oxel_inventory::container::Stack;
@@ -134,12 +136,13 @@ fn before_the_pod(runner: &Runner) -> String {
     let text = cut(text, "items", "");
     let text = cut(text, "base", "");
     let text = cut(text, "tools", "");
+    let text = cut(text, "heads", "");
     let text = cut(text, "studied", "");
     let text = cut(text, "charges", "");
     let kind = |name: &str| runner.game.tiles.find(name).unwrap().0;
     let [dirt, gold] = ["dirt", "gold"].map(kind);
     let hold = format!("(\"hold\", {{({dirt}): 54, ({gold}): 2}}),\n");
-    cut(text, "hold", &hold).replace("version: 6", "version: 2")
+    cut(text, "hold", &hold).replace("version: 7", "version: 2")
 }
 
 #[test]
@@ -161,7 +164,8 @@ fn a_world_from_before_the_winches_loads() {
     let mut text = runner.save().unwrap();
     // What version 3 wrote.
     for (new, old) in [
-        ("version: 6", "version: 3"),
+        ("version: 7", "version: 3"),
+        ("(\"heads\", [\"plain\", \"plain\", \"plain\"]),", ""),
         ("(\"charges\", []),", ""),
         ("(\"studied\", []),", ""),
         (", lift: None, way: Right)", ")"),
@@ -636,21 +640,21 @@ fn a_furnace_is_built_placed_run_and_packed_up() {
         assert_eq!(up, held, "its edges carry it, {x}");
     }
 
-    // Two bars need four pieces of ore and one of coal. The dirt can wait.
+    // Two bars need four pieces of ore and two of coal. The dirt can wait.
     give(&mut runner, "dirt", 8);
     give(&mut runner, "copper", 5);
     assert_eq!(press(&mut runner, "Use"), [Noise::Open]);
     assert_eq!(press(&mut runner, "Use"), [Noise::Move]);
     let left = ["dirt", "copper", "coal"].map(|name| count(&runner, name));
     assert_eq!(left, [8, 0, 0]);
-    let noises = play(&mut runner, 400, "[]");
+    let noises = play(&mut runner, 800, "[]");
     assert_eq!(noises, [Noise::Made, Noise::Made]);
     assert_eq!(press(&mut runner, "Other"), [Noise::Move]);
     assert_eq!(count(&runner, "copper_bar"), 2);
 
     assert_eq!(ask(&mut runner, Order::PackUp), [Noise::Build]);
     let back = ["furnace", "copper", "coal"].map(|name| count(&runner, name));
-    assert_eq!(back, [1, 1, 3]);
+    assert_eq!(back, [1, 1, 2]);
     assert_eq!(runner.game.base.stations.len(), 1);
 }
 
@@ -770,4 +774,77 @@ fn the_pod_charges_the_battery() {
     play(&mut runner, 270, "[]");
     assert!(runner.game.power >= 1.0 && !runner.game.low);
     assert!(!runner.game.base.charging);
+}
+
+#[test]
+fn tools_get_one_better_head_after_the_other() {
+    let mut runner = at_the_pod();
+    runner.game.money = 1_000_000;
+    let plan = |runner: &Runner, tool: usize, metal: &str| {
+        let head = HEADS[tool].iter().position(|head| head.name == metal);
+        let makes = Product::Head(tool, head.unwrap());
+        let mut plans = runner.game.plans.iter();
+        plans.position(|plan| plan.makes == makes).unwrap()
+    };
+    let [copper, iron, steel] = ["copper", "iron", "steel"].map(|metal| plan(&runner, 0, metal));
+    let drill = plan(&runner, 1, "iron");
+    give(&mut runner, "copper_bar", 6);
+    give(&mut runner, "iron_bar", 28);
+    let offers = |runner: &Runner| [copper, iron, steel, drill].map(|i| runner.game.offers(i));
+    assert_eq!(
+        offers(&runner),
+        [true, false, false, false],
+        "there is no drill"
+    );
+    let before = runner.game.tool(0).unwrap();
+    assert_eq!(ask(&mut runner, Order::Build(iron)), [Noise::Refuse]);
+    assert_eq!(ask(&mut runner, Order::Build(copper)), [Noise::Build]);
+    assert_eq!(offers(&runner), [false, true, false, false]);
+    assert!(runner.game.built(copper) && !runner.game.can_build(copper));
+    let after = runner.game.tool(0).unwrap();
+    assert!(after.power > before.power && after.tier > before.tier);
+    assert_eq!((runner.game.heads, runner.game.held), ([1, 0, 0], 0));
+    assert_eq!(ask(&mut runner, Order::Build(iron)), [Noise::Build]);
+
+    // Steel has to be found out before anything is made of it.
+    assert!(runner.game.offers(steel) && runner.game.secret(steel).is_some());
+    runner.game.tools[1] = true;
+    assert_eq!(ask(&mut runner, Order::Build(drill)), [Noise::Build]);
+    assert_eq!((runner.game.heads, runner.game.held), ([2, 1, 0], 1));
+    let again = Runner::load(&runner.save().unwrap()).unwrap();
+    assert_eq!(again.game.heads, [2, 1, 0]);
+    // Who has the laser has no use for a better drill.
+    runner.game.tools[2] = true;
+    assert!(!runner.game.offers(plan(&runner, 1, "steel")));
+    assert!(runner.game.offers(steel));
+}
+
+#[test]
+fn heads_get_better_and_the_pod_builds_all_of_them() {
+    let game = start().game;
+    for (tool, heads) in HEADS.iter().enumerate() {
+        for (i, pair) in heads.windows(2).enumerate() {
+            assert!(pair[0].power < pair[1].power && pair[0].tier <= pair[1].tier);
+            let makes = Product::Head(tool, i + 1);
+            let plans = game.plans.iter().filter(|plan| plan.makes == makes);
+            assert_eq!(plans.count(), 1, "{}", heads::label(tool, i + 1));
+        }
+    }
+    assert_eq!(heads::label(0, 0), "Pickaxe");
+    assert_eq!(heads::label(1, 2), "Steel drill");
+}
+
+#[test]
+fn a_fire_waits_while_there_is_nothing_to_smelt() {
+    let mut runner = at_a_furnace(&[]);
+    give(&mut runner, "coal", 1);
+    give(&mut runner, "copper", 2);
+    press(&mut runner, "Use");
+    let noises = play(&mut runner, 400, "[]");
+    assert_eq!(noises, [Noise::Made]);
+    let heat = |runner: &Runner| runner.game.base.stations[1].heat;
+    let left = heat(&runner);
+    assert!(left > 60);
+    play(&mut runner, 600, "[]");
+    assert_eq!(heat(&runner), left, "as warm as before");
 }

@@ -2,9 +2,9 @@
 // What goes in only `by_hand` is left out when the furnace is filled in one go.
 [
     (takes: ("dirt", 4), makes: ("brick", 1), seconds: 2.0),
-    (takes: ("copper", 2), makes: ("copper_bar", 1), seconds: 3.0),
-    (takes: ("iron", 2), makes: ("iron_bar", 1), seconds: 5.0),
-    (takes: ("gold", 2), makes: ("gold_bar", 1), seconds: 6.0),
-    (takes: ("iron_bar", 2), makes: ("steel", 1), seconds: 8.0, by_hand: true),
-    (takes: ("crystal", 2), makes: ("lens", 1), seconds: 12.0, by_hand: true),
+    (takes: ("copper", 2), makes: ("copper_bar", 1), seconds: 6.0),
+    (takes: ("iron", 2), makes: ("iron_bar", 1), seconds: 10.0),
+    (takes: ("gold", 2), makes: ("gold_bar", 1), seconds: 12.0),
+    (takes: ("iron_bar", 2), makes: ("steel", 1), seconds: 16.0, by_hand: true),
+    (takes: ("crystal", 2), makes: ("lens", 1), seconds: 24.0, by_hand: true),
 ]

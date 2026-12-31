@@ -98,12 +98,15 @@ fn at_a(machine: Machine, deep: i32) -> Runner {
 
 /// Knows a topic and everything before it.
 fn know(runner: &mut Runner, name: &str) {
-    let mut next = Some(topic(runner, name));
-    let mut chain = Vec::new();
-    while let Some(index) = next {
-        chain.push(index);
-        next = runner.game.topics[index].after;
+    let mut chain = vec![topic(runner, name)];
+    let mut next = 0;
+    while let Some(&index) = chain.get(next) {
+        chain.extend(&runner.game.topics[index].after);
+        next += 1;
     }
+    // From the top down, for what comes first stands above.
+    chain.sort_unstable();
+    chain.dedup();
     let desk = runner.game.base.desk;
     let lab = Station::new(
         Machine::Lab,
@@ -118,7 +121,7 @@ fn know(runner: &mut Runner, name: &str) {
     );
     runner.game.base.stations.push(lab);
     let station = runner.game.base.stations.len() - 1;
-    for index in chain.into_iter().rev() {
+    for index in chain {
         if runner.game.studied[index] {
             continue;
         }
@@ -147,60 +150,77 @@ fn know(runner: &mut Runner, name: &str) {
     game.hold.set_limit(limit);
 }
 
+/// Everything that has to be known before a topic, from the top down.
+fn before(game: &Mine, topic: usize) -> Vec<usize> {
+    let mut all = game.topics[topic].after.clone();
+    let mut next = 0;
+    while let Some(&index) = all.get(next) {
+        all.extend(&game.topics[index].after);
+        next += 1;
+    }
+    all.sort_unstable();
+    all.dedup();
+    all
+}
+
 #[test]
-fn every_layer_has_a_topic_for_each_branch_and_leads_deeper() {
+fn topics_lead_deeper_and_keep_out_of_each_others_way() {
     let game = Runner::new(7).unwrap().game;
     for (index, topic) in game.topics.iter().enumerate() {
+        let name = &topic.name;
         let sample = game.items.get(topic.takes[0].0).unwrap();
         assert!(sample.kind.rock && sample.kind.layer == Some(topic.layer));
-        let same = |other: &Topic| other.branch == topic.branch;
-        let above = game.topics[..index].iter().rposition(same);
-        assert_eq!(topic.after, above, "{}", topic.name);
-        if let Some(above) = above.map(|above| &game.topics[above]) {
+        assert_eq!(topic.after.is_empty(), topic.row == 0, "{name}");
+        for above in topic.after.iter().map(|&above| &game.topics[above]) {
             assert!(above.row < topic.row && above.layer <= topic.layer);
-            assert!(above.coins < topic.coins, "{}", topic.name);
+            assert!(above.coins < topic.coins, "{name}");
+            // The line goes straight down to the row above this one.
+            let between = above.row + 1..topic.row;
+            let mut others = game.topics.iter();
+            let blocks = |other: &Topic| between.contains(&other.row) && other.at == above.at;
+            assert!(!others.any(blocks), "{name}");
+        }
+        for other in &game.topics[..index] {
+            let near = other.row == topic.row && other.at.abs_diff(topic.at) < 2;
+            assert!(!near, "{name} is on top of {}", other.name);
         }
     }
     for layer in 0..game.strata.len() {
-        for branch in Branch::ALL {
-            let mut topics = game.topics.iter();
-            assert!(topics.any(|topic| topic.layer == layer && topic.branch == branch));
-        }
+        let topics = game.topics.iter().filter(|topic| topic.layer == layer);
+        assert!(topics.count() >= 4, "{layer}");
+    }
+    for branch in Branch::ALL {
+        let mut topics = game.topics.iter();
+        assert!(topics.any(|topic| topic.row == 0 && topic.branch == branch));
     }
 }
 
 #[test]
 fn nothing_needs_what_only_comes_after_it() {
     let game = Runner::new(7).unwrap().game;
-    // What can be had with the first `row` rows known: what is in those
-    // layers and the next, and what is made of it.
-    for topic in &game.topics {
-        let known = |i: usize| game.topics[i].row < topic.row;
+    let made = [
+        ("dirt", "brick"),
+        ("copper", "copper_bar"),
+        ("iron", "iron_bar"),
+        ("gold", "gold_bar"),
+        ("iron_bar", "steel"),
+        ("crystal", "lens"),
+    ];
+    for (index, topic) in game.topics.iter().enumerate() {
+        // What there is down to the layer of a topic, and what is made of it with
+        // what has to be known by then.
+        let known = before(&game, index);
         let mut have: Vec<ItemId> = game.items.iter().map(|(id, _)| id).collect();
         have.retain(|&id| {
             let layer = game.items.get(id).unwrap().kind.layer;
             layer.is_some_and(|layer| layer <= topic.layer.max(1))
         });
-        let all = Runner::new(7).unwrap();
-        let mut all = all.game;
-        for (i, flag) in all.studied.iter_mut().enumerate() {
-            *flag = known(i);
-        }
-        let secret = |made: ItemId| {
-            let name = &game.items.get(made).unwrap().name;
+        for (from, to) in made {
+            let gift = Gift::Recipe(to.to_owned());
             let mut topics = game.topics.iter().enumerate();
-            topics.any(|(i, t)| !known(i) && t.gives == Gift::Recipe(name.clone()))
-        };
-        for (from, to) in [
-            ("dirt", "brick"),
-            ("copper", "copper_bar"),
-            ("iron", "iron_bar"),
-            ("gold", "gold_bar"),
-            ("iron_bar", "steel"),
-            ("crystal", "lens"),
-        ] {
+            let secret = topics.any(|(i, topic)| topic.gives == gift && !known.contains(&i));
             let [from, to] = [from, to].map(|name| game.items.find(name).unwrap());
-            if have.contains(&from) && !secret(to) {
+            if have.contains(&from) && !secret {
                 have.push(to);
             }
         }
@@ -212,11 +232,28 @@ fn nothing_needs_what_only_comes_after_it() {
 }
 
 #[test]
+fn a_topic_with_two_above_it_waits_for_both() {
+    let mut runner = at_a(Machine::Lab, 0);
+    let [hammer, steel, pistons] = ["hammer", "steel", "pistons"].map(|name| topic(&runner, name));
+    assert_eq!(runner.game.standing(pistons), Standing::After(hammer));
+    know(&mut runner, "hammer");
+    assert_eq!(runner.game.standing(pistons), Standing::After(steel));
+    know(&mut runner, "steel");
+    assert_eq!(runner.game.standing(pistons), Standing::Open);
+    assert_eq!(runner.game.perks.rig.power, 1.1);
+    know(&mut runner, "pistons");
+    assert_eq!(runner.game.perks.rig.power, 2.2);
+    know(&mut runner, "overdrive");
+    let rig = runner.game.perks.rig;
+    assert_eq!((rig.power, rig.tier), (4.4, 2));
+}
+
+#[test]
 fn studying_takes_money_and_goods_and_opens_the_next_topic() {
     let mut runner = at_a(Machine::Lab, 0);
-    let [racks, cells] = ["racks", "cells"].map(|name| topic(&runner, name));
+    let [racks, frame] = ["racks", "frame"].map(|name| topic(&runner, name));
     assert_eq!(runner.game.standing(racks), Standing::Open);
-    assert_eq!(runner.game.standing(cells), Standing::After(racks));
+    assert_eq!(runner.game.standing(frame), Standing::After(racks));
     // Part of it is in the pod.
     give(&mut runner, "dirt", 100);
     store(&mut runner, "copper_bar", 7);
@@ -225,15 +262,15 @@ fn studying_takes_money_and_goods_and_opens_the_next_topic() {
     assert_eq!(runner.game.base.desk.unwrap().plan, racks);
     assert_eq!(press(&mut runner, "Use"), [Noise::Refuse], "it costs 200");
     runner.game.money = 250;
-    assert!(runner.game.can_study(racks) && !runner.game.can_study(cells));
-    assert_eq!(ask(&mut runner, Order::Study(cells)), [Noise::Refuse]);
+    assert!(runner.game.can_study(racks) && !runner.game.can_study(frame));
+    assert_eq!(ask(&mut runner, Order::Study(frame)), [Noise::Refuse]);
     assert_eq!(press(&mut runner, "Use"), [Noise::Study]);
     assert_eq!((runner.game.money, count(&runner, "dirt")), (50, 40));
     let bars = item(&runner, "copper_bar");
     assert_eq!(runner.game.supply(bars), 1);
     assert_eq!(runner.game.capacity(), 800);
     assert_eq!(runner.game.standing(racks), Standing::Known);
-    assert_eq!(runner.game.standing(cells), Standing::Open);
+    assert_eq!(runner.game.standing(frame), Standing::Open);
     let once = ask(&mut runner, Order::Study(racks));
     assert_eq!(once, [Noise::Refuse], "only once");
     // The same key goes on to what is open next.
@@ -266,7 +303,8 @@ fn a_world_from_before_the_research_loads() {
     let mut text = runner.save().unwrap();
     // What version 4 wrote.
     for (new, old) in [
-        ("version: 6", "version: 4"),
+        ("version: 7", "version: 4"),
+        ("(\"heads\", [\"plain\", \"plain\", \"plain\"]),", ""),
         ("(\"charges\", []),", ""),
         ("(\"studied\", []),", ""),
         (
@@ -292,6 +330,7 @@ fn the_pod_builds_secret_plans_only_once_they_are_known() {
         let plans = 0..game.plans.len();
         plans
             .filter_map(|plan| Some((plan, game.secret(plan)?)))
+            .filter(|&(_, topic)| matches!(game.topics[topic].gives, Gift::Plan(_)))
             .collect()
     };
     let mut all = secrets(&runner.game);
@@ -316,6 +355,7 @@ fn the_pod_builds_secret_plans_only_once_they_are_known() {
         let has = |runner: &Runner| match runner.game.plans[plan].makes {
             Product::Item(item) => runner.game.hold.count(item),
             Product::Tool(tool) => u64::from(runner.game.tools[tool]),
+            Product::Head(..) => unreachable!("{name} gives a tool or an item"),
         };
         press(&mut runner, "Use");
         assert_eq!(ask(&mut runner, Order::Build(plan)), [Noise::Build]);
@@ -337,7 +377,7 @@ fn a_better_furnace_makes_more_and_sooner() {
     assert_eq!(press(&mut runner, "Use"), [Noise::Move]);
     assert_eq!(count(&runner, "iron_bar"), 5, "steel is made on purpose");
     // Four pieces in the time of two, twice over.
-    let noises = play(&mut runner, 362, "[]");
+    let noises = play(&mut runner, 722, "[]");
     assert_eq!(noises, [Noise::Made, Noise::Made]);
     press(&mut runner, "Other");
     assert_eq!(
@@ -346,7 +386,7 @@ fn a_better_furnace_makes_more_and_sooner() {
     );
     let bars = item(&runner, "iron_bar");
     assert_eq!(ask(&mut runner, Order::Put(bars)), [Noise::Move]);
-    let noises = play(&mut runner, 500, "[]");
+    let noises = play(&mut runner, 980, "[]");
     assert_eq!(noises, [Noise::Made, Noise::Made]);
     press(&mut runner, "Other");
     assert_eq!(count(&runner, "steel"), 2);
@@ -451,7 +491,7 @@ fn a_node_is_slow_by_hand_and_stays_whole() {
     // For each tool the least and the most pieces in a minute.
     let ores = [
         ("coal", [(4, 6), (14, 15), (28, 30)]),
-        ("iron", [(0, 0), (3, 5), (7, 9)]),
+        ("iron", [(0, 0), (7, 9), (15, 17)]),
         ("crystal", [(0, 0), (0, 0), (2, 3)]),
     ];
     for (ore, paces) in ores {

@@ -10,7 +10,7 @@ use crate::base::Machine;
 use crate::game::{KIT, Mine, Noise};
 use crate::items::{self, Items, Plan, Product, Recipe};
 
-/// A column of the tree. The player is free to choose between them.
+/// What a topic is about. The player is free to choose between them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize)]
 pub enum Branch {
     /// What the robot carries and how it moves.
@@ -24,7 +24,7 @@ pub enum Branch {
 }
 
 impl Branch {
-    /// Every branch, from left to right.
+    /// Every branch, in the order that they show.
     pub const ALL: [Self; 4] = [Self::Robot, Self::Power, Self::Machines, Self::Processing];
 
     /// Its name, for the player.
@@ -78,6 +78,9 @@ struct TopicDef {
     label: String,
     about: String,
     branch: Branch,
+    at: u32,
+    #[serde(default)]
+    after: Vec<String>,
     coins: u64,
     takes: Vec<(String, u64)>,
     gives: Gift,
@@ -92,8 +95,10 @@ pub struct Topic {
     pub label: String,
     /// What it gives, in a sentence.
     pub about: String,
-    /// The column of the tree it is in.
+    /// What it is about.
     pub branch: Branch,
+    /// Its place in its row, from the left.
+    pub at: u32,
     /// The row, from the top. It is studied on pieces of [`Topic::layer`].
     pub row: usize,
     /// The layer its row is about, as an index into [`Mine::strata`].
@@ -102,8 +107,8 @@ pub struct Topic {
     pub coins: u64,
     /// And in items. The row's sample comes first.
     pub takes: Vec<(ItemId, u64)>,
-    /// What has to be known first, as an index into [`Mine::topics`].
-    pub after: Option<usize>,
+    /// What has to be known first, as indices into [`Mine::topics`].
+    pub after: Vec<usize>,
     /// What it gives.
     pub gives: Gift,
 }
@@ -123,8 +128,8 @@ pub enum Standing {
 ///
 /// # Errors
 ///
-/// Returns an error if `research.ron` is not a list of rows with at most one
-/// topic for each branch, made of `items` and about something that exists.
+/// Returns an error if `research.ron` is not a list of rows whose topics come
+/// after some in rows above, made of `items` and about something that exists.
 pub fn topics(items: &Items, recipes: &[Recipe], plans: &[Plan]) -> anyhow::Result<Vec<Topic>> {
     let rows: Vec<RowDef> =
         ron::from_str(include_str!("../assets/research.ron")).context("parse research.ron")?;
@@ -146,13 +151,13 @@ pub fn topics(items: &Items, recipes: &[Recipe], plans: &[Plan]) -> anyhow::Resu
                 "{:?} takes nothing of something, or something twice",
                 topic.name
             );
-            let same = |other: &Topic| other.branch == topic.branch;
-            let after = topics.iter().rposition(same);
-            ensure!(
-                after.is_none_or(|i| topics[i].row < row),
-                "two topics in one place: {:?}",
-                topic.name
-            );
+            let mut after = Vec::new();
+            for name in &topic.after {
+                let above = topics.iter().position(|other| &other.name == name);
+                let above = above.filter(|&i| topics[i].row < row);
+                after
+                    .push(above.with_context(|| format!("{name:?} isn't above {:?}", topic.name))?);
+            }
             let real = match &topic.gives {
                 Gift::Plan(name) => plans.iter().any(|plan| is(items, plan.makes, name)),
                 Gift::Recipe(name) => {
@@ -167,6 +172,7 @@ pub fn topics(items: &Items, recipes: &[Recipe], plans: &[Plan]) -> anyhow::Resu
                 label: topic.label,
                 about: topic.about,
                 branch: topic.branch,
+                at: topic.at,
                 row,
                 layer,
                 coins: topic.coins,
@@ -184,6 +190,7 @@ fn is(items: &Items, product: Product, name: &str) -> bool {
     match product {
         Product::Item(item) => items.find(name) == Some(item),
         Product::Tool(tool) => KIT[tool].0 == name,
+        Product::Head(..) => false,
     }
 }
 
@@ -260,8 +267,9 @@ impl Mine {
         if self.studied[topic] {
             return Standing::Known;
         }
-        let first = self.topics[topic].after.filter(|&i| !self.studied[i]);
-        first.map_or(Standing::Open, Standing::After)
+        let mut after = self.topics[topic].after.iter();
+        let first = after.find(|&&i| !self.studied[i]);
+        first.map_or(Standing::Open, |&i| Standing::After(i))
     }
 
     /// Whether a topic can be studied now, with what is in the hold and the pod.
@@ -305,8 +313,18 @@ impl Mine {
     /// The topic that has to be known before the pod can build a plan, if there
     /// is one that isn't yet.
     pub fn secret(&self, plan: usize) -> Option<usize> {
-        let makes = self.plans.get(plan)?.makes;
-        self.unknown(|gift| matches!(gift, Gift::Plan(name) if is(&self.items, makes, name)))
+        let Plan { makes, takes, .. } = self.plans.get(plan)?;
+        let itself =
+            |gift: &Gift| matches!(gift, Gift::Plan(name) if is(&self.items, *makes, name));
+        // Nor is there any sense in a plan whose parts can't be made yet.
+        let part = |gift: &Gift| match gift {
+            Gift::Recipe(name) => {
+                let item = self.items.find(name);
+                takes.iter().any(|take| Some(take.0) == item)
+            }
+            _ => false,
+        };
+        self.unknown(itself).or_else(|| self.unknown(part))
     }
 
     /// The first topic that isn't known and gives something like this.

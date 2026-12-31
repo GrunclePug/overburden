@@ -7,7 +7,7 @@ use oxel_tiles::glam::DVec2;
 use oxel_tiles::{Cut, Kind, TilePos, Tool};
 
 use crate::base::{Machine, Station};
-use crate::game::{Held, KIT, Mine, Noise, REACH, TOOLS};
+use crate::game::{Mine, Noise, REACH, TOOLS};
 
 /// How many tiles a node is wide and high.
 pub const SIZE: [i32; 2] = [3, 2];
@@ -80,14 +80,10 @@ impl Mine {
     /// How much of a node's hardness the tool in hand takes off in a second, if
     /// there is one in hand and it is good enough for the ore there.
     fn gnaws(&self, node: &Node) -> Option<f64> {
-        let Held::Tool(tool) = KIT[self.held].1 else {
-            return None;
-        };
-        let power = *BY_HAND.get(self.held)?;
         let tool = Tool {
-            power,
+            power: *BY_HAND.get(self.held)?,
             weak: 0.0,
-            ..tool
+            ..self.tool(self.held)?
         };
         Some(tool.speed(self.tiles.get(node.ore))).filter(|&speed| speed > 0.0)
     }

@@ -1,13 +1,14 @@
 //! How it looks: the sky, the ground, the robot and chips flying off.
 
 use oxel_2d::glam::{DVec2, Vec2};
-use oxel_2d::{Art, Frame, Hud, Keys, Pointer, Scene, Shell, Sprite, SpriteId, srgb_rgb};
+use oxel_2d::{Art, ArtError, Frame, Hud, Keys, Pointer, Scene, Shell, Sprite, SpriteId, srgb_rgb};
 use oxel_core::{Command, Rng, Sim, libm};
 use oxel_tiles::{Kind, Lamp, TilePos};
 
 use overburden::base::{Machine, Order};
 use overburden::blast::BLAST;
 use overburden::game::{Act, Held, KIT, Mine, Noise};
+use overburden::heads::HEADS;
 use overburden::world::{HEIGHT, SURFACE, WIDTH};
 
 use crate::elevator::Elevators;
@@ -38,8 +39,9 @@ pub struct MineScene {
     flame: [SpriteId; 2],
     eyes: SpriteId,
     blink: SpriteId,
-    pick: SpriteId,
-    drill: [SpriteId; 2],
+    /// The pickaxe and the drill with each of their heads.
+    picks: Vec<SpriteId>,
+    drills: Vec<[SpriteId; 2]>,
     laser: SpriteId,
     wrench: SpriteId,
     torch: SpriteId,
@@ -365,7 +367,7 @@ impl MineScene {
         let mut out = 1.0;
         let placing = match KIT[game.held].1 {
             Held::Nothing => return,
-            Held::Tool(_) | Held::Wrench => None,
+            Held::Tool | Held::Wrench => None,
             Held::Torch => Some((self.torch, 0.75)),
             Held::Charge => Some((self.works.charge(), 1.0)),
             Held::Block => {
@@ -412,13 +414,13 @@ impl MineScene {
                     let side = if game.left { -1.0 } else { 1.0 };
                     turn += side * (libm::sin(beat * 0.7) * 0.6 - 0.2);
                 }
-                self.pick
+                self.picks[game.heads[0]]
             }
             1 => {
                 if digging {
                     out += libm::sin(beat * 2.4) * 0.06;
                 }
-                self.drill[if digging { self.tick / 2 % 2 } else { 0 } as usize]
+                self.drills[game.heads[1]][if digging { self.tick / 2 % 2 } else { 0 } as usize]
             }
             2 => self.laser,
             _ => {
@@ -474,6 +476,12 @@ impl Scene for MineScene {
         let cracks = (0..4).map(|i| art.sprite(&format!("crack_{i}")));
         let pieces = game.items.iter().map(|(_, item)| color(&item.name));
         let pieces: Vec<_> = pieces.collect();
+        let picks = HEADS[0].iter();
+        let picks = picks.map(|head| art.sprite(&format!("pick_{}", head.name)));
+        let drills = HEADS[1].iter().map(|head| {
+            let turn = |turn| art.sprite(&format!("drill_{}_{turn}", head.name));
+            Ok::<_, ArtError>([turn('a')?, turn('b')?])
+        });
         let camera = pod::camera(game, game.body.pos).unwrap_or(game.body.pos);
         Ok(Self {
             robot: [art.sprite("robot_a")?, art.sprite("robot_b")?],
@@ -481,8 +489,8 @@ impl Scene for MineScene {
             flame: [art.sprite("flame_a")?, art.sprite("flame_b")?],
             eyes: art.sprite("eyes")?,
             blink: art.sprite("blink")?,
-            pick: art.sprite("pick")?,
-            drill: [art.sprite("drill_a")?, art.sprite("drill_b")?],
+            picks: picks.collect::<Result<_, _>>()?,
+            drills: drills.collect::<Result<_, _>>()?,
             laser: art.sprite("laser")?,
             wrench: art.sprite("wrench")?,
             torch: art.sprite("torch")?,
@@ -647,7 +655,7 @@ impl Scene for MineScene {
         match KIT[game.held].1 {
             _ if game.landing() => {}
             Held::Wrench => Lines::draw_marks(game, frame),
-            Held::Tool(_) | Held::Nothing => {}
+            Held::Tool | Held::Nothing => {}
             Held::Machine(machine) if !carries(game, machine) => {}
             Held::Belt
             | Held::Splitter
@@ -720,7 +728,7 @@ impl Scene for MineScene {
     }
 
     fn latches(&self, game: &Mine, action: Act) -> bool {
-        self.click && action == Act::Dig && matches!(KIT[game.held].1, Held::Tool(_))
+        self.click && action == Act::Dig && matches!(KIT[game.held].1, Held::Tool)
     }
 
     fn paused(

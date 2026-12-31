@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::base::Machine;
 use crate::game::KIT;
+use crate::heads::HEADS;
 use crate::world::{self, Stratum};
 
 /// A kind of item that filters can pick as a whole.
@@ -282,6 +283,7 @@ fn one() -> u64 {
 enum ProductDef {
     Item(String),
     Tool(String),
+    Head(String, String),
 }
 
 /// What a plan makes.
@@ -291,6 +293,8 @@ pub enum Product {
     Item(ItemId),
     /// A tool, by its index in [`KIT`]. It is built once.
     Tool(usize),
+    /// A better head for a tool, by their indices in [`HEADS`].
+    Head(usize, usize),
 }
 
 /// Something the pod's workshop builds.
@@ -326,6 +330,13 @@ pub fn plans(items: &Items) -> anyhow::Result<Vec<Plan>> {
             ProductDef::Tool(name) => {
                 let tool = KIT.iter().position(|(tool, _)| tool == name);
                 Product::Tool(tool.with_context(|| format!("no tool {name:?}"))?)
+            }
+            ProductDef::Head(name, metal) => {
+                let tool = KIT.iter().position(|(tool, _)| tool == name);
+                let tool = tool.filter(|&tool| tool < HEADS.len());
+                let tool = tool.with_context(|| format!("no tool {name:?}"))?;
+                let head = HEADS[tool].iter().position(|head| head.name == metal);
+                Product::Head(tool, head.with_context(|| format!("no {metal:?} head"))?)
             }
         };
         Ok(Plan {

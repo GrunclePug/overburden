@@ -21,6 +21,7 @@ use crate::base::{Base, IMPACT, LANDING, Machine};
 use crate::belts::Stroke;
 use crate::blast::Charge;
 use crate::grass::Grass;
+use crate::heads::HEADS;
 use crate::items::{self, Items, Length, Plan, Recipe};
 use crate::map::Seen;
 use crate::node::Node;
@@ -200,8 +201,8 @@ impl Action for Act {
 /// Something the robot can hold.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Held {
-    /// It digs.
-    Tool(Tool),
+    /// It digs: see [`crate::heads`].
+    Tool,
     /// It takes up what was built: see [`crate::wrench`].
     Wrench,
     /// It can be placed and shines.
@@ -224,20 +225,12 @@ pub enum Held {
     Nothing,
 }
 
-const fn tool(power: f64, tier: u32) -> Held {
-    Held::Tool(Tool {
-        power,
-        tier,
-        weak: 0.2,
-    })
-}
-
 /// What the robot has at hand: the tools, weakest first, the wrench, what it can
 /// place, and nothing.
 pub const KIT: [(&str, Held); 19] = [
-    ("Pickaxe", tool(3.0, 0)),
-    ("Drill", tool(16.0, 1)),
-    ("Laser", tool(160.0, 2)),
+    ("Pickaxe", Held::Tool),
+    ("Drill", Held::Tool),
+    ("Laser", Held::Tool),
     ("Wrench", Held::Wrench),
     ("Torch", Held::Torch),
     ("Block", Held::Block),
@@ -370,6 +363,8 @@ pub struct Mine {
     pub held: usize,
     /// Which tools the robot has. They come first in [`KIT`].
     pub tools: [bool; TOOLS],
+    /// The head of each, as an index into [`HEADS`].
+    pub heads: [usize; TOOLS],
     /// The tile that digging would hit, if any.
     pub target: Option<TilePos>,
     /// Whether the robot is digging at `target`.
@@ -506,7 +501,7 @@ impl Mine {
     /// Moves the robot and runs its battery.
     fn drive(&mut self, input: &InputFrame<Act>) {
         let held = |act| f64::from(u8::from(input.held(act)));
-        let tool = matches!(KIT[self.held].1, Held::Tool(_));
+        let tool = matches!(KIT[self.held].1, Held::Tool);
         // Up and down drive the car it stands in.
         let rides = self.base.riding.is_some();
         self.run_lifts(held(Act::Down) - held(Act::Up));
@@ -603,7 +598,7 @@ impl Mine {
     /// The tile under the pointer that a tool digs alone, if that is what the
     /// player wants and the robot reaches it. What is before it doesn't matter.
     pub fn precise_spot(&self) -> Option<TilePos> {
-        let tool = matches!(KIT[self.held].1, Held::Tool(_));
+        let tool = matches!(KIT[self.held].1, Held::Tool);
         self.pointed().filter(|_| tool && self.base.precise)
     }
 
@@ -775,6 +770,7 @@ impl Game for Mine {
             left: false,
             held: 0,
             tools: [true, false, false],
+            heads: [0; TOOLS],
             target: None,
             digging: false,
             drops: Vec::new(),
@@ -847,11 +843,11 @@ impl Game for Mine {
         self.digging = false;
         let busy = self.work_belts(input);
         match KIT[self.held].1 {
-            Held::Tool(_) if busy => {}
-            Held::Tool(tool) => {
+            Held::Tool if busy => {}
+            Held::Tool => {
                 self.target = self.aim_tool();
                 self.digging = input.held(Act::Dig) && self.target.is_some();
-                if self.digging {
+                if let Some(tool) = self.tool(self.held).filter(|_| self.digging) {
                     self.dig(tool, sim.tick.0);
                 }
             }
@@ -934,7 +930,7 @@ impl Game for Mine {
 
     const SAVES: Option<SaveKind> = Some(SaveKind {
         game: "overburden",
-        version: 6,
+        version: 7,
     });
 
     fn save(&self, _: &Sim, out: &mut GameState) -> Result<(), SaveError> {
@@ -955,6 +951,9 @@ impl Game for Mine {
         let owned = |&index: &usize| self.owns(index);
         let tools = (0..TOOLS).filter(owned).map(|index| KIT[index].0);
         out.put("tools", &tools.collect::<Vec<_>>())?;
+        let heads = HEADS.iter().zip(self.heads);
+        let heads = heads.map(|(heads, head)| heads[head].name);
+        out.put("heads", &heads.collect::<Vec<_>>())?;
         out.put("drops", &self.drops)?;
         out.put("charges", &self.charges)?;
         let known = self.topics.iter().zip(&self.studied);
@@ -997,6 +996,11 @@ impl Game for Mine {
         let held: String = state.get("held")?;
         let tools: Vec<String> = state.get("tools")?;
         game.tools = std::array::from_fn(|index| tools.iter().any(|name| name == KIT[index].0));
+        let heads: Vec<String> = state.get("heads")?;
+        for (index, name) in heads.iter().enumerate().take(TOOLS) {
+            let mut all = HEADS[index].iter();
+            game.heads[index] = all.position(|head| head.name == name).unwrap_or(0);
+        }
         game.held = KIT.iter().position(|(name, _)| *name == held).unwrap_or(0);
         game.drops = state.get("drops")?;
         game.charges = state.get("charges")?;
@@ -1142,12 +1146,17 @@ impl Game for Mine {
                 *value = raw(&text);
             }
             save.version = 6;
+        }
+        if save.version == 6 {
+            // Its tools had no other heads than those they come with.
+            save.state.push(("heads".to_owned(), raw("[]")));
+            save.version = 7;
             return Ok(());
         }
         Err(SaveError::NoMigration {
             game: save.game.clone(),
             found: save.version,
-            supported: 6,
+            supported: 7,
         })
     }
 
@@ -1157,6 +1166,7 @@ impl Game for Mine {
         out.resource("aim", &self.aim)?;
         out.resource("power", &self.power)?;
         out.resource("held", &self.held)?;
+        out.resource("heads", &self.heads)?;
         out.resource("hold", &self.hold)?;
         out.resource("money", &self.money)?;
         out.resource("base", &self.base)?;

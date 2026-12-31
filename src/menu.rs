@@ -432,7 +432,7 @@ impl Menu {
             keys: icon("keys")?,
             door: icon("door")?,
             tabs: [
-                art.sprite("icon_pick")?,
+                art.sprite("icon_pick_plain")?,
                 icon("frame")?,
                 icon("screen")?,
                 icon("sound")?,

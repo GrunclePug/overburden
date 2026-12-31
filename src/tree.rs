@@ -16,11 +16,10 @@ use crate::options::{short, tight};
 use crate::panel::{CREAM, GOLD, Panel, RED, WHITE, ink, over};
 use crate::stock::{Goods, label};
 use crate::widgets::{DIM, Press, wrap, wrap_even};
-use crate::windows::{Offer, Sight, Touch, count_of};
+use crate::windows::{Sight, Touch, count_of};
 
-/// The size it wants, and the least height that its parts need.
-pub const SIZE: [i32; 2] = [430, 310];
-pub const LOW: i32 = 256;
+/// The most room it takes.
+pub const SIZE: [i32; 2] = [720, 440];
 
 /// How far down the window's parts begin, how far they are from its sides, and
 /// from each other.
@@ -37,7 +36,10 @@ const SIDE: i32 = 28;
 const TILE: i32 = 28;
 const ICON: i32 = 20;
 /// How short and how tall a row gets.
-const ROW: [i32; 2] = [44, 64];
+const ROW: [i32; 2] = [42, 64];
+/// The farthest that two places in a row are apart, and the room at both ends.
+const STEP: i32 = 42;
+const RIM: i32 = 9;
 /// The room for a list's scrollbar.
 const BAR: i32 = 7;
 /// How tall the card's head is, a line of its text and its button.
@@ -78,6 +80,8 @@ const KNOWN: Shades = [0xfff3b0, GOLD, 0xc98a1e];
 const READY: Shades = [0xd6fbff, CYAN, 0x2fa9cf];
 const OPEN: Shades = [0xb4cbdd, 0x7b96b0, 0x4d637b];
 const SHUT: Shades = [0x4f4a5a, 0x3a3644, 0x2b2833];
+/// And of a root that has no light yet.
+const BARK: Shades = [0x8a6a4c, 0x6b4e36, 0x1f1510];
 
 /// Where the window's parts go.
 #[derive(Clone, Debug, PartialEq)]
@@ -90,24 +94,32 @@ struct Layout {
     tall: i32,
     /// How many there are.
     all: usize,
+    /// The middle of the first place in a row, and how far it is to the next.
+    left: i32,
+    step: i32,
 }
 
 impl Layout {
     /// For so many rows, of which `first` is at the top if there is no room for
-    /// all of them.
-    fn of([x, y, w, h]: [i32; 4], all: usize, first: usize) -> Self {
+    /// all of them, with places up to `last`.
+    fn of([x, y, w, h]: [i32; 4], all: usize, last: u32, first: usize) -> Self {
         let (wide, tall) = (w - 2 * EDGE, h - TOP - EDGE);
         let card = (wide * 41 / 100).clamp(CARD[0], CARD[1]);
         let most = ((tall - SKY) / ROW[0]).max(1) as usize;
         let shown = most.min(all.max(1));
         let first = first.min(all.saturating_sub(shown));
         let bar = if all > shown { BAR } else { 0 };
+        let tree = [x + EDGE, y + TOP, wide - card - GAP - bar, tall];
+        let (last, room) = (last.max(1) as i32, tree[2] - SIDE - TILE - 2 * RIM);
+        let step = (room / last).min(STEP);
         Self {
-            tree: [x + EDGE, y + TOP, wide - card - GAP - bar, tall],
+            tree,
             card: [x + w - EDGE - card, y + TOP, card, tall],
             rows: first..all.min(first + shown),
             tall: ((tall - SKY) / shown as i32).min(ROW[1]),
             all,
+            left: tree[0] + SIDE + RIM + TILE / 2 + (room - last * step) / 2,
+            step,
         }
     }
 
@@ -121,43 +133,55 @@ impl Layout {
         self.ground() + (row as i32 - self.rows.start as i32) * self.tall
     }
 
-    /// The left edge of a branch's tiles.
-    fn branch(&self, branch: Branch) -> i32 {
-        let [x, _, w, _] = self.tree;
-        let wide = w - SIDE;
-        let all = Branch::ALL.len() as i32;
-        let middle = wide * (2 * branch as i32 + 1) / (2 * all);
-        x + SIDE + middle - TILE / 2
+    /// The middle of a topic's tile, from the left.
+    fn middle(&self, topic: &Topic) -> i32 {
+        self.left + topic.at as i32 * self.step
     }
 
     /// The top left corner of a topic's tile.
     fn tile(&self, topic: &Topic) -> [i32; 2] {
         // A little lower than the middle of its row, for the line above it.
         let top = self.row(topic.row) + (self.tall - TILE) / 2 + 2;
-        [self.branch(topic.branch), top]
+        [self.middle(topic) - TILE / 2, top]
     }
 
     fn shows(&self, topic: &Topic) -> bool {
         self.rows.contains(&topic.row)
     }
 
-    /// The line that leads down to a topic: where it is, begins and ends.
-    fn line(&self, topics: &[Topic], topic: &Topic) -> [i32; 3] {
-        let [x, y, _, h] = self.tree;
-        let above = topic.after.map(|after| &topics[after]);
-        let from = match above {
-            Some(above) if self.shows(above) => self.tile(above)[1] + TILE,
-            Some(above) if above.row >= self.rows.end => y + h,
-            Some(_) => y,
-            None => self.ground() + 3,
+    /// The root that leads down to a topic from one above it or, without one, from
+    /// the grass: every place on its way. It goes straight down and turns to the
+    /// topic between the last two rows.
+    fn root(&self, above: Option<&Topic>, topic: &Topic) -> Vec<[i32; 2]> {
+        let [x, to] = [self.middle(topic), self.tile(topic)[1]];
+        let Some(above) = above else {
+            return (self.ground() + 3..to).map(|y| [x, y]).collect();
         };
-        let to = self.tile(topic)[1].min(y + h);
-        let from = if self.rows.start > 0 && above.is_none() {
-            y
-        } else {
-            from
-        };
-        [self.branch(topic.branch).max(x) + TILE / 2, from, to]
+        let (from, start) = (self.middle(above), self.tile(above)[1] + TILE);
+        let turn = to - (self.tall - TILE);
+        let mut way: Vec<_> = (start..turn).map(|y| [from, y]).collect();
+        let (wide, high) = ((x - from) as f32, (to - turn) as f32);
+        let steps = 2 * (to - turn).max((x - from).abs());
+        for i in 0..steps {
+            let part = i as f32 / steps as f32;
+            let rest = 1.0 - part;
+            // A curve that leaves and arrives straight down.
+            let (near, far) = (3.0 * rest * rest * part, 3.0 * rest * part * part);
+            let end = part * part * part;
+            let across = wide * (far + end);
+            let down = high * (near * 0.85 + far * 0.15 + end);
+            let next = [from + across.round() as i32, turn + down.round() as i32];
+            if way.last() != Some(&next) {
+                way.push(next);
+            }
+        }
+        way
+    }
+
+    /// Whether a place is in the ground that shows.
+    fn holds(&self, y: i32) -> bool {
+        let [_, top, _, h] = self.tree;
+        (top..top + h).contains(&y)
     }
 }
 
@@ -253,13 +277,12 @@ impl Tree {
     ) -> Option<([i32; 4], usize)> {
         let game = sight.game;
         let all = game.topics.last().map_or(0, |topic| topic.row + 1);
-        let layout = Layout::of(rect, all, first);
+        let last = game.topics.iter().map(|topic| topic.at).max();
+        let layout = Layout::of(rect, all, last.unwrap_or(0), first);
         let [x, y, w, h] = layout.tree;
         panel.well(x, y, w, h, 0x0d0a12);
         self.ground(panel, sight, touch, &layout);
-        for (i, topic) in game.topics.iter().enumerate() {
-            self.line(panel, game, &layout, i, topic);
-        }
+        self.roots(panel, game, &layout);
         for (i, topic) in game.topics.iter().enumerate() {
             if layout.shows(topic) {
                 self.tile(panel, sight, touch, i, layout.tile(topic));
@@ -317,7 +340,7 @@ impl Tree {
             panel.layers([x, ground, w], &layers);
             panel.veil(x, ground, SIDE - 2, h - SKY, 0, 0.2);
             panel.turf(x, ground, w);
-            self.signs(panel, touch, layout);
+            self.signs(panel, game, touch, layout);
         } else {
             let above = layer(layout.rows.start - 1);
             layers.insert(0, (goods.grounds[above], SKY, bright(above)));
@@ -351,10 +374,14 @@ impl Tree {
     }
 
     /// What the branches are about, on the grass above them.
-    fn signs(&self, panel: &mut Panel<'_>, touch: &mut Touch, layout: &Layout) {
+    fn signs(&self, panel: &mut Panel<'_>, game: &Mine, touch: &mut Touch, layout: &Layout) {
         let ground = layout.ground();
         for (branch, sign) in Branch::ALL.into_iter().zip(self.signs) {
-            let middle = layout.branch(branch) + TILE / 2;
+            let mut first = game.topics.iter();
+            let Some(first) = first.find(|topic| topic.row == 0 && topic.branch == branch) else {
+                continue;
+            };
+            let middle = layout.middle(first);
             let [w, h] = match branch {
                 Branch::Robot => [14, 20],
                 Branch::Power | Branch::Machines => [16, 16],
@@ -373,40 +400,52 @@ impl Tree {
         }
     }
 
-    /// The line that leads down to a topic, lit once what is above it is known.
-    fn line(
-        &self,
-        panel: &mut Panel<'_>,
-        game: &Mine,
-        layout: &Layout,
-        index: usize,
-        topic: &Topic,
-    ) {
-        let [x, from, to] = layout.line(&game.topics, topic);
-        let long = to - from;
-        if long <= 0 {
-            return;
+    /// The roots that lead down to the topics, lit once what is above them is
+    /// known.
+    fn roots(&self, panel: &mut Panel<'_>, game: &Mine, layout: &Layout) {
+        let mut roots = Vec::new();
+        for (index, topic) in game.topics.iter().enumerate() {
+            let from = topic.after.iter().map(|&above| Some(above));
+            for above in from.chain(topic.after.is_empty().then_some(None)) {
+                let way = layout.root(above.map(|above| &game.topics[above]), topic);
+                roots.push((index, self.run(above, [FLOW, THERE]), way));
+            }
         }
-        let share = self.run(topic.after, [FLOW, THERE]);
-        let lit = (long as f32 * share).round() as i32;
-        if lit > 0 {
-            panel.veil(x - 4, from, 8, lit, GOLD, 0.16);
+        // One layer after the other, so that they grow together where they meet.
+        for (.., way) in &roots {
+            for &[x, y] in way.iter().filter(|at| layout.holds(at[1])) {
+                panel.rect(x - 2, y - 1, 5, 3, BARK[2]);
+            }
         }
-        panel.rect(x - 2, from, 4, long, 0x17111a);
-        panel.rect(x - 1, from, 2, long, 0x4a4552);
-        panel.rect(x - 1, from, 2, lit, GOLD);
-        panel.rect(x - 1, from, 1, lit, 0xfff3b0);
-        if (0.01..0.99).contains(&share) {
-            // The light on its way.
-            panel.round([x - 5, from + lit - 6, 10, 9], 3, over(0xfff3b0, 0.5));
-            panel.rect(x - 2, from + lit - 4, 4, 5, WHITE);
-        } else if share > 0.99 && game.can_study(index) {
-            // It keeps coming down to what can be studied.
-            let part = (self.age % 84) as f32 / 40.0;
-            if part < 1.0 {
-                let at = from + (part * (long - 3) as f32) as i32;
-                panel.veil(x - 3, at - 1, 6, 5, CYAN, 0.5);
-                panel.rect(x - 1, at, 2, 3, WHITE);
+        for (.., way) in &roots {
+            for &[x, y] in way.iter().filter(|at| layout.holds(at[1])) {
+                panel.rect(x - 1, y, 3, 1, BARK[1]);
+                panel.rect(x - 1, y, 1, 1, BARK[0]);
+            }
+        }
+        for (index, share, way) in &roots {
+            let lit = (way.len() as f32 * share).round() as usize;
+            hairs(panel, layout, way, *index, lit);
+            for &[x, y] in way[..lit].iter().filter(|at| layout.holds(at[1])) {
+                panel.rect(x - 1, y, 3, 1, KNOWN[1]);
+                panel.rect(x - 1, y, 1, 1, KNOWN[0]);
+            }
+        }
+        for (index, share, way) in &roots {
+            let at = |part: f32| way.get((way.len() as f32 * part) as usize);
+            if (0.01..0.99).contains(share) {
+                // The light on its way.
+                if let Some(&[x, y]) = at(*share).filter(|at| layout.holds(at[1])) {
+                    panel.round([x - 4, y - 4, 9, 9], 3, over(0xfff3b0, 0.5));
+                    panel.rect(x - 1, y - 2, 3, 5, WHITE);
+                }
+            } else if *share > 0.99 && game.can_study(*index) {
+                // It keeps coming down to what can be studied.
+                let part = (self.age % 84) as f32 / 40.0;
+                if let Some(&[x, y]) = at(part).filter(|at| layout.holds(at[1])) {
+                    panel.veil(x - 3, y - 2, 7, 5, CYAN, 0.5);
+                    panel.rect(x - 1, y - 1, 3, 3, WHITE);
+                }
             }
         }
     }
@@ -434,12 +473,16 @@ impl Tree {
             touch.hint = Some((topic.label.clone(), false));
         }
         // It opens when the light from above gets there.
-        let woken = self.run(topic.after, [THERE, LIT]);
+        let above = topic.after.iter();
+        let woken = above
+            .clone()
+            .map(|&above| self.run(Some(above), [THERE, LIT]));
+        let woken = woken.fold(1.0, f32::min);
         self.plaque(panel, game, index, [x, y], woken);
         let flash = self
             .news(index)
             .map_or(0.0, |ticks| 1.0 - ticks as f32 / 16.0);
-        let fresh = topic.after.and_then(|after| self.news(after));
+        let fresh = above.filter_map(|&above| self.news(above)).min();
         let wake = fresh.filter(|&ticks| ticks >= THERE);
         let wake = wake.map_or(0.0, |ticks| 1.0 - (ticks - THERE) as f32 / 18.0);
         // Some players would rather not have flashes.
@@ -636,6 +679,37 @@ impl Tree {
     }
 }
 
+/// The fine roots beside a root of which this much is lit. They keep clear of
+/// its ends.
+fn hairs(panel: &mut Panel<'_>, layout: &Layout, way: &[[i32; 2]], index: usize, lit: usize) {
+    const EACH: usize = 13;
+    for i in (6 + index * 5 % EACH..way.len().saturating_sub(7)).step_by(EACH) {
+        let [x, y] = way[i];
+        // Only where it goes straight down.
+        if way[i - 4][0] != x || way[i + 4][0] != x || !layout.holds(y + 4) || !layout.holds(y) {
+            continue;
+        }
+        let out = if (i / EACH + index).is_multiple_of(2) {
+            1
+        } else {
+            -1
+        };
+        let color = if i < lit { KNOWN[2] } else { BARK[1] };
+        let long = 2 + (i * 7 + index) as i32 % 3;
+        for (far, dark) in (0..=long)
+            .map(|far| (far, true))
+            .chain((0..long).map(|far| (far, false)))
+        {
+            let at = [x + out * (2 + far), y + far * 3 / 4];
+            if dark {
+                panel.rect(at[0], at[1] + 1, 1, 1, BARK[2]);
+            } else {
+                panel.rect(at[0], at[1], 1, 1, color);
+            }
+        }
+    }
+}
+
 /// Whether the robot has been as deep as a layer.
 fn reached(game: &Mine, layer: usize) -> bool {
     game.deepest >= game.strata[layer].from
@@ -787,21 +861,6 @@ fn note(game: &Mine, goods: &Goods, index: usize) -> (String, u32) {
     }
 }
 
-/// What a click on an item in the hold does at a research station, which takes
-/// it from there by itself.
-pub fn wants(game: &Mine, goods: &Goods, topic: usize, item: ItemId) -> Offer {
-    let topic_takes = game.topics.get(topic).filter(|_| !game.studied[topic]);
-    let mut takes = topic_takes.into_iter().flat_map(|topic| &topic.takes);
-    let need = takes.find(|take| take.0 == item);
-    need.map_or_else(
-        || Err("It isn't needed for this".to_owned()),
-        |&(_, need)| {
-            let need = count_of(&goods.number(need), label(game, item));
-            Ok((Order::Pick(topic), format!("Study takes {need}")))
-        },
-    )
-}
-
 /// A tick with its top left corner at a place, so many pixels to each of its
 /// own.
 fn tick(panel: &mut Panel<'_>, [x, y]: [i32; 2], size: i32) {
@@ -893,8 +952,8 @@ mod tests {
     use oxel_inventory::container::Stack;
     use serde::Deserialize;
 
-    /// The window at 560x320 and at 640x360, with the hold's names and without.
-    const SIZES: [[i32; 2]; 4] = [[329, 256], [375, 256], [409, 296], [430, 296]];
+    /// The window on the smallest canvas, on common ones and with room to spare.
+    const SIZES: [[i32; 2]; 4] = [[544, 304], [624, 334], [624, 344], SIZE];
 
     fn game() -> Mine {
         let mut game = SimRunner::<Mine>::new(7).unwrap().game;
@@ -954,7 +1013,7 @@ mod tests {
         assert_eq!(font.width("Esc"), 22);
         let wide = |line: &str| font.width(line);
         for [w, h] in SIZES {
-            let layout = Layout::of([0, 0, w, h], 4, 0);
+            let layout = Layout::of([0, 0, w, h], 6, 9, 0);
             let card = layout.card;
             let inner = card[2] - 2 * PAD;
             let fits = |text: &str, width: i32, most: usize| {
@@ -991,7 +1050,7 @@ mod tests {
                     assert!(long <= most, "{w}x{h}: {title} takes {long} of {most}");
                 }
                 // They show where there is room for them.
-                assert!(across == 1 || w < 400, "{w}x{h}: {}", topic.label);
+                assert!(across == 1 || w < 600, "{w}x{h}: {}", topic.label);
                 assert!(TEXT + wide(&goods.number(topic.coins)) <= each);
                 fits(&note(&game, &goods, i).0, inner, 2);
             }
@@ -1022,56 +1081,66 @@ mod tests {
     #[test]
     fn tiles_stay_apart_and_in_the_ground() {
         let game = game();
+        let last = game.topics.iter().map(|topic| topic.at).max().unwrap();
         for [w, h] in SIZES {
             // As many rows as there are, and more than fit.
-            for (all, first) in [(4, 0), (9, 0), (9, 2), (9, 40)] {
-                let layout = Layout::of([10, 20, w, h], all, first);
+            for (all, first) in [(6, 0), (12, 0), (12, 2), (12, 40)] {
+                let layout = Layout::of([10, 20, w, h], all, last, first);
                 let at = format!("{w}x{h}: {layout:?}");
                 let [x, y, wide, tall] = layout.tree;
                 assert!(x + wide + GAP <= layout.card[0], "{at}");
                 assert!(layout.card[0] + layout.card[2] <= 10 + w - EDGE, "{at}");
-                assert!(layout.rows.len() >= 4 && layout.rows.end <= all, "{at}");
+                assert!(layout.rows.len() >= 5 && layout.rows.end <= all, "{at}");
+                assert!(w < 600 || layout.rows.len() >= 6, "{at}");
                 assert!(first < all || layout.rows.end == all, "{at}");
+                // Two in a row are at least two places apart.
+                assert!(2 * layout.step >= TILE + 16, "{at}");
                 let mut topic = game.topics[0].clone();
-                let mut before: Option<[i32; 2]> = None;
                 for row in layout.rows.clone() {
                     topic.row = row;
-                    let mut left = x + SIDE - 4;
-                    for branch in Branch::ALL {
-                        topic.branch = branch;
+                    for place in 0..=last {
+                        topic.at = place;
                         let [across, down] = layout.tile(&topic);
                         // There is room for the frame around the picked one.
-                        assert!(across - 5 >= left, "{at}");
+                        assert!(across - 5 >= x + SIDE, "{at}");
+                        assert!(across + TILE + 5 <= x + wide, "{at}");
                         assert!(down - 5 >= layout.ground(), "{at}");
                         assert!(down + TILE + 5 <= y + tall, "{at}");
-                        left = across + TILE;
                     }
-                    assert!(left + 3 <= x + wide, "{at}");
-                    let [_, down] = layout.tile(&topic);
-                    if let Some([_, above]) = before {
-                        assert!(down - above >= TILE + 14, "no line: {at}");
-                    }
-                    before = Some([left, down]);
                 }
+                assert!(layout.tall >= TILE + 14, "no room for roots: {at}");
             }
         }
     }
 
     #[test]
-    fn lines_go_from_the_grass_through_every_topic() {
+    fn roots_go_from_the_grass_through_every_topic() {
         let game = game();
-        let layout = Layout::of([0, 0, 409, 296], 5, 0);
-        assert_eq!(layout.rows, 0..5);
-        for topic in &game.topics {
-            let [x, from, to] = layout.line(&game.topics, topic);
-            let [left, top] = layout.tile(topic);
-            assert_eq!((x, to), (left + TILE / 2, top));
-            let above = topic.after.map(|after| layout.tile(&game.topics[after]));
-            match above {
-                Some([_, above]) => assert_eq!(from, above + TILE),
-                None => assert_eq!(from, layout.ground() + 3),
+        for (size, first) in [([624, 344], 0), ([544, 304], 0), ([544, 304], 1)] {
+            let layout = Layout::of([0, 0, size[0], size[1]], 6, 9, first);
+            for topic in &game.topics {
+                let [left, top] = layout.tile(topic);
+                let end = |way: &[[i32; 2]]| {
+                    let [x, y] = way[way.len() - 1];
+                    assert!((x - left - TILE / 2).abs() <= 1 && (top - 2..=top).contains(&y));
+                };
+                if topic.after.is_empty() && first == 0 {
+                    let way = layout.root(None, topic);
+                    assert_eq!(way[0], [left + TILE / 2, layout.ground() + 3]);
+                    end(&way);
+                }
+                for above in topic.after.iter().map(|&above| &game.topics[above]) {
+                    let way = layout.root(Some(above), topic);
+                    let [x, y] = layout.tile(above);
+                    assert_eq!(way[0], [x + TILE / 2, y + TILE]);
+                    end(&way);
+                    // It has no gaps and never goes up.
+                    for step in way.windows(2) {
+                        let [x, y] = [step[1][0] - step[0][0], step[1][1] - step[0][1]];
+                        assert!(x.abs() <= 2 && (0..=1).contains(&y), "{}", topic.name);
+                    }
+                }
             }
-            assert!(from < to);
         }
     }
 
@@ -1081,7 +1150,7 @@ mod tests {
         let mut tree = Tree::new(&art(), &game).unwrap();
         tree.open(&game);
         let next = (0..game.topics.len())
-            .find(|&i| game.topics[i].after == Some(0))
+            .find(|&i| game.topics[i].after == [0])
             .unwrap();
         let shares = |tree: &Tree| {
             let after = Some(0);
@@ -1108,19 +1177,5 @@ mod tests {
         // What is known already is nothing new.
         tree.open(&game);
         assert_eq!((shares(&tree), tree.news(0)), ([1.0; 2], None));
-    }
-
-    #[test]
-    fn the_hold_says_what_the_picked_topic_takes() {
-        let mut game = game();
-        let goods = Goods::new(&art(), &game).unwrap();
-        let (item, need) = game.topics[0].takes[0];
-        let (order, text) = wants(&game, &goods, 0, item).unwrap();
-        assert_eq!(order, Order::Pick(0));
-        assert_eq!(text, format!("Study takes {need} dirt"));
-        let lens = game.items.find("lens").unwrap();
-        assert!(wants(&game, &goods, 0, lens).is_err());
-        game.studied[0] = true;
-        assert!(wants(&game, &goods, 0, item).is_err(), "it is known");
     }
 }

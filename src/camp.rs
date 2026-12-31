@@ -584,7 +584,7 @@ impl Mine {
 
     /// How many the hold has of this thing in [`KIT`], if it runs out.
     pub fn stock(&self, index: usize) -> Option<u64> {
-        if let Held::Tool(_) | Held::Wrench | Held::Torch = KIT.get(index)?.1 {
+        if let Held::Tool | Held::Wrench | Held::Torch = KIT.get(index)?.1 {
             return None;
         }
         let item = self.item_of(index);
@@ -594,7 +594,7 @@ impl Mine {
     /// The item that putting down this thing in [`KIT`] takes, if any.
     pub fn item_of(&self, index: usize) -> Option<ItemId> {
         match KIT.get(index)?.1 {
-            Held::Tool(_) | Held::Wrench | Held::Torch | Held::Nothing => None,
+            Held::Tool | Held::Wrench | Held::Torch | Held::Nothing => None,
             Held::Charge => Some(self.charge),
             Held::Machine(machine) => self.kit(machine),
             Held::Belt => Some(self.belt),
@@ -625,8 +625,20 @@ impl Mine {
     /// Whether a plan makes a tool that the robot already has, or has a better
     /// one for.
     pub fn built(&self, plan: usize) -> bool {
-        let makes = self.plans.get(plan).map(|plan| plan.makes);
-        matches!(makes, Some(Product::Tool(tool)) if self.tools[tool..].contains(&true))
+        match self.plans.get(plan).map(|plan| plan.makes) {
+            Some(Product::Tool(tool)) => self.tools[tool..].contains(&true),
+            Some(Product::Head(tool, head)) => self.heads[tool] >= head,
+            Some(Product::Item(_)) | None => false,
+        }
+    }
+
+    /// Whether there is any sense in a plan now. A tool gets one head after the
+    /// other.
+    pub fn offers(&self, plan: usize) -> bool {
+        match self.plans.get(plan).map(|plan| plan.makes) {
+            Some(Product::Head(tool, head)) => self.next_head(tool, head),
+            makes => makes.is_some(),
+        }
     }
 
     /// Whether a plan can be built now.
@@ -644,7 +656,8 @@ impl Mine {
     /// The hold and storage after building a plan, if it can be.
     fn after_building(&self, index: usize) -> Option<(Container, Container)> {
         let plan = self.plans.get(index)?;
-        if self.built(index) || self.secret(index).is_some() || self.money < plan.coins {
+        let waits = self.built(index) || !self.offers(index) || self.secret(index).is_some();
+        if waits || self.money < plan.coins {
             return None;
         }
         let (mut hold, store) = self.without(&plan.takes)?;
@@ -661,9 +674,16 @@ impl Mine {
         };
         let plan = &self.plans[index];
         self.money -= plan.coins;
-        if let Product::Tool(tool) = plan.makes {
-            self.tools[tool] = true;
-            self.held = tool;
+        match plan.makes {
+            Product::Item(_) => {}
+            Product::Tool(tool) => {
+                self.tools[tool] = true;
+                self.held = tool;
+            }
+            Product::Head(tool, head) => {
+                self.heads[tool] = head;
+                self.held = tool;
+            }
         }
         self.hold = hold;
         self.base.stations[0].store = store;
@@ -717,8 +737,10 @@ impl Mine {
                 station.heat = BURN;
             }
             let hot = station.heat > 0;
-            // A fire goes on burning when there is nothing to do.
-            station.heat = station.heat.saturating_sub(1);
+            // The fire waits for more, so that little by little takes no more coal.
+            if ready.is_some() {
+                station.heat = station.heat.saturating_sub(1);
+            }
             match ready {
                 Some(recipe) if hot => {
                     station.done += 1;

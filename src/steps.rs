@@ -229,7 +229,7 @@ pub fn next(game: &Mine, known: Known) -> Option<Step> {
         Held::Machine(Machine::Hatch) if !known.hatched => return Some(Step::Hatch),
         Held::Duct if !known.ducted => return Some(Step::Duct),
         // Conveyors come up to machines from below.
-        Held::Tool(_) if known.laid && !known.precise && by_machine(game) => {
+        Held::Tool if known.laid && !known.precise && by_machine(game) => {
             return Some(Step::Precise);
         }
         _ => {}

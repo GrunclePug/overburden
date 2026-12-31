@@ -9,6 +9,7 @@ use oxel_tiles::TilePos;
 
 use overburden::base::{BURN, Desk, FLIGHT, FUEL, IN, Machine, OUT, Order, Page, Station};
 use overburden::game::{Act, Held, KIT, Mine};
+use overburden::heads;
 use overburden::items::{Group, Plan, Product, Recipe};
 use overburden::setup::Sorter;
 use overburden::stores::parts;
@@ -162,11 +163,9 @@ pub fn give(game: &Mine, goods: &Goods, item: ItemId) -> Option<Offer> {
     let station = game.base.opened()?;
     let have = game.hold.count(item);
     let pod = station.machine == Machine::Pod;
-    if pod && desk.page == Page::Build || have == 0 {
+    let lab = station.machine == Machine::Lab;
+    if pod && desk.page == Page::Build || lab || have == 0 {
         return None;
-    }
-    if station.machine == Machine::Lab {
-        return Some(tree::wants(game, goods, desk.plan, item));
     }
     if station.machine == Machine::Loader {
         return picker::give(game, station, item);
@@ -383,6 +382,18 @@ fn place([width, height]: [i32; 2], size: [i32; 2], least: i32, hold: i32) -> Sp
     Spot { x, y, w, h, covers }
 }
 
+/// Finds a place for a window that everything else makes room for.
+fn alone([width, height]: [i32; 2], size: [i32; 2]) -> Spot {
+    let [w, h] = [size[0].min(width - 16), size[1].min(height - 16)];
+    Spot {
+        x: (width - w) / 2,
+        y: (height - h) / 2,
+        w,
+        h,
+        covers: true,
+    }
+}
+
 /// How many rows of a list show, and from which one on.
 fn part(all: usize, most: usize, first: usize) -> std::ops::Range<usize> {
     let first = first.min(all.saturating_sub(most));
@@ -438,12 +449,26 @@ impl Shelf {
             *new = (*new || now && !*known) && picked != Some(plan);
             *known = now;
         }
+        // The next head for a tool comes below the one it got just now.
+        let next = (0..game.plans.len()).filter(|&plan| {
+            let head = matches!(game.plans[plan].makes, Product::Head(..));
+            head && game.offers(plan)
+        });
+        for plan in next {
+            if !self.order.contains(&plan) {
+                let above = self.order.iter().position(|&other| other + 1 == plan);
+                let at = above.map_or(self.order.len(), |above| above + 1);
+                self.order.insert(at, plan);
+            }
+        }
     }
 
     /// Puts what is new first, and what can't be built yet last. The page does
     /// this when it opens, so that nothing moves under the mouse.
     fn sort(&mut self, game: &Mine) {
-        self.order = (0..game.plans.len()).collect();
+        self.order = (0..game.plans.len())
+            .filter(|&plan| game.offers(plan))
+            .collect();
         self.order.sort_by_key(|&plan| {
             if self.new[plan] {
                 0
@@ -581,6 +606,11 @@ impl Windows {
         matches!(self.open, Some(Open::Station(_, Machine::Pod)))
     }
 
+    /// Whether the window takes all the room there is.
+    pub fn is_alone(&self) -> bool {
+        matches!(self.open, Some(Open::Station(_, Machine::Lab)))
+    }
+
     /// Whether the hold shows prices.
     pub fn sells(&self) -> bool {
         self.page == Page::Sell && self.is_pod()
@@ -624,7 +654,7 @@ impl Windows {
             Machine::Pod => place(canvas, POD, LEAST, hold),
             Machine::Furnace => place(canvas, FURNACE, FURNACE[1], hold),
             Machine::Winch => place(canvas, WINCH, LOW, hold),
-            Machine::Lab => place(canvas, tree::SIZE, tree::LOW, hold),
+            Machine::Lab => alone(canvas, tree::SIZE),
             Machine::Rig => place(canvas, feeders::RIG, feeders::RIG[1], hold),
             Machine::Post => place(canvas, feeders::POST, feeders::POST[1], hold),
             Machine::Loader => place(canvas, picker::SIZE, picker::SIZE[1], hold),
@@ -671,7 +701,8 @@ impl Windows {
         let pod = station.machine == Machine::Pod;
         let h = if pod {
             let cards = cards(panel.canvas(), game, w - 18);
-            let plans = cards.iter().map(|text| card(text)).sum();
+            let shown = self.shelf.order.iter();
+            let plans = shown.map(|&plan| card(&cards[plan])).sum();
             self.height(spot.h, plans)
         } else {
             spot.h
@@ -1217,6 +1248,10 @@ impl Windows {
                 Product::Item(_) if more => ("Hold it down for more".to_owned(), DIM),
                 Product::Item(_) => ("It goes in the hold".to_owned(), DIM),
                 Product::Tool(_) => ("It goes on the hotbar".to_owned(), DIM),
+                Product::Head(tool, _) => {
+                    let name = KIT[tool].0.to_lowercase();
+                    (format!("Your {name} gets it"), DIM)
+                }
             }
         };
         let half = (w - 28) / 2;
@@ -1608,10 +1643,11 @@ fn cards(canvas: &Canvas<'_>, game: &Mine, w: i32) -> Vec<Vec<String>> {
 }
 
 /// The name of what a plan makes.
-fn plan_name<'a>(game: &'a Mine, plan: &Plan) -> &'a str {
+fn plan_name(game: &Mine, plan: &Plan) -> String {
     match plan.makes {
-        Product::Item(item) => label(game, item),
-        Product::Tool(tool) => KIT[tool].0,
+        Product::Item(item) => label(game, item).to_owned(),
+        Product::Tool(tool) => KIT[tool].0.to_owned(),
+        Product::Head(tool, head) => heads::label(tool, head),
     }
 }
 
@@ -1858,7 +1894,7 @@ mod tests {
         let mut shelf = Shelf::new(&game);
         let (rig, charge) = (find(&game, "rig"), find(&game, "charge"));
         assert_eq!(shelf.order[0], find(&game, "furnace"));
-        let secrets = game.plans.len() - 4;
+        let secrets = shelf.order.len() - 5;
         assert!(shelf.order[secrets..].contains(&rig), "{:?}", shelf.order);
         assert!(!shelf.new.contains(&true), "nothing is new at first");
 

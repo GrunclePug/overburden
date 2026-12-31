@@ -139,7 +139,7 @@ fn a_drag_lays_a_level_floor() {
     assert_eq!(noises.last(), Some(&Noise::Refuse), "there are none left");
     assert!(runner.game.has_platform(from.offset(12, 0)));
     assert!(!runner.game.has_platform(from.offset(13, 0)));
-    assert!(matches!(KIT[runner.game.held].1, Held::Tool(_)));
+    assert!(matches!(KIT[runner.game.held].1, Held::Tool));
 
     let again = Runner::load(&runner.save().unwrap()).unwrap();
     assert!(again.game.has_platform(from) && !again.game.has_platform(from.offset(4, 0)));

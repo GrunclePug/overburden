@@ -621,7 +621,7 @@ fn the_last_belt_ends_a_drag_and_nothing_is_dug() {
     let mut over = vec![from.offset(0, -2)];
     over.extend([ground; 90]);
     drag(&mut runner, Act::Dig, &over);
-    assert!(matches!(KIT[runner.game.held].1, Held::Tool(_)));
+    assert!(matches!(KIT[runner.game.held].1, Held::Tool));
     assert_eq!(runner.game.grid.get(ground).unwrap().front, dirt);
 }
 
@@ -778,7 +778,7 @@ fn loaders_make_a_furnace_work_by_itself() {
     load(&mut runner, pod.offset(6, 1), Way::Right, Some("copper"));
     // The bars go back into storage.
     load(&mut runner, pod.offset(6, 2), Way::Left, None);
-    play(&mut runner, u64::from(BURN) * 14, "[]");
+    play(&mut runner, u64::from(BURN) * 16, "[]");
     assert_eq!(inside(&runner, furnace, OUT), 0);
     assert_eq!(stored(&runner, "copper"), 0);
     assert_eq!(stored(&runner, "copper_bar"), 20);
@@ -822,7 +822,7 @@ fn a_little_of_one_ore_never_keeps_another_out() {
     let melted = |runner: &Runner, ore| runner.game.base.stations[furnace].melt.count(ore);
     assert_eq!((melted(&runner, copper), made(&runner)), (1, None));
     assert!(give(&mut runner, "gold", 3));
-    play(&mut runner, 1000, "[]");
+    play(&mut runner, 1200, "[]");
     assert_eq!(made(&runner), Some((item(&runner, "gold_bar"), 1)));
     assert_eq!((melted(&runner, copper), melted(&runner, gold)), (1, 1));
 
@@ -938,8 +938,13 @@ fn auto_drills_of_older_worlds_get_a_loader() {
     line(&mut runner, at.offset(-6, 1), 6, &[]);
     runner.game.base.belts.put(at.offset(-1, 3), stone);
     let mut text = runner.save().unwrap();
-    assert!(text.contains("version: 6"));
-    text = text.replacen("version: 6", "version: 5", 1);
+    for (new, old) in [
+        ("version: 7", "version: 5"),
+        ("(\"heads\", [\"plain\", \"plain\", \"plain\"]),", ""),
+    ] {
+        assert!(text.contains(new), "{new}");
+        text = text.replacen(new, old, 1);
+    }
     let mut old = Runner::load(&text).unwrap();
     let stations = &old.game.base.stations;
     assert_eq!(stations.len(), 3);
