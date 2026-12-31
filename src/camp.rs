@@ -388,6 +388,10 @@ impl Mine {
             return;
         }
         let Some(mut desk) = self.base.desk else {
+            if order == Order::Close && self.hidden {
+                self.hidden = false;
+                self.say(Noise::Move, self.body.pos, Kind::AIR);
+            }
             return;
         };
         let Some(station) = self.base.stations.get_mut(desk.station) else {

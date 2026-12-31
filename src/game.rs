@@ -157,6 +157,8 @@ pub enum Act {
     Sprint,
     /// Open the overview of the mine, or close it.
     Overview,
+    /// Hide the interface, or show it again: see [`Mine::is_plain`].
+    Hide,
 }
 
 /// What takes the things in [`Mine::bar`], from the left.
@@ -204,6 +206,7 @@ impl Action for Act {
         Self::Whole,
         Self::Sprint,
         Self::Overview,
+        Self::Hide,
     ];
 
     fn index(self) -> u32 {
@@ -422,6 +425,9 @@ pub struct Mine {
     pub all: bool,
     /// Whether the robot sprints.
     pub sprints: bool,
+    /// Whether the player hid the interface. Saves don't have it, so that nobody comes
+    /// back to a game without one.
+    pub hidden: bool,
     /// What the player did this tick with the settings of a loader or a splitter.
     pub passed: Option<Passed>,
     /// The deepest it has been, in tiles below the grass.
@@ -459,6 +465,12 @@ pub struct Mine {
 }
 
 impl Mine {
+    /// Whether there is to be nothing but the world in the picture. Windows still show
+    /// when they are opened.
+    pub fn is_plain(&self) -> bool {
+        self.hidden && !self.base.has_window()
+    }
+
     /// The robot's shoulder, where its tool is held.
     pub fn shoulder(&self) -> DVec2 {
         self.body.pos + DVec2::new(0.0, 0.3)
@@ -837,6 +849,7 @@ impl Game for Mine {
             whole: false,
             all: false,
             sprints: false,
+            hidden: false,
             passed: None,
             deepest: 0,
             seen: Seen::default(),
@@ -895,6 +908,10 @@ impl Game for Mine {
         }
         if input.pressed(Act::Page) && !self.base.has_window() {
             self.base.unlabelled = !self.base.unlabelled;
+            self.say(Noise::Move, self.body.pos, Kind::AIR);
+        }
+        if input.pressed(Act::Hide) && !self.base.has_window() {
+            self.hidden = !self.hidden;
             self.say(Noise::Move, self.body.pos, Kind::AIR);
         }
         self.drive(input);

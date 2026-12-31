@@ -109,6 +109,7 @@ An installed game starts with `overburden`.
 | V | Paste that onto the one of its kind under the pointer. Hold it to go over many |
 | Tab | Hide the labels over machines, nodes and the elevator while you build, or show them again. In the pod, the next page |
 | M | Open the overview of the mine, anywhere |
+| H | Hide the whole interface, for a picture of your base. H or Escape brings it back |
 | X | Dump all the dirt you carry |
 | -, = | Zoom |
 | Escape | Close a window, pause, and go back in the menu |

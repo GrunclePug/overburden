@@ -561,7 +561,8 @@ impl Board {
 
     pub fn draw(&mut self, game: &Mine, hud: &mut Hud<'_>) {
         let paused = std::mem::take(&mut self.paused);
-        if self.out == 0 {
+        let again = std::mem::take(&mut self.again);
+        if self.out == 0 || game.is_plain() {
             return;
         }
         let view = hud.view;
@@ -578,7 +579,7 @@ impl Board {
             moved: false,
             clicked,
             let_go: false,
-            again: std::mem::take(&mut self.again),
+            again,
         };
         let mut touch = Touch::new(if paused { hand.away() } else { hand });
         let look = &LOOKS[self.goods.options.frame as usize];

@@ -482,7 +482,8 @@ impl Scene for MineScene {
     type Options = Options;
 
     fn escape(&self, game: &Mine) -> Option<Command> {
-        game.base.has_window().then(|| Order::Close.into())
+        let shut = game.base.has_window() || game.hidden;
+        shut.then(|| Order::Close.into())
     }
 
     fn new(art: &Art, game: &Mine, sim: &Sim) -> anyhow::Result<Self> {
@@ -677,14 +678,15 @@ impl Scene for MineScene {
         self.pod.draw(game, alpha, frame);
         self.lines.draw_small(game, frame);
         frame.cracks(&game.digs, grid, tiles, &self.cracks);
-        if let Some(spot) = game.precise_spot().filter(|_| !game.landing()) {
+        let marks = !game.landing() && !game.is_plain();
+        if let Some(spot) = game.precise_spot().filter(|_| marks) {
             Self::precise(spot, game.target.is_some(), frame);
-        } else if let Some(target) = game.target.filter(|_| !game.landing()) {
+        } else if let Some(target) = game.target.filter(|_| marks) {
             self.target(game, target, frame);
         }
         // What placing would add, half there.
         match KIT[game.held].1 {
-            _ if game.landing() => {}
+            _ if !marks => {}
             Held::Wrench => Lines::draw_marks(game, frame),
             Held::Tool | Held::Behind(_) | Held::Nothing => {}
             Held::Machine(machine) if !carries(game, machine) => {}
@@ -738,7 +740,7 @@ impl Scene for MineScene {
                 }
             }
         }
-        if !game.landing() {
+        if marks {
             self.lines.point(game, frame);
         }
         for drop in &game.drops {

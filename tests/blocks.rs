@@ -293,3 +293,42 @@ fn a_key_hides_labels_and_a_save_keeps_that() {
     press(&mut runner);
     assert!(!runner.game.base.unlabelled);
 }
+
+#[test]
+fn a_key_hides_the_interface_until_the_next_game() {
+    let (mut runner, _) = start();
+    let press = |runner: &mut Runner| {
+        let bit = 1 << Act::Hide as u64;
+        runner.step(&InputFrame::new(bit, bit, [0, 0])).unwrap();
+        runner.step(&InputFrame::default()).unwrap();
+    };
+    let close = |runner: &mut Runner| {
+        let mut frame = InputFrame::default();
+        frame.command = Some(Order::Close.into());
+        runner.step(&frame).unwrap();
+    };
+    press(&mut runner);
+    assert!(runner.game.is_plain());
+    let loaded = Runner::load(&runner.save().unwrap()).unwrap();
+    assert!(
+        !loaded.game.is_plain(),
+        "nobody starts without an interface"
+    );
+    // A window shows all the same, and the key does nothing there.
+    runner.game.body.pos = runner.game.base.stations[0].middle();
+    runner.game.base.desk = Some(Desk {
+        station: 0,
+        page: Page::Sell,
+        plan: 0,
+    });
+    assert!(!runner.game.is_plain());
+    press(&mut runner);
+    close(&mut runner);
+    assert!(runner.game.base.desk.is_none() && runner.game.is_plain());
+    // Escape brings the interface back like the key does.
+    close(&mut runner);
+    assert!(!runner.game.is_plain());
+    press(&mut runner);
+    press(&mut runner);
+    assert!(!runner.game.is_plain());
+}
