@@ -18,7 +18,7 @@ use ron::value::RawValue;
 use serde::{Deserialize, Serialize};
 
 use crate::base::{Base, IMPACT, LANDING, Machine};
-use crate::belts::Stroke;
+use crate::belts::{SPEEDS, Stroke};
 use crate::blast::Charge;
 use crate::grass::Grass;
 use crate::heads::HEADS;
@@ -222,8 +222,9 @@ pub enum Held {
     Charge,
     /// It is built from an item in the hold.
     Machine(Machine),
-    /// It is laid where the pointer goes.
-    Belt,
+    /// It is laid where the pointer goes. This is its grade, as in
+    /// [`crate::belts::SPEEDS`].
+    Belt(u8),
     /// It goes on a tile of its own or in place of a belt.
     Splitter,
     /// It is drawn from the pod to hatches. See [`crate::hatch`].
@@ -236,9 +237,22 @@ pub enum Held {
     Nothing,
 }
 
+impl Held {
+    /// Whether two are the same kind of thing, no matter how good.
+    pub fn is_like(self, other: Self) -> bool {
+        match (self, other) {
+            (Self::Belt(_), Self::Belt(_)) => true,
+            (Self::Machine(one), Self::Machine(other)) => {
+                one == other || one.is_loader() && other.is_loader()
+            }
+            _ => self == other,
+        }
+    }
+}
+
 /// What the robot has at hand: the tools, weakest first, the wrench, what it can
 /// place, and nothing.
-pub const KIT: [(&str, Held); 20] = [
+pub const KIT: [(&str, Held); 22] = [
     ("Pickaxe", Held::Tool),
     ("Drill", Held::Tool),
     ("Laser", Held::Tool),
@@ -247,8 +261,10 @@ pub const KIT: [(&str, Held); 20] = [
     ("Block", Held::Block),
     ("Platform", Held::Platform),
     ("Blasting charge", Held::Charge),
-    ("Conveyor", Held::Belt),
+    ("Conveyor", Held::Belt(0)),
+    ("Steel conveyor", Held::Belt(1)),
     ("Loader", Held::Machine(Machine::Loader)),
+    ("Steel loader", Held::Machine(Machine::SteelLoader)),
     ("Splitter", Held::Splitter),
     ("Hatch", Held::Machine(Machine::Hatch)),
     ("Duct", Held::Duct),
@@ -418,7 +434,8 @@ pub struct Mine {
     pub(crate) torch: Kind,
     pub(crate) dirt: ItemId,
     pub(crate) charge: ItemId,
-    pub(crate) belt: ItemId,
+    /// The conveyors of each grade.
+    pub(crate) belts: [ItemId; SPEEDS.len()],
     pub(crate) splitter: ItemId,
     /// And ducts.
     pub(crate) duct: ItemId,
@@ -771,7 +788,10 @@ impl Game for Mine {
             grass: Grass::new(&tiles)?,
             dirt: items::item(&items, "dirt")?,
             charge: items::item(&items, "charge")?,
-            belt: items::item(&items, "belt")?,
+            belts: [
+                items::item(&items, "belt")?,
+                items::item(&items, "steel_belt")?,
+            ],
             splitter: items::item(&items, "splitter")?,
             duct: items::item(&items, "duct")?,
             platform: (
@@ -891,12 +911,14 @@ impl Game for Mine {
             Held::Block => self.place_blocks(input),
             Held::Torch
             | Held::Charge
-            | Held::Belt
+            | Held::Belt(_)
             | Held::Splitter
             | Held::Duct
             | Held::Platform
             | Held::Nothing => {}
-            Held::Machine(machine) if input.pressed(Act::Dig) => self.erect(machine),
+            Held::Machine(machine) if input.pressed(Act::Dig) && self.stroke == Stroke::None => {
+                self.erect(machine);
+            }
             Held::Machine(_) => {}
         }
         self.digs.heal(sim.tick.0, HEAL);
@@ -1053,7 +1075,7 @@ impl Game for Mine {
             station.melt.renumber(item);
             station.outlet.renumber(item);
             station.last = station.last.and_then(item);
-            if station.machine == Machine::Loader {
+            if station.machine.is_loader() {
                 station.set_filter(station.filter());
             }
         }

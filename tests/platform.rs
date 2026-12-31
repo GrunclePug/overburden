@@ -184,7 +184,7 @@ fn conveyors_ducts_loaders_and_hatches_go_through() {
     let from = feet(&runner).offset(-4, -5);
     lay(&mut runner, from, 5);
     for (name, held, count) in [
-        ("belt", Held::Belt, 3),
+        ("belt", Held::Belt(0), 3),
         ("duct", Held::Duct, 3),
         ("loader", Held::Machine(Machine::Loader), 1),
         ("hatch", Held::Machine(Machine::Hatch), 1),
@@ -193,7 +193,7 @@ fn conveyors_ducts_loaders_and_hatches_go_through() {
         hold(&mut runner, held);
         runner.game.base.way = Way::Down;
         let x = match held {
-            Held::Belt => 0,
+            Held::Belt(0) => 0,
             Held::Duct => 1,
             Held::Machine(Machine::Loader) => 2,
             _ => 3,

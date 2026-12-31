@@ -12,7 +12,7 @@ Dump(
         "hold": (slots: [(rule: Any, stack: Some((item: (0), count: 48)))], loose: true, limit: Some(500)),
         "money": 60,
         "base": (stations: [(machine: Pod, at: (x: 157, y: 51), store: (slots: [], loose: true, limit: None), heat: 0, done: 0, lift: None, way: Right)], desk: None, sorter: None, landing: 0, rocket: None, waiting: 0, charging: false, riding: None, keeps: {}, belts: [], way: Right, block: None, precise: false, sorts: {}, ducts: [], clip: None, stamps: false, flow: (ticks: 3539, tracks: ((done: [{}, {}, {}, {}, {}], now: {}), (done: [], now: {}), (done: [], now: {})), all: {}, cases: {}, muted: [], breaks: []), overview: false),
-        "studied": [false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false],
+        "studied": [false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false, false],
         "charges": [],
         "deepest": 55,
         "drops": [],

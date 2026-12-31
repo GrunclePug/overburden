@@ -93,13 +93,13 @@ pub enum Copied {
 }
 
 impl Copied {
-    /// What it goes on.
-    pub fn kit(&self) -> Held {
-        match self {
+    /// Whether it goes on what is `held`.
+    pub fn suits(&self, held: Held) -> bool {
+        held.is_like(match self {
             Self::Loader(_) => Held::Machine(Machine::Loader),
             Self::Splitter(_) => Held::Splitter,
             Self::Hatch(_) => Held::Machine(Machine::Hatch),
-        }
+        })
     }
 
     /// Gives its items the numbers that they have now.
@@ -131,7 +131,7 @@ impl Fixture {
     /// The one that a small station is.
     fn of(index: usize, machine: Machine) -> Option<Self> {
         match machine {
-            Machine::Loader => Some(Self::Loader(index)),
+            Machine::Loader | Machine::SteelLoader => Some(Self::Loader(index)),
             Machine::Hatch => Some(Self::Hatch(index)),
             _ => None,
         }
@@ -194,7 +194,7 @@ impl Base {
     /// what is `held`.
     pub fn stamp(&self, held: Held) -> Option<&Copied> {
         let copied = self.clip.as_ref().filter(|_| self.stamps)?;
-        (copied.kit() == held).then_some(copied)
+        copied.suits(held).then_some(copied)
     }
 }
 
@@ -390,9 +390,18 @@ impl Mine {
             Fixture::Splitter(at) => Copied::Splitter(self.base.sides(at).unwrap_or_default()),
             Fixture::Hatch(index) => Copied::Hatch(self.base.stations[index].outlet.line.clone()),
         };
-        let kit = copied.kit();
-        let index = KIT.iter().position(|(_, held)| *held == kit);
-        let index = index.filter(|&index| !self.base.has_window() && self.owns(index));
+        // One just like it, or else a better or a worse one.
+        let same = |index: usize| match (fixture, KIT[index].1) {
+            (Fixture::Loader(station), Held::Machine(machine)) => {
+                self.base.stations[station].machine == machine
+            }
+            _ => true,
+        };
+        let suits = |&index: &usize| copied.suits(KIT[index].1) && self.owns(index);
+        let index = (0..KIT.len())
+            .filter(suits)
+            .max_by_key(|&index| same(index));
+        let index = index.filter(|_| !self.base.has_window());
         self.base.clip = Some(copied);
         self.base.stamps = index.is_some();
         self.held = index.unwrap_or(self.held);

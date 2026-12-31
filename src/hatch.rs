@@ -212,7 +212,7 @@ fn begins(belts: &Belts<ItemId>, stations: &[Station], pos: TilePos) -> bool {
         lanes.any(|from| from.leads(other.back()))
     });
     let fills = |station: &Station| match station.machine {
-        Machine::Loader => station.ends()[1] == pos,
+        Machine::Loader | Machine::SteelLoader => station.ends()[1] == pos,
         Machine::Hatch => station.covers(behind.after(pos)) && lets_out(stations, station),
         _ => false,
     };

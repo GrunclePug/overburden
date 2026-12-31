@@ -36,7 +36,11 @@ impl Mine {
     /// What is in hand when one like this is put down.
     pub fn kit_of(&self, part: Part) -> Held {
         match part {
-            Part::Belt { .. } => Held::Belt,
+            Part::Belt { pos, upright } => {
+                let mut lanes = self.base.belts.lanes(pos);
+                let lane = lanes.find(|lane| lane.way.upright() == upright);
+                Held::Belt(lane.map_or(0, |lane| lane.grade))
+            }
             Part::Splitter(_) => Held::Splitter,
             Part::Platform(_) => Held::Platform,
             Part::Duct(_) => Held::Duct,
@@ -60,7 +64,7 @@ impl Mine {
     /// Everything on a tile that comes off, from the front to the back. The pod
     /// stays, and so do the winch that the robot rides and platforms with a machine
     /// on them.
-    fn parts(&self, pos: TilePos) -> Vec<Part> {
+    pub(crate) fn parts(&self, pos: TilePos) -> Vec<Part> {
         let base = &self.base;
         let station = on(&base.stations, pos).filter(|&i| i > 0 && base.riding != Some(i));
         let lanes = base.belts.lanes(pos).map(|lane| match lane.splits {
@@ -105,7 +109,7 @@ impl Mine {
     /// Everything of its kind that belongs to a part: the line of a conveyor, a whole
     /// floor, the run of a duct, the loaders along the same conveyors and the hatches on the
     /// same duct. Anything else, only if they touch.
-    fn line_of(&self, part: Part) -> Vec<Part> {
+    pub(crate) fn line_of(&self, part: Part) -> Vec<Part> {
         let base = &self.base;
         match part {
             Part::Belt { pos, upright } => {
@@ -133,7 +137,8 @@ impl Mine {
                 let along = self.along_with(first);
                 let mut same = Vec::new();
                 for (i, station) in base.stations.iter().enumerate() {
-                    if station.machine == first.machine && base.riding != Some(i) {
+                    let like = Held::Machine(station.machine).is_like(Held::Machine(first.machine));
+                    if like && base.riding != Some(i) {
                         same.push((i, station));
                     }
                 }
@@ -145,7 +150,9 @@ impl Mine {
                 };
                 let belongs = |station: &Station| match station.machine {
                     _ if near.has(station.at) => true,
-                    Machine::Loader => station.ends().iter().any(|&end| near.has(end)),
+                    machine if machine.is_loader() => {
+                        station.ends().iter().any(|&end| near.has(end))
+                    }
                     Machine::Hatch => around(station.at).any(|pos| near.has(pos)),
                     _ => false,
                 };
@@ -159,7 +166,7 @@ impl Mine {
     fn along_with(&self, station: &Station) -> Net {
         let base = &self.base;
         match station.machine {
-            Machine::Loader => {
+            Machine::Loader | Machine::SteelLoader => {
                 let mut line = Vec::new();
                 for end in station.ends() {
                     for upright in [false, true] {
@@ -197,7 +204,9 @@ impl Mine {
                 _ => true,
             };
             let mut parts = self.parts(pos);
-            parts.retain(|part| small(part) && kit.is_none_or(|kit| kit == self.kit_of(*part)));
+            parts.retain(|part| {
+                small(part) && kit.is_none_or(|kit| kit.is_like(self.kit_of(*part)))
+            });
             let along = |part: &&Part| match part {
                 // At a crossing the one that it goes along.
                 Part::Belt { upright, .. } => way.is_some_and(|way| way.upright() == *upright),
@@ -283,15 +292,14 @@ impl Mine {
         self.join();
     }
 
-    /// Shows what the wrench would take now.
+    /// Shows what the wrench would take now, or what would become better by what is in
+    /// hand.
     pub(crate) fn mark(&mut self, input: &InputFrame<Act>) {
-        let ready = KIT[self.held].1 == Held::Wrench
-            && self.stroke == Stroke::None
-            && !self.base.has_window();
-        self.marks = if ready {
-            self.takes(input.held(Act::Whole))
-        } else {
-            Vec::new()
+        let whole = input.held(Act::Whole);
+        self.marks = match KIT[self.held].1 {
+            _ if self.stroke != Stroke::None || self.base.has_window() => Vec::new(),
+            Held::Wrench => self.takes(whole),
+            _ => self.betterable(whole),
         };
     }
 }

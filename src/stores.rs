@@ -4,7 +4,7 @@
 use oxel_inventory::container::{Container, Item as Entry, Rule, Stack};
 use oxel_inventory::{Filter, ItemId};
 
-use crate::base::{IN, Machine, Station};
+use crate::base::{IN, Station};
 use crate::game::Mine;
 use crate::items::{Item, Items, Recipe};
 
@@ -223,7 +223,7 @@ impl Mine {
     /// again. Returns whether anything changed.
     pub(crate) fn lock(&mut self, station: usize, item: Option<ItemId>) -> bool {
         let there = self.base.stations.get_mut(station);
-        if let Some(loader) = there.filter(|station| station.machine == Machine::Loader) {
+        if let Some(loader) = there.filter(|station| station.machine.is_loader()) {
             return loader.set_filter(Filter::items(item));
         }
         self.keep_for(station, item.map(|item| Rule::Only(vec![item])))

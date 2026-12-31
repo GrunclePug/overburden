@@ -308,7 +308,7 @@ fn a_world_from_before_the_research_loads() {
         ("(\"charges\", []),", ""),
         ("(\"studied\", []),", ""),
         (
-            ", \"steel\", \"lens\", \"charge\", \"stone_platform\", \"belt\", \"loader\", \"splitter\", \"hatch\", \"duct\", \"furnace\", \"blast_furnace\", \"winch\", \"lab\", \"rig\", \"post\"",
+            ", \"steel\", \"lens\", \"charge\", \"stone_platform\", \"belt\", \"steel_belt\", \"loader\", \"steel_loader\", \"splitter\", \"hatch\", \"duct\", \"furnace\", \"blast_furnace\", \"winch\", \"lab\", \"rig\", \"post\"",
             ", \"furnace\", \"winch\"",
         ),
     ] {
@@ -330,7 +330,7 @@ fn the_pod_builds_secret_plans_only_once_they_are_known() {
         let plans = 0..game.plans.len();
         plans
             .filter_map(|plan| Some((plan, game.secret(plan)?)))
-            .filter(|&(_, topic)| matches!(game.topics[topic].gives, Gift::Plan(_)))
+            .filter(|&(_, topic)| matches!(game.topics[topic].gives, Gift::Plans(_)))
             // Those of steel wait for the furnace that makes it.
             .filter(|&(plan, _)| !matches!(game.plans[plan].makes, Product::Head(..)))
             .collect()
@@ -338,8 +338,8 @@ fn the_pod_builds_secret_plans_only_once_they_are_known() {
     let mut all = secrets(&runner.game);
     assert_eq!(
         all.len(),
-        6,
-        "charges, posts, auto drills, blast furnaces, ducts and the laser"
+        8,
+        "charges, posts, auto drills, blast furnaces, two things of steel, ducts and the laser"
     );
     // One topic comes after the other.
     all.sort_by_key(|&(_, topic)| runner.game.topics[topic].row);
@@ -350,7 +350,8 @@ fn the_pod_builds_secret_plans_only_once_they_are_known() {
             let pod = &mut game.base.stations[0].store;
             pod.put(&game.items, Stack::new(item, count)).unwrap();
         }
-        assert!(!runner.game.can_build(plan));
+        let known = runner.game.studied[secret];
+        assert_eq!(runner.game.can_build(plan), known);
         let name = runner.game.topics[secret].name.clone();
         know(&mut runner, &name);
         assert!(runner.game.can_build(plan), "{name}");

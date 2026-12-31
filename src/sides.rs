@@ -136,7 +136,7 @@ pub fn passing(
 /// Whether what was copied goes on one of these.
 pub fn fits(game: &Mine, kind: Held) -> bool {
     let copied = game.base.clip.as_ref();
-    copied.is_some_and(|copied| copied.kit() == kind)
+    copied.is_some_and(|copied| copied.suits(kind))
 }
 
 /// A small arrow around a point.

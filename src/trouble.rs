@@ -102,7 +102,11 @@ impl Mine {
             }
             Machine::Post => (!station.has_coal()).then_some(Trouble::Cold),
             Machine::Pod => self.runs_low().then_some(Trouble::Low),
-            Machine::Winch | Machine::Lab | Machine::Loader | Machine::Hatch => None,
+            Machine::Winch
+            | Machine::Lab
+            | Machine::Loader
+            | Machine::SteelLoader
+            | Machine::Hatch => None,
         }
     }
 
@@ -124,7 +128,7 @@ impl Mine {
             Machine::Hatch if station.host == Some(0) => station.outlet.line.iter().any(|pick| {
                 matches!(pick, Pick::Item(item) if *item == coal) || *pick == Pick::Any(Group::Fuel)
             }),
-            Machine::Loader => {
+            Machine::Loader | Machine::SteelLoader => {
                 let slot = &station.store.slots()[0];
                 slot.filter.is_some()
                     && slot.takes(&self.items, coal)
@@ -148,7 +152,7 @@ impl Mine {
     /// Whether a loader ever takes an item from a tile.
     fn is_loaded(&self, pos: TilePos, item: ItemId) -> bool {
         self.base.stations.iter().any(|station| {
-            if station.machine != Machine::Loader || station.ends()[0] != pos {
+            if !station.machine.is_loader() || station.ends()[0] != pos {
                 return false;
             }
             let to = station.ends()[1];

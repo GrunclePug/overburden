@@ -169,7 +169,7 @@ pub fn give(game: &Mine, goods: &Goods, item: ItemId) -> Option<Offer> {
     if pod && desk.page == Page::Build || lab || have == 0 {
         return None;
     }
-    if station.machine == Machine::Loader {
+    if station.machine.is_loader() {
         return picker::give(game, station, item);
     }
     if station.machine == Machine::Hatch {
@@ -531,7 +531,8 @@ pub struct Windows {
     winch: (SpriteId, Winch),
     lab: (SpriteId, Tree),
     feeders: Feeders,
-    loader: SpriteId,
+    /// The first ones, and those of steel.
+    loader: [SpriteId; 2],
     splitter: SpriteId,
     hatch: SpriteId,
     pub overview: Overview,
@@ -568,7 +569,7 @@ impl Windows {
             winch: (art.sprite("icon_winch")?, Winch::default()),
             lab: (art.sprite("icon_lab")?, Tree::new(art, game)?),
             feeders: Feeders::new(art, game)?,
-            loader: art.sprite("icon_loader")?,
+            loader: [art.sprite("icon_loader")?, art.sprite("icon_steel_loader")?],
             splitter: art.sprite("icon_splitter")?,
             hatch: art.sprite("icon_hatch")?,
             overview: Overview::new(art)?,
@@ -720,7 +721,9 @@ impl Windows {
             Machine::Lab => alone(canvas, tree::SIZE),
             Machine::Rig => place(canvas, feeders::RIG, feeders::RIG[1], hold),
             Machine::Post => place(canvas, feeders::POST, feeders::POST[1], hold),
-            Machine::Loader => place(canvas, picker::SIZE, picker::SIZE[1], hold),
+            Machine::Loader | Machine::SteelLoader => {
+                place(canvas, picker::SIZE, picker::SIZE[1], hold)
+            }
             Machine::Hatch => place(canvas, spout::SIZE, spout::SIZE[1], hold),
         })
     }
@@ -789,7 +792,8 @@ impl Windows {
             Machine::Winch => self.winch.0,
             Machine::Lab => self.lab.0,
             Machine::Rig | Machine::Post => self.feeders.icon(station.machine),
-            Machine::Loader => self.loader,
+            Machine::Loader => self.loader[0],
+            Machine::SteelLoader => self.loader[1],
             Machine::Hatch => self.hatch,
         };
         let name = station.machine.label();
@@ -818,8 +822,8 @@ impl Windows {
                     self.feeders.rig(panel, sight, touch, rect, moves);
                 }
                 Machine::Post => self.feeders.post(panel, sight, touch, rect, self.age),
-                machine @ (Machine::Loader | Machine::Hatch) => {
-                    if machine == Machine::Loader {
+                machine @ (Machine::Loader | Machine::SteelLoader | Machine::Hatch) => {
+                    if machine.is_loader() {
                         picker::draw(panel, sight, touch, rect);
                     } else {
                         spout::draw(panel, sight, touch, rect, self.age);

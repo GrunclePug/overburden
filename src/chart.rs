@@ -212,7 +212,7 @@ impl Chart {
                 Machine::Lab => &LAB,
                 Machine::Rig => &RIG,
                 Machine::Post => &POST,
-                Machine::Loader | Machine::Hatch => continue,
+                Machine::Loader | Machine::SteelLoader | Machine::Hatch => continue,
             };
             let foot = station.foot();
             let left = (foot.x / scale) as i32 - 3;

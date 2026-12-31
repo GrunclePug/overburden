@@ -48,6 +48,8 @@ pub enum Step {
     Lay,
     /// Cross one conveyor with another.
     Cross,
+    /// Put the better conveyors or loaders in hand in the place of others.
+    Better,
     /// Dig only what is pointed at, under a furnace.
     Precise,
     /// Place the block that is in hand.
@@ -93,6 +95,8 @@ pub struct Known {
     pub crossed: bool,
     /// How to take up a whole line of them.
     pub wrenched: bool,
+    /// How to make a whole line of them better.
+    pub bettered: bool,
     /// How to place blocks.
     pub stacked: bool,
     /// What platforms are for.
@@ -200,6 +204,21 @@ fn by_machine(game: &Mine) -> bool {
     stations.any(|station| station.machine == Machine::Furnace && near(station))
 }
 
+/// Whether something built isn't as good as what is in hand, and could be.
+fn some_worse(game: &Mine, held: Held) -> bool {
+    match held {
+        Held::Belt(new) => {
+            let mut lanes = game.base.belts.iter();
+            lanes.any(|(_, lane)| !lane.splits && lane.grade < new)
+        }
+        Held::Machine(Machine::SteelLoader) => {
+            let mut stations = game.base.stations.iter();
+            stations.any(|station| station.machine == Machine::Loader)
+        }
+        _ => false,
+    }
+}
+
 /// The next step, or `None` once there is nothing left to show.
 pub fn next(game: &Mine, known: Known) -> Option<Step> {
     if KIT[game.held].1 == Held::Charge && !known.blasted {
@@ -220,11 +239,14 @@ pub fn next(game: &Mine, known: Known) -> Option<Step> {
         return Some(Step::Dry);
     }
     match KIT[game.held].1 {
-        Held::Belt if !known.laid => return Some(Step::Lay),
-        Held::Belt if !known.crossed => return Some(Step::Cross),
+        held if !known.bettered && some_worse(game, held) => return Some(Step::Better),
+        Held::Belt(_) if !known.laid => return Some(Step::Lay),
+        Held::Belt(_) if !known.crossed => return Some(Step::Cross),
         Held::Block if !known.stacked => return Some(Step::Stack),
         Held::Platform if !known.floored => return Some(Step::Floor),
-        Held::Machine(Machine::Loader) if !known.loaded => return Some(Step::Load),
+        Held::Machine(Machine::Loader | Machine::SteelLoader) if !known.loaded => {
+            return Some(Step::Load);
+        }
         Held::Splitter if !known.split => return Some(Step::Split),
         Held::Machine(Machine::Hatch) if !known.hatched => return Some(Step::Hatch),
         Held::Duct if !known.ducted => return Some(Step::Duct),
@@ -453,6 +475,10 @@ impl Step {
                 let (dig, down) = (goods.key(Act::Dig)?, goods.key(Act::Down)?);
                 format!("Hold {dig} to draw a floor. Jump up through it, and tap {down} to drop down.")
             }
+            Self::Better => {
+                let (click, whole) = (goods.click()?, goods.key(Act::Whole)?);
+                format!("{click} old ones or draw over them to replace them. Hold {whole} for the whole line.")
+            }
             Self::Load => {
                 let turn = goods.key(Act::Other)?;
                 format!("It takes from behind and puts in front. {turn} turns it.")
@@ -509,6 +535,7 @@ mod tests {
         laid: false,
         crossed: false,
         wrenched: false,
+        bettered: false,
         stacked: false,
         floored: false,
         loaded: false,

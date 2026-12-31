@@ -375,7 +375,7 @@ fn a_group_and_items_are_picked_together() {
     for (_, item) in items.iter() {
         let placed = matches!(
             &*item.name,
-            "charge" | "stone_platform" | "belt" | "splitter" | "duct"
+            "charge" | "stone_platform" | "belt" | "steel_belt" | "splitter" | "duct"
         ) || item.kind.builds.is_some();
         assert_eq!(item.kind.group.is_none(), placed, "{}", item.name);
     }
@@ -671,7 +671,7 @@ fn a_line_isnt_filled_while_it_is_drawn_past_a_hatch() {
     let mut runner = start();
     let at = below(&mut runner);
     give(&mut runner, "belt", 9);
-    hold(&mut runner, Held::Belt);
+    hold(&mut runner, Held::Belt(0));
     runner.game.base.way = Way::Left;
     // From the end to the start, with a rest right under the hatch.
     point(&mut runner, at.offset(-3, 1));

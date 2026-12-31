@@ -10,7 +10,7 @@ use oxel_inventory::{Filter, ItemId};
 use oxel_tiles::{Belts, Joint, Lane, Side, TilePos, Way};
 
 use overburden::base::{Machine, Station};
-use overburden::belts::{SPEED, SWING};
+use overburden::belts::{SPEEDS, SWING};
 use overburden::game::{Held, KIT, Mine};
 use overburden::hatch::Pick;
 use overburden::setup::{Copied, Fixture, members, spelled_out};
@@ -25,8 +25,9 @@ const REACH: f64 = 1.0;
 const NO: [f32; 4] = [1.0, 0.35, 0.3, 0.55];
 const YES: [f32; 4] = [1.0, 1.0, 1.0, 0.6];
 /// The light on what the wrench would take, and around it.
-const OFF: [f32; 4] = [1.0, 0.04, 0.03, 0.42];
-const EDGE: [f32; 4] = [1.0, 0.1, 0.07, 1.0];
+const OFF: [[f32; 4]; 2] = [[1.0, 0.04, 0.03, 0.42], [1.0, 0.1, 0.07, 1.0]];
+/// The same for what would become better.
+const BETTER: [[f32; 4]; 2] = [[0.1, 0.45, 1.0, 0.36], [0.3, 0.7, 1.0, 1.0]];
 /// Ducts are behind everything, so they are a little darker. They show through
 /// that while there is one in hand.
 const BEHIND: [f32; 4] = [0.8, 0.8, 0.84, 1.0];
@@ -37,18 +38,48 @@ const LOOSE: u32 = 0xff4a3a;
 
 type Lanes = Belts<ItemId>;
 
-/// The pictures.
-pub struct Lines {
+/// What conveyors of one grade look like.
+struct Track {
     /// Level and upright.
     belt: [SpriteId; 2],
     /// Corners, by the edges they join: left and down, and then clockwise.
     bend: [SpriteId; 4],
     /// Arrows, by [`Way`].
     arrow: [SpriteId; 4],
+    /// The colour of the edge.
+    rim: [f32; 4],
+}
+
+impl Track {
+    fn new(art: &Art, name: &str, rim: u32) -> Result<Self, ArtError> {
+        let get = |part: &str| art.sprite(&format!("{name}_{part}"));
+        Ok(Self {
+            belt: [get("0")?, get("1")?],
+            bend: [
+                get("left_down")?,
+                get("up_left")?,
+                get("right_up")?,
+                get("down_right")?,
+            ],
+            arrow: [
+                get("arrow_0")?,
+                get("arrow_1")?,
+                get("arrow_2")?,
+                get("arrow_3")?,
+            ],
+            rim: shade(rim),
+        })
+    }
+}
+
+/// The pictures.
+pub struct Lines {
+    /// By grade.
+    tracks: [Track; SPEEDS.len()],
     splitter: SpriteId,
     crossing: SpriteId,
-    loader: SpriteId,
-    arm: SpriteId,
+    /// The first ones, and those of steel, each with its arm.
+    loaders: [[SpriteId; 2]; 2],
     hatch: SpriteId,
     platform: SpriteId,
     /// What holds the end of a floor on a wall to its left.
@@ -59,7 +90,7 @@ pub struct Lines {
     /// The picture of each item on a belt, a piece out of the ground or a bar, and
     /// its colour.
     pieces: Vec<(SpriteId, [f32; 4])>,
-    /// Ticks that the belts have run.
+    /// Ticks that the belts have run, up to [`Lanes::LONG`].
     run: u32,
 }
 
@@ -132,23 +163,16 @@ impl Lines {
             (ride[usize::from(item.kind.tile.is_none())], color)
         };
         Ok(Self {
-            belt: [art.sprite("belt_0")?, art.sprite("belt_1")?],
-            bend: [
-                art.sprite("belt_left_down")?,
-                art.sprite("belt_up_left")?,
-                art.sprite("belt_right_up")?,
-                art.sprite("belt_down_right")?,
-            ],
-            arrow: [
-                art.sprite("belt_arrow_0")?,
-                art.sprite("belt_arrow_1")?,
-                art.sprite("belt_arrow_2")?,
-                art.sprite("belt_arrow_3")?,
+            tracks: [
+                Track::new(art, "belt", 0x767d8c)?,
+                Track::new(art, "steel_belt", 0x5f93d6)?,
             ],
             splitter: art.sprite("splitter")?,
             crossing: art.sprite("crossing")?,
-            loader: art.sprite("loader")?,
-            arm: art.sprite("loader_arm")?,
+            loaders: [
+                [art.sprite("loader")?, art.sprite("loader_arm")?],
+                [art.sprite("steel_loader")?, art.sprite("steel_loader_arm")?],
+            ],
             hatch: art.sprite("hatch")?,
             platform: art.sprite("platform")?,
             brace: art.sprite("platform_brace")?,
@@ -161,18 +185,29 @@ impl Lines {
 
     /// Runs the belts for a tick.
     pub fn tick(&mut self) {
-        self.run = (self.run + u32::from(SPEED)) % u32::from(Lanes::LONG);
+        self.run = (self.run + 1) % u32::from(Lanes::LONG);
+    }
+
+    /// What conveyors of a grade look like.
+    fn track(&self, grade: u8) -> &Track {
+        &self.tracks[usize::from(grade).min(SPEEDS.len() - 1)]
+    }
+
+    /// A loader and its arm.
+    fn look(&self, machine: Machine) -> [SpriteId; 2] {
+        self.loaders[usize::from(machine == Machine::SteelLoader)]
     }
 
     /// The small one in the robot's hand.
     pub fn small(&self, held: Held) -> SpriteId {
         match held {
-            Held::Belt => self.belt[0],
+            Held::Belt(grade) => self.track(grade).belt[0],
             Held::Splitter => self.splitter,
             Held::Duct => self.duct[0],
             Held::Platform => self.platform,
             Held::Machine(Machine::Hatch) => self.hatch,
-            _ => self.loader,
+            Held::Machine(machine) => self.look(machine)[0],
+            _ => self.loaders[0][0],
         }
     }
 
@@ -252,14 +287,14 @@ impl Lines {
     /// The belt on a tile without anything on it.
     fn belt(&self, game: &Mine, pos: TilePos, lane: &Lane<ItemId>, frame: &mut Frame<'_>) {
         let belts = &game.base.belts;
-        let mid = pos.center();
+        let (mid, track) = (pos.center(), self.track(lane.grade));
         if let Some(from) = corner(game, pos) {
-            frame.sprite(self.bend[bend(from, lane.way)], mid, Sprite::default());
+            frame.sprite(track.bend[bend(from, lane.way)], mid, Sprite::default());
             return;
         }
         let way = lane.way;
         frame.sprite(
-            self.belt[usize::from(way.upright())],
+            track.belt[usize::from(way.upright())],
             mid,
             Sprite::default(),
         );
@@ -285,10 +320,7 @@ impl Lines {
             if joined || lane.splits {
                 continue;
             }
-            for (out, color) in [
-                (3.5, srgb_rgb(0x76, 0x7d, 0x8c)),
-                (2.5, srgb_rgb(0x12, 0x13, 0x1a)),
-            ] {
+            for (out, color) in [(3.5, track.rim), (2.5, srgb_rgb(0x12, 0x13, 0x1a))] {
                 let size = if end.upright() {
                     DVec2::new(0.75, PIXEL)
                 } else {
@@ -313,7 +345,8 @@ impl Lines {
             return;
         }
         let long = f64::from(Lanes::LONG);
-        let along = (f64::from(self.run) + alpha * f64::from(SPEED)) % long / long - 0.5;
+        let grade = usize::from(lane.grade).min(SPEEDS.len() - 1);
+        let along = (f64::from(self.run) + alpha) * f64::from(SPEEDS[grade]) % long / long - 0.5;
         let from = corner(game, pos).unwrap_or(lane.way);
         let way = if along < 0.0 { from } else { lane.way };
         // It doesn't stick out of a loose end.
@@ -322,7 +355,11 @@ impl Lines {
             return;
         }
         let mid = pos.center() + step(way) * along;
-        frame.sprite(self.arrow[way as usize], mid, Sprite::default());
+        frame.sprite(
+            self.track(lane.grade).arrow[way as usize],
+            mid,
+            Sprite::default(),
+        );
     }
 
     /// What is on a belt, if it is going up or down or else is not `upright`.
@@ -469,17 +506,18 @@ impl Lines {
             }
         }
         for station in &game.base.stations {
-            if station.machine != Machine::Loader {
+            if !station.machine.is_loader() {
                 continue;
             }
             let mid = station.middle();
             let (way, swing) = (station.way, Self::swing(station));
-            frame.sprite(self.loader, mid, Sprite::default());
+            let [body, arm] = self.look(station.machine);
+            frame.sprite(body, mid, Sprite::default());
             if let Some(item) = station.grips() {
                 let (picture, tint) = self.pieces[item.0 as usize];
                 frame.sprite(picture, mid + hand(way, swing), tinted(tint));
             }
-            self.arm(mid, way, swing, [1.0; 4], frame);
+            Self::arm(arm, mid, way, swing, [1.0; 4], frame);
             self.picks(game, &station.filter(), mid, frame);
         }
     }
@@ -501,18 +539,13 @@ impl Lines {
         part * part * (3.0 - 2.0 * part)
     }
 
-    fn loader(&self, mid: DVec2, way: Way, swing: f64, tint: [f32; 4], frame: &mut Frame<'_>) {
-        frame.sprite(self.loader, mid, tinted(tint));
-        self.arm(mid, way, swing, tint, frame);
-    }
-
-    fn arm(&self, mid: DVec2, way: Way, swing: f64, tint: [f32; 4], frame: &mut Frame<'_>) {
+    fn arm(arm: SpriteId, mid: DVec2, way: Way, swing: f64, tint: [f32; 4], frame: &mut Frame<'_>) {
         let how = Sprite {
             turn: turned(way, swing),
             tint,
             ..Sprite::default()
         };
-        frame.sprite(self.arm, mid + hand(way, swing) * 0.5, how);
+        frame.sprite(arm, mid + hand(way, swing) * 0.5, how);
     }
 
     /// What of it is in hand, where it would go.
@@ -543,14 +576,15 @@ impl Lines {
         }
         let mid = spot.center();
         match held {
-            Held::Belt if !game.base.belts.has(spot) => {
-                frame.sprite(self.belt[usize::from(way.upright())], mid, tinted(tint));
+            Held::Belt(grade) if !game.base.belts.has(spot) => {
+                let track = self.track(grade);
+                frame.sprite(track.belt[usize::from(way.upright())], mid, tinted(tint));
                 // The way it runs shows in the dark as well.
                 let arrow = Sprite {
                     lit: 0.0,
                     ..tinted([tint[0], tint[1], tint[2], 1.0])
                 };
-                frame.sprite(self.arrow[way as usize], mid, arrow);
+                frame.sprite(track.arrow[way as usize], mid, arrow);
             }
             Held::Splitter => {
                 frame.sprite(self.splitter, mid, tinted(tint));
@@ -578,8 +612,10 @@ impl Lines {
                 };
                 self.lights(game, line, game.would_join(spot).is_some(), mid, frame);
             }
-            Held::Machine(_) => {
-                self.loader(mid, way, 0.0, tint, frame);
+            Held::Machine(machine) => {
+                let [body, arm] = self.look(machine);
+                frame.sprite(body, mid, tinted(tint));
+                Self::arm(arm, mid, way, 0.0, tint, frame);
                 self.lead(mid, way, frame);
                 if let Some(Copied::Loader(filter)) = game.base.stamp(held) {
                     self.picks(game, filter, mid, frame);
@@ -594,8 +630,10 @@ impl Lines {
         let held = KIT[game.held].1;
         let same = |station: &Station| match held {
             Held::Duct | Held::Platform => false,
-            Held::Machine(machine) => station.machine == machine,
-            _ => station.machine == Machine::Loader && !fits,
+            Held::Machine(machine) => {
+                Held::Machine(station.machine).is_like(Held::Machine(machine))
+            }
+            _ => station.machine.is_loader() && !fits,
         };
         let mut stations = game.base.stations.iter();
         stations.any(|station| same(station) && station.at == spot)
@@ -609,17 +647,19 @@ impl Lines {
                 ..tinted([1.0, 1.0, 1.0, 0.9])
             };
             let at = mid + step(way) * side * (REACH + 0.1);
-            frame.sprite(self.arrow[way as usize], at, shining);
+            frame.sprite(self.tracks[0].arrow[way as usize], at, shining);
         }
     }
 
-    /// What the wrench would take, in red.
+    /// What the wrench would take, in red, or what would become better, in blue.
     pub fn draw_marks(game: &Mine, frame: &mut Frame<'_>) {
+        let wrench = KIT[game.held].1 == Held::Wrench;
+        let [fill, edge] = if wrench { OFF } else { BETTER };
         let tiles = game.marks.iter().flat_map(|&part| game.tiles_of(part));
         let tiles: BTreeSet<TilePos> = tiles.collect();
         let seen = seen(frame);
         for &pos in tiles.iter().filter(|&&pos| seen(pos)) {
-            frame.rect(pos.center() - 0.5, DVec2::ONE, OFF, 0.0);
+            frame.rect(pos.center() - 0.5, DVec2::ONE, fill, 0.0);
             for way in Way::ALL {
                 if tiles.contains(&way.after(pos)) {
                     continue;
@@ -630,7 +670,7 @@ impl Lines {
                     DVec2::new(PIXEL, 1.0)
                 };
                 let mid = pos.center() + step(way) * (0.5 - PIXEL / 2.0);
-                frame.rect(mid - size / 2.0, size, EDGE, 0.0);
+                frame.rect(mid - size / 2.0, size, edge, 0.0);
             }
         }
     }

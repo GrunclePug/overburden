@@ -153,7 +153,10 @@ fn a_click_takes_what_is_in_front() {
         }
         assert_eq!(drag(&mut runner, &[at]), [Noise::Place]);
     }
-    assert_eq!(kits, [Held::Belt, Held::Belt, Held::Duct, Held::Torch]);
+    assert_eq!(
+        kits,
+        [Held::Belt(0), Held::Belt(0), Held::Duct, Held::Torch]
+    );
     assert_eq!((count(&runner, "belt"), count(&runner, "duct")), (2, 1));
     assert_eq!(runner.game.base.belts.len(), 8, "the rest stays");
     assert_eq!(runner.game.grid.get(at).unwrap().front, Kind::AIR);

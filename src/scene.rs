@@ -96,6 +96,7 @@ fn color(name: &str) -> [f32; 4] {
         "lens" => [0xd2, 0xa6, 0xff],
         "charge" => [0xff, 0x5a, 0x4a],
         "furnace" | "blast_furnace" | "lab" | "post" | "belt" => [0x7d, 0x88, 0x9a],
+        "steel_belt" | "steel_loader" => [0x5f, 0x93, 0xd6],
         "winch" | "rig" | "loader" | "splitter" => [0xd9, 0x72, 0x2b],
         _ => [0xb9, 0x82, 0x46],
     };
@@ -382,11 +383,11 @@ impl MineScene {
                 }
                 return;
             }
-            held @ (Held::Belt
+            held @ (Held::Belt(_)
             | Held::Splitter
             | Held::Duct
             | Held::Platform
-            | Held::Machine(Machine::Loader | Machine::Hatch)) => {
+            | Held::Machine(Machine::Loader | Machine::SteelLoader | Machine::Hatch)) => {
                 Some((self.lines.small(held), 1.0))
             }
             Held::Machine(machine) => {
@@ -676,12 +677,13 @@ impl Scene for MineScene {
             Held::Wrench => Lines::draw_marks(game, frame),
             Held::Tool | Held::Nothing => {}
             Held::Machine(machine) if !carries(game, machine) => {}
-            Held::Belt
+            Held::Belt(_)
             | Held::Splitter
             | Held::Duct
             | Held::Platform
-            | Held::Machine(Machine::Loader | Machine::Hatch) => {
+            | Held::Machine(Machine::Loader | Machine::SteelLoader | Machine::Hatch) => {
                 self.lines.ghost(game, frame);
+                Lines::draw_marks(game, frame);
             }
             Held::Machine(Machine::Winch) => self.elevators.ghost(game, frame),
             Held::Machine(machine @ (Machine::Furnace | Machine::BlastFurnace | Machine::Pod)) => {

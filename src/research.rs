@@ -40,8 +40,8 @@ impl Branch {
 /// What a topic gives, as `research.ron` writes it.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub enum Gift {
-    /// Something the pod can build from then on: the name of an item or a tool.
-    Plan(String),
+    /// Things the pod can build from then on: the names of items or tools.
+    Plans(Vec<String>),
     /// Something furnaces can make from then on: the name of an item.
     Recipe(String),
     /// How many kilograms the hold takes.
@@ -158,7 +158,9 @@ pub fn topics(items: &Items, recipes: &[Recipe], plans: &[Plan]) -> anyhow::Resu
                     .push(above.with_context(|| format!("{name:?} isn't above {:?}", topic.name))?);
             }
             let real = match &topic.gives {
-                Gift::Plan(name) => plans.iter().any(|plan| is(items, plan.makes, name)),
+                Gift::Plans(names) => names
+                    .iter()
+                    .all(|name| plans.iter().any(|plan| is(items, plan.makes, name))),
                 Gift::Recipe(name) => {
                     let made = items::item(items, name)?;
                     recipes.iter().any(|recipe| recipe.makes.0 == made)
@@ -245,7 +247,7 @@ impl Default for Perks {
 impl Perks {
     fn add(&mut self, gift: &Gift) {
         match *gift {
-            Gift::Plan(_) | Gift::Recipe(_) => {}
+            Gift::Plans(_) | Gift::Recipe(_) => {}
             Gift::Hold(kg) => self.hold = kg,
             Gift::Battery(times) => self.battery = times,
             Gift::Solar(rate) => self.solar = rate,
@@ -313,8 +315,8 @@ impl Mine {
     /// is one that isn't yet.
     pub fn secret(&self, plan: usize) -> Option<usize> {
         let Plan { makes, takes, .. } = self.plans.get(plan)?;
-        let itself =
-            |gift: &Gift| matches!(gift, Gift::Plan(name) if is(&self.items, *makes, name));
+        let named = |names: &[String]| names.iter().any(|name| is(&self.items, *makes, name));
+        let itself = |gift: &Gift| matches!(gift, Gift::Plans(names) if named(names));
         // Nor is there any sense in a plan whose parts can't be made yet.
         let part = |gift: &Gift| takes.iter().any(|&(item, _)| self.lets_make(gift, item));
         self.unknown(itself).or_else(|| self.unknown(part))
@@ -325,12 +327,12 @@ impl Mine {
     fn lets_make(&self, gift: &Gift, made: ItemId) -> bool {
         match gift {
             Gift::Recipe(name) => self.items.find(name) == Some(made),
-            Gift::Plan(name) => {
+            Gift::Plans(names) => names.iter().any(|name| {
                 let kit = self.items.find(name).and_then(|kit| self.items.get(kit));
                 let machine = kit.and_then(|kit| kit.kind.builds);
                 let mut recipes = self.all_recipes.iter();
                 machine.is_some() && recipes.any(|r| r.makes.0 == made && Some(r.at) == machine)
-            }
+            }),
             _ => false,
         }
     }

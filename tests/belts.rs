@@ -174,7 +174,7 @@ fn a_drag_keeps_the_way_that_is_set() {
         for back in [false, true] {
             let mut runner = start();
             give(&mut runner, "belt", 20);
-            hold(&mut runner, Held::Belt);
+            hold(&mut runner, Held::Belt(0));
             runner.game.base.way = way;
             let from = sky(&runner);
             let step = if back { way.back() } else { way }.step();
@@ -206,7 +206,7 @@ fn a_key_turns_a_corner_in_a_drag() {
     for (back, y) in [(false, 3), (false, -3), (true, 3), (true, -3)] {
         let mut runner = start();
         give(&mut runner, "belt", 20);
-        hold(&mut runner, Held::Belt);
+        hold(&mut runner, Held::Belt(0));
         let from = sky(&runner);
         let corner = from.offset(if back { -4 } else { 4 }, 0);
         let end = corner.offset(0, y);
@@ -243,7 +243,7 @@ fn a_key_turns_a_corner_in_a_drag() {
 fn a_drag_turns_belts_around_that_run_against_it() {
     let mut runner = start();
     give(&mut runner, "belt", 20);
-    hold(&mut runner, Held::Belt);
+    hold(&mut runner, Held::Belt(0));
     let from = sky(&runner);
     line(&mut runner, from, 5, &["coal"]);
     runner.game.base.way = Way::Left;
@@ -274,13 +274,13 @@ fn a_key_turns_a_whole_line_around() {
         runner.game.base.belts.lay(from.offset(5, y), Way::Down);
     }
     // With a tool in hand, and with a conveyor, whose way it takes on.
-    for held in [KIT[0].1, Held::Belt] {
+    for held in [KIT[0].1, Held::Belt(0)] {
         give(&mut runner, "belt", 1);
         hold(&mut runner, held);
         point(&mut runner, from.offset(2, 0));
         step(&mut runner, Some(Act::Other));
         step(&mut runner, None);
-        let back = held != Held::Belt;
+        let back = held != Held::Belt(0);
         let [level, upright] = if back {
             [Way::Left, Way::Up]
         } else {
@@ -302,7 +302,7 @@ fn a_key_turns_a_whole_line_around() {
 fn a_drag_from_a_machine_to_another_joins_them() {
     let mut runner = start();
     give(&mut runner, "belt", 20);
-    hold(&mut runner, Held::Belt);
+    hold(&mut runner, Held::Belt(0));
     let from = sky(&runner).offset(-4, 0);
     put(&mut runner, Machine::Furnace, from);
     put(&mut runner, Machine::Furnace, from.offset(8, 0));
@@ -332,7 +332,7 @@ fn a_drag_from_a_machine_to_another_joins_them() {
 fn a_drag_joins_a_belt_from_the_side_or_crosses_it() {
     let mut runner = start();
     give(&mut runner, "belt", 20);
-    hold(&mut runner, Held::Belt);
+    hold(&mut runner, Held::Belt(0));
     let from = sky(&runner);
     line(&mut runner, from, 7, &[]);
 
@@ -375,7 +375,7 @@ fn a_drag_joins_a_belt_from_the_side_or_crosses_it() {
 fn a_shaky_hand_still_crosses_a_belt() {
     let mut runner = start();
     give(&mut runner, "belt", 40);
-    hold(&mut runner, Held::Belt);
+    hold(&mut runner, Held::Belt(0));
     let from = sky(&runner);
     line(&mut runner, from, 7, &[]);
     let up = |x, y| from.offset(x, y);
@@ -414,7 +414,7 @@ fn a_shaky_hand_still_crosses_a_belt() {
 fn a_line_crosses_right_behind_a_loader_and_not_at_a_corner() {
     let mut runner = start();
     give(&mut runner, "belt", 40);
-    hold(&mut runner, Held::Belt);
+    hold(&mut runner, Held::Belt(0));
     let at = sky(&runner);
     // What a furnace makes goes up and to the left.
     put(&mut runner, Machine::Furnace, at.offset(-1, 1));
@@ -491,7 +491,7 @@ fn a_line_goes_on_below_a_loader_and_they_dont_mix() {
     line(&mut runner, at.offset(1, 0), 6, &[]);
     let loader = load(&mut runner, at, Way::Right, None);
     give(&mut runner, "belt", 10);
-    hold(&mut runner, Held::Belt);
+    hold(&mut runner, Held::Belt(0));
     runner.game.base.way = Way::Down;
     point(&mut runner, at);
     assert_eq!(runner.game.belt_spot(), Some((at, true)));
@@ -530,7 +530,7 @@ fn a_line_goes_on_below_a_loader_and_they_dont_mix() {
     assert_eq!(runner.game.belt_spot(), Some((at, false)));
 
     // With either in hand, the button takes up that one.
-    hold(&mut runner, Held::Belt);
+    hold(&mut runner, Held::Belt(0));
     drag(&mut runner, Act::Torch, &[at]);
     assert!(ways(&runner, at).is_empty());
     assert_eq!(runner.game.base.stations[loader].machine, Machine::Loader);
@@ -606,7 +606,7 @@ fn a_furnace_is_fed_from_below_through_the_ground_under_its_middle() {
 fn the_last_belt_ends_a_drag_and_nothing_is_dug() {
     let mut runner = start();
     give(&mut runner, "belt", 2);
-    hold(&mut runner, Held::Belt);
+    hold(&mut runner, Held::Belt(0));
     let from = sky(&runner);
     let ground = TilePos::at(runner.game.body.feet()).offset(1, 0);
     let dirt = runner.game.tiles.find("dirt").unwrap();
@@ -617,7 +617,7 @@ fn the_last_belt_ends_a_drag_and_nothing_is_dug() {
 
     // The button is still down over the ground, with a tool in hand now.
     give(&mut runner, "belt", 1);
-    hold(&mut runner, Held::Belt);
+    hold(&mut runner, Held::Belt(0));
     let mut over = vec![from.offset(0, -2)];
     over.extend([ground; 90]);
     drag(&mut runner, Act::Dig, &over);
@@ -641,7 +641,7 @@ fn belts_are_taken_up_with_what_is_on_them() {
 
     // The other button takes them up with a belt in hand.
     give(&mut runner, "belt", 1);
-    hold(&mut runner, Held::Belt);
+    hold(&mut runner, Held::Belt(0));
     drag(&mut runner, Act::Torch, &[from.offset(5, 0), from]);
     assert!(runner.game.base.belts.is_empty());
     let got = ["belt", "splitter", "coal"].map(|name| count(&runner, name));
@@ -652,7 +652,7 @@ fn belts_are_taken_up_with_what_is_on_them() {
 fn a_key_turns_what_is_pointed_at_or_in_hand() {
     let mut runner = start();
     give(&mut runner, "belt", 5);
-    hold(&mut runner, Held::Belt);
+    hold(&mut runner, Held::Belt(0));
     let from = sky(&runner);
     point(&mut runner, from);
     assert_eq!(runner.game.base.way, Way::Right);
@@ -680,7 +680,7 @@ fn belts_and_machines_dont_share_a_tile() {
     assert!(noises.contains(&Noise::Refuse));
     let noises = drag(&mut runner, Act::Dig, &[from.offset(2, 0)]);
     assert!(noises.contains(&Noise::Build), "a loader hangs anywhere");
-    for held in [Held::Belt, Held::Splitter] {
+    for held in [Held::Belt(0), Held::Splitter] {
         hold(&mut runner, held);
         drag(&mut runner, Act::Dig, &[from.offset(2, 0)]);
     }

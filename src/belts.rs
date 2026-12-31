@@ -18,9 +18,10 @@ use crate::rig::{STASH, TANK};
 use crate::setup::Copied;
 use crate::stores::stow;
 
-/// How far things ride in a tick, of [`Belts::LONG`] for a tile.
-pub const SPEED: u16 = 4;
-/// Ticks that the arm of a loader takes from one side to the other.
+/// How far things ride in a tick, of [`Belts::LONG`] for a tile, on each grade of
+/// conveyor: the first ones, and those of steel.
+pub const SPEEDS: [u16; 2] = [4, 8];
+/// Ticks that the arm of the first loaders takes from one side to the other.
 pub const SWING: u32 = 24;
 /// How far the robot reaches to work on belts and loaders, in tiles.
 pub(crate) const SPAN: f64 = 16.0;
@@ -52,6 +53,9 @@ pub(crate) enum Stroke {
     Wrench { last: TilePos, kit: Option<Held> },
     /// It draws a floor along this row, and was here last.
     Floor(TilePos),
+    /// It puts better ones in the place of what it passes: see [`crate::upgrade`]. It was
+    /// here last. If it began at the end of a line, that runs out this way.
+    Better { last: TilePos, end: Option<Way> },
     /// Nothing until it is let go.
     Spent,
 }
@@ -69,6 +73,23 @@ pub(crate) struct Laid {
     new: bool,
     /// The way that a belt ran that was here, if the drag turned it.
     was: Option<Way>,
+    /// The grade that it had, if the drag made it better, and whether that is the
+    /// upright one here.
+    old: Option<(u8, bool)>,
+}
+
+impl Laid {
+    /// A drag that begins on a belt which runs this way.
+    pub(crate) fn on(pos: TilePos, way: Way) -> Self {
+        Self {
+            pos,
+            from: None,
+            way,
+            new: false,
+            was: None,
+            old: None,
+        }
+    }
 }
 
 impl Station {
@@ -122,8 +143,16 @@ impl Station {
 
     /// What the arm of a loader holds.
     pub fn grips(&self) -> Option<ItemId> {
-        let loader = self.machine == Machine::Loader;
+        let loader = self.machine.is_loader();
         Some(self.store.get(0).filter(|_| loader)?.item)
+    }
+
+    /// How far the arm of a loader swings in a tick, of [`SWING`].
+    fn pace(&self) -> u32 {
+        match self.machine {
+            Machine::SteelLoader => 2,
+            _ => 1,
+        }
     }
 
     /// The tiles that a loader takes from and puts on.
@@ -161,7 +190,7 @@ impl Mine {
 
     /// The loader that the player points at.
     fn loader(&self) -> Option<usize> {
-        let loader = |&i: &usize| self.base.stations[i].machine == Machine::Loader;
+        let loader = |&i: &usize| self.base.stations[i].machine.is_loader();
         self.small().filter(loader)
     }
 
@@ -171,7 +200,7 @@ impl Mine {
         let stations = &self.base.stations;
         on(stations, pos).filter(|&i| {
             let station = &stations[i];
-            station.machine != Machine::Loader || station.way.upright() == way.upright()
+            !station.machine.is_loader() || station.way.upright() == way.upright()
         })
     }
 
@@ -213,13 +242,13 @@ impl Mine {
     }
 
     /// The only lane on a tile.
-    fn alone(&self, pos: TilePos) -> Option<&Lane<ItemId>> {
+    pub(crate) fn alone(&self, pos: TilePos) -> Option<&Lane<ItemId>> {
         let mut lanes = self.base.belts.lanes(pos);
         lanes.next().filter(|_| lanes.next().is_none())
     }
 
     /// Whether the end of this lane is loose.
-    fn is_loose(&self, pos: TilePos, way: Way) -> bool {
+    pub(crate) fn is_loose(&self, pos: TilePos, way: Way) -> bool {
         let to = way.after(pos);
         !self.base.belts.has(to) && on(&self.base.stations, to).is_none()
     }
@@ -230,7 +259,7 @@ impl Mine {
         let held = KIT[self.held].1;
         let turns = matches!(
             held,
-            Held::Belt | Held::Splitter | Held::Machine(Machine::Loader)
+            Held::Belt(_) | Held::Splitter | Held::Machine(Machine::Loader | Machine::SteelLoader)
         );
         let parts = turns
             || matches!(
@@ -269,7 +298,9 @@ impl Mine {
         {
             self.stroke = Stroke::Clear(pos);
             self.strip(pos);
-        } else if begins && held == Held::Belt {
+        } else if begins && !self.base.has_window() && self.begin_better(input) {
+            // It is at work on what was there.
+        } else if begins && matches!(held, Held::Belt(_)) {
             self.begin();
         } else if begins && held == Held::Splitter {
             self.split();
@@ -289,6 +320,7 @@ impl Mine {
             Stroke::Lay(path) => self.lay(path),
             Stroke::Duct { from, upright } => self.draw_duct(from, upright),
             Stroke::Floor(last) => self.draw_floor(last),
+            Stroke::Better { last, end } => self.go_on_better(last, end),
             other => self.stroke = other,
         }
         parts || self.stroke != Stroke::None
@@ -358,26 +390,34 @@ impl Mine {
     fn begin(&mut self) {
         let (spot, way) = (self.touched(), self.base.way);
         let has = spot.is_some_and(|pos| self.base.belts.has(pos) || self.bars(pos, way).is_some());
-        let new = !has
-            && spot.is_some_and(|pos| self.is_clear(pos, way))
-            && self.hold.take(self.belt, 1).is_ok();
+        let new =
+            !has && spot.is_some_and(|pos| self.is_clear(pos, way) && self.put_belt(pos, way));
         let Some(pos) = spot.filter(|_| has || new) else {
             self.stroke = Stroke::Spent;
             self.say(Noise::Refuse, self.body.pos, Kind::AIR);
             return;
         };
         if new {
-            self.base.belts.lay(pos, way);
             self.settle(pos);
             self.say(Noise::Place, pos.center(), Kind::AIR);
         }
         self.stroke = Stroke::Lay(vec![Laid {
-            pos,
-            from: None,
-            way,
             new,
-            was: None,
+            ..Laid::on(pos, way)
         }]);
+    }
+
+    /// Lays one of the conveyors in hand. Returns `false` if there is none left.
+    fn put_belt(&mut self, pos: TilePos, way: Way) -> bool {
+        let Held::Belt(grade) = KIT[self.held].1 else {
+            return false;
+        };
+        let some = self.hold.take(self.belts[usize::from(grade)], 1).is_ok();
+        if some {
+            self.base.belts.lay(pos, way);
+            self.base.belts.set_grade(pos, way.upright(), grade);
+        }
+        some
     }
 
     /// The tile that a drag goes to from its last one. The way that is set says
@@ -449,7 +489,7 @@ impl Mine {
     }
 
     /// Goes on with a drag, up to the pointer.
-    fn lay(&mut self, mut path: Vec<Laid>) {
+    pub(crate) fn lay(&mut self, mut path: Vec<Laid>) {
         self.go_back(&mut path);
         for _ in 0..FAST {
             let Some(&last) = path.last() else {
@@ -488,14 +528,21 @@ impl Mine {
                 break;
             }
             let new = next.is_none() && !self.base.belts.has(pos);
+            let old = if new {
+                let laid = self.put_belt(pos, way);
+                laid.then_some(None).ok_or(())
+            } else {
+                self.raise(pos, way.upright())
+            };
+            let Ok(old) = old else {
+                self.stroke = Stroke::Spent;
+                self.say(Noise::Refuse, self.body.pos, Kind::AIR);
+                return;
+            };
             if new {
-                if self.hold.take(self.belt, 1).is_err() {
-                    self.stroke = Stroke::Spent;
-                    self.say(Noise::Refuse, self.body.pos, Kind::AIR);
-                    return;
-                }
-                self.base.belts.lay(pos, way);
                 self.settle(pos);
+            }
+            if new || old.is_some() {
                 self.say(Noise::Place, pos.center(), Kind::AIR);
             }
             path.push(Laid {
@@ -504,6 +551,7 @@ impl Mine {
                 way,
                 new,
                 was: self.set(pos),
+                old: old.map(|grade| (grade, way.upright())),
             });
         }
         self.stroke = Stroke::Lay(path);
@@ -540,10 +588,9 @@ impl Mine {
             last.was = last.was.or(loose.then_some(lane.way));
             self.base.belts.turn(last.pos, way);
         } else if crosses {
-            if self.hold.take(self.belt, 1).is_err() {
+            if !self.put_belt(last.pos, way) {
                 return false;
             }
-            self.base.belts.lay(last.pos, way);
             last.new = true;
         }
         true
@@ -552,6 +599,12 @@ impl Mine {
     /// Takes up what a drag laid on a tile.
     fn undo(&mut self, laid: Laid) {
         if !laid.new {
+            if let Some((grade, upright)) = laid.old
+                && let Some(new) = self.base.belts.set_grade(laid.pos, upright, grade)
+                && self.hold.take(self.belts[usize::from(grade)], 1).is_ok()
+            {
+                self.give(self.belts[usize::from(new)]);
+            }
             if let Some(was) = laid.was
                 && !self.base.belts.turn(laid.pos, was)
             {
@@ -559,22 +612,14 @@ impl Mine {
             }
             return;
         }
-        let lanes = self.base.belts.take_up(laid.pos);
-        let crosses = lanes.len() > 1;
-        for lane in lanes {
-            let mine = laid
-                .from
-                .is_some_and(|way| way.upright() == lane.way.upright());
-            if crosses && !mine {
-                self.base.belts.lay(laid.pos, lane.way);
-                if let Some(ride) = lane.ride
-                    && !self.base.belts.put(laid.pos, ride.item)
-                {
-                    self.give(ride.item);
-                }
-            } else {
-                self.keep(&lane);
-            }
+        let belts = &mut self.base.belts;
+        let crosses = belts.lanes(laid.pos).count() > 1;
+        let from = laid.from.filter(|_| crosses).map(Way::upright);
+        let lanes = belts.lanes(laid.pos).map(|lane| lane.way.upright());
+        let mine = { lanes }.find(|&upright| from.is_none_or(|from| from == upright));
+        let lane = mine.and_then(|upright| belts.take_up_lane(laid.pos, upright));
+        if let Some(lane) = lane {
+            self.keep(&lane);
         }
     }
 
@@ -583,7 +628,7 @@ impl Mine {
         let part = if lane.splits {
             self.splitter
         } else {
-            self.belt
+            self.belts[usize::from(lane.grade).min(SPEEDS.len() - 1)]
         };
         self.give(part);
         if let Some(ride) = lane.ride {
@@ -646,8 +691,8 @@ impl Mine {
             self.say(Noise::Refuse, self.body.pos, Kind::AIR);
             return;
         };
-        if self.base.belts.has(pos) {
-            self.give(self.belt);
+        if let Some(lane) = self.alone(pos) {
+            self.give(self.belts[usize::from(lane.grade)]);
         } else {
             self.base.belts.lay(pos, self.base.way);
         }
@@ -664,13 +709,13 @@ impl Mine {
     pub(crate) fn run_belts(&mut self) {
         let mut belts = std::mem::take(&mut self.base.belts);
         for index in 0..self.base.stations.len() {
-            if self.base.stations[index].machine == Machine::Loader {
+            if self.base.stations[index].machine.is_loader() {
                 self.run_loader(index, &mut belts);
             }
         }
         self.run_hatches(&mut belts);
         let (items, stations) = (&self.items, &mut self.base.stations);
-        belts.step(&[SPEED], |pos, _, &item| {
+        belts.step(&SPEEDS, |pos, _, &item| {
             let to = behind(stations, pos).ok().flatten();
             to.is_some_and(|i| stations[i].feed(items, item, u64::MAX))
         });
@@ -681,11 +726,11 @@ impl Mine {
     fn run_loader(&mut self, index: usize, belts: &mut Belts<ItemId>) {
         let station = &self.base.stations[index];
         let ([from, to], way) = (station.ends(), station.way);
-        let (grips, done) = (station.grips(), station.done);
+        let (grips, done, pace) = (station.grips(), station.done, station.pace());
         let (done, grips) = match grips {
-            None if done > 0 => (done - 1, None),
+            None if done > 0 => (done.saturating_sub(pace), None),
             None => (done, self.grab(index, from, to, belts)),
-            Some(item) if done < SWING => (done + 1, Some(item)),
+            Some(item) if done < SWING => (done + pace, Some(item)),
             Some(item) => {
                 let stations = &mut self.base.stations;
                 let gone = match behind(stations, to) {

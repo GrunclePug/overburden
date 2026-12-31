@@ -296,6 +296,7 @@ impl Works {
                 | Machine::BlastFurnace
                 | Machine::Winch
                 | Machine::Loader
+                | Machine::SteelLoader
                 | Machine::Hatch => {}
             }
             let mine = [Machine::Lab, Machine::Rig, Machine::Post];
@@ -399,6 +400,7 @@ impl Works {
                 | Machine::BlastFurnace
                 | Machine::Winch
                 | Machine::Loader
+                | Machine::SteelLoader
                 | Machine::Hatch => {}
             }
         }
@@ -971,6 +973,7 @@ impl Works {
             | Machine::BlastFurnace
             | Machine::Winch
             | Machine::Loader
+            | Machine::SteelLoader
             | Machine::Hatch => {}
         }
     }

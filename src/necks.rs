@@ -67,7 +67,10 @@ fn meets(game: &Mine, index: usize, pos: TilePos, way: Way, gap: u8) -> Option<M
     let mut there = base.stations.iter().filter(|station| station.at == pos);
     let joins = |small: &Station| match small.machine {
         Machine::Hatch if small.host == Some(index) => Some(Meets::Duct),
-        Machine::Loader if gap > REACH && small.way.upright() == way.upright() => Some(Meets::Open),
+        machine if machine.is_loader() => {
+            let reaches = gap > REACH && small.way.upright() == way.upright();
+            reaches.then_some(Meets::Open)
+        }
         _ => None,
     };
     let mut lanes = base.belts.lanes(pos);
@@ -87,12 +90,12 @@ fn would_meet(game: &Mine, index: usize, way: Way, gap: u8) -> Option<(TilePos, 
             let joins = game.would_join(spot.0) == Some(index);
             (spot, joins.then_some(Meets::Duct))
         }
-        Held::Machine(machine @ Machine::Loader) => {
+        Held::Machine(machine @ (Machine::Loader | Machine::SteelLoader)) => {
             let reaches = gap > REACH && base.way.upright() == way.upright();
             (game.site(machine), reaches.then_some(Meets::Open))
         }
         Held::Duct => (game.duct_spot()?, (index == 0).then_some(Meets::Duct)),
-        Held::Belt => {
+        Held::Belt(_) => {
             let ends = base.way == way.back();
             (game.belt_spot()?, ends.then_some(Meets::Open))
         }

@@ -6,7 +6,7 @@ A side-on mining game in pixel art, where a robot digs down through ever harder 
 
 ## Overview
 
-Overburden is a 2D mining game for Linux in the spirit of Terraria. A robot lands on a planet in a drop pod with a pickaxe, sells what it digs up, and builds furnaces and better tools to get deeper. It is early: there are worlds of dirt, stone, deepstone and granite, three tools, furnaces, elevators, conveyors and a research station with 17 things to find out. The game is a single binary with its art and data built in. It runs on [Oxel](https://github.com/GrunclePug/oxel), which draws the tiles and light and replays recorded games.
+Overburden is a 2D mining game for Linux in the spirit of Terraria. A robot lands on a planet in a drop pod with a pickaxe, sells what it digs up, and builds furnaces and better tools to get deeper. It is early: there are worlds of dirt, stone, deepstone and granite, three tools, furnaces, elevators, conveyors and a research station with 18 things to find out. The game is a single binary with its art and data built in. It runs on [Oxel](https://github.com/GrunclePug/oxel), which draws the tiles and light and replays recorded games.
 
 ## Features
 
@@ -24,6 +24,7 @@ Overburden is a 2D mining game for Linux in the spirit of Terraria. A robot land
 * **Platforms**: Lay thin stone floors to walk on. Jump up through them, or tap down to drop to the next one. Conveyors, ducts, loaders, hatches and elevators go right through, and machines can stand on them.
 * **Conveyors**: Set which way it runs, draw a line from either end, and it carries things up, down and sideways without any power. Draw straight over another line to cross it, or across a loader to pass below it, and nothing mixes. Whatever it ends at takes what it can use. To get things out of a machine again, put a hatch or a loader on it.
 * **Loaders and splitters**: Loaders lift things between conveyors, machines and storage, so one line of coal can feed a row of furnaces. A splitter shares a conveyor out over several, or joins several into one.
+* **Steel conveyors and loaders**: Twice as fast as the first ones. Draw them over an old line, or hold Shift to see how many the whole line takes and replace it with a click. It runs on just as it did, and you get the old ones back.
 * **Hatches**: One part to get conveyors in and out of anything: the pod, furnaces and auto drills. Conveyors that end at a hatch go in, and each one that leads away or begins beside it is filled, and so are splitters beside it. Machines let out all that they made, and storage the things you line up, in that order. One loop past a row of furnaces and back feeds them all from storage.
 * **Ducts**: Later on, ducts take storage along to hatches anywhere, even down beside the elevator. They run behind everything else, need no power, and only work as long as they are joined to the pod.
 * **Sorting**: Each side of a splitter can go first, take turns, only take what is left over or be shut, and can take nothing but the things you pick. One switch keeps those off the other sides. Everything is shared evenly kind by kind, however mixed the line is, and lights on the splitter show how it is set.
@@ -88,6 +89,7 @@ An installed game starts with `overburden`.
 | Left button | Dig, or place what is in hand. Hold it to draw a line of blocks, platforms, conveyors or ducts |
 | Left button with the wrench | Take up what shines red. Hold it to take more of the same kind |
 | Shift with the wrench | Take the whole line: conveyors up to the next splitter, a duct up to its next branch, a row of platforms, or all the loaders along a conveyor |
+| Shift with a steel conveyor or loader | Replace the whole line, or all the loaders along a conveyor |
 | Left button with an empty hand | Open the loader, splitter or hatch under the pointer |
 | Left button on the hold or the toolbar | Take that in hand |
 | Left button in storage | Take 10 of something, or one machine. Hold it to take more and more. Shift takes up to 100, and Ctrl all of it |

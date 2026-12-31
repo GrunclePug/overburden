@@ -177,7 +177,7 @@ impl Mine {
             let empty = (self.grid.get(pos)).is_some_and(|cell| cell.front == Kind::AIR);
             let empty = empty || machine.is_small() && self.has_platform(pos);
             let clear = !self.base.belts.has(pos)
-                || machine == Machine::Loader && self.fits_over(pos, self.base.way);
+                || machine.is_loader() && self.fits_over(pos, self.base.way);
             empty && clear && !self.base.stations.iter().any(|s| s.covers(pos))
         };
         (0..w).all(|x| (0..h).all(|y| free(at.offset(x, y))))
@@ -210,7 +210,7 @@ impl Mine {
             Machine::Winch => Station::winch(at, &self.lengths),
             _ => Station::new(machine, at, &self.items, &self.recipes),
         };
-        if machine == Machine::Loader {
+        if machine.is_loader() {
             station.way = self.base.way;
         }
         let middle = station.middle();
@@ -264,7 +264,7 @@ impl Mine {
                 let machine = self.base.opened().map(|s| s.machine);
                 let pod = machine == Some(Machine::Pod);
                 let lab = machine == Some(Machine::Lab);
-                let loader = machine == Some(Machine::Loader);
+                let loader = machine.is_some_and(Machine::is_loader);
                 let hatch = machine == Some(Machine::Hatch);
                 let turn = Page::ALL[(desk.page as usize + 1) % Page::ALL.len()];
                 let more = pod && desk.page == Page::Build && self.goes_on(desk.plan);
@@ -434,19 +434,19 @@ impl Mine {
                 (moved > 0).then_some(Noise::Move)
             }
             Order::Twist => {
-                let loader = machine == Machine::Loader;
+                let loader = machine.is_loader();
                 if loader {
                     station.way = station.way.turned();
                 }
                 loader.then_some(Noise::Move)
             }
             Order::Lock(item) => self.lock(desk.station, item).then_some(Noise::Move),
-            Order::Name(item) if machine == Machine::Loader && items.get(item).is_some() => {
+            Order::Name(item) if machine.is_loader() && items.get(item).is_some() => {
                 let mut filter = station.filter();
                 flip(&mut filter, items, item);
                 station.set_filter(filter).then_some(Noise::Move)
             }
-            Order::Group(group) if machine == Machine::Loader => {
+            Order::Group(group) if machine.is_loader() => {
                 let mut filter = station.filter();
                 flip_group(&mut filter, items, group);
                 station.set_filter(filter).then_some(Noise::Move)
@@ -632,7 +632,7 @@ impl Mine {
             Held::Tool | Held::Wrench | Held::Torch | Held::Nothing => None,
             Held::Charge => Some(self.charge),
             Held::Machine(machine) => self.kit(machine),
-            Held::Belt => Some(self.belt),
+            Held::Belt(grade) => self.belts.get(usize::from(grade)).copied(),
             Held::Splitter => Some(self.splitter),
             Held::Duct => Some(self.duct),
             Held::Platform => Some(self.platform.0),

@@ -23,5 +23,6 @@ pub mod rig;
 pub mod setup;
 pub mod stores;
 pub mod trouble;
+mod upgrade;
 pub mod world;
 pub mod wrench;

@@ -62,6 +62,8 @@ pub enum Machine {
     /// It moves things from the tile behind it to the one before it. See
     /// [`crate::belts`].
     Loader,
+    /// The same, but twice as fast.
+    SteelLoader,
     /// It lets things in and out of storage. See [`crate::hatch`].
     Hatch,
 }
@@ -69,7 +71,12 @@ pub enum Machine {
 impl Machine {
     /// Whether it takes a single tile anywhere, and the player clicks on it.
     pub fn is_small(self) -> bool {
-        matches!(self, Self::Loader | Self::Hatch)
+        self.is_loader() || self == Self::Hatch
+    }
+
+    /// Whether it is a loader of any kind.
+    pub fn is_loader(self) -> bool {
+        matches!(self, Self::Loader | Self::SteelLoader)
     }
 
     /// Whether it is a furnace of any kind.
@@ -96,6 +103,7 @@ impl Machine {
             Self::Rig => "Auto drill",
             Self::Post => "Charging post",
             Self::Loader => "Loader",
+            Self::SteelLoader => "Steel loader",
             Self::Hatch => "Hatch",
         }
     }
@@ -110,7 +118,7 @@ impl Machine {
             Self::Lab => [5, 4],
             Self::Rig => [3, 4],
             Self::Post => [2, 3],
-            Self::Loader | Self::Hatch => [1, 1],
+            Self::Loader | Self::SteelLoader | Self::Hatch => [1, 1],
         }
     }
 }
@@ -185,7 +193,9 @@ impl Station {
             }
             Machine::Rig | Machine::Post => bins(machine, items),
             Machine::Lab | Machine::Hatch => Container::fixed(Vec::new()),
-            Machine::Loader => Container::fixed(vec![Slot::new(Rule::Any, Some(1))]),
+            Machine::Loader | Machine::SteelLoader => {
+                Container::fixed(vec![Slot::new(Rule::Any, Some(1))])
+            }
         };
         Self::holding(machine, at, store)
     }
@@ -305,9 +315,12 @@ impl Station {
                 self.heat > 0 && self.done > 0
             }
             Machine::Post => self.done > 0,
-            Machine::Pod | Machine::Winch | Machine::Lab | Machine::Loader | Machine::Hatch => {
-                false
-            }
+            Machine::Pod
+            | Machine::Winch
+            | Machine::Lab
+            | Machine::Loader
+            | Machine::SteelLoader
+            | Machine::Hatch => false,
         }
     }
 }

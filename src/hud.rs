@@ -418,9 +418,11 @@ impl Board {
         self.known.precise |= game.base.precise || self.aimed >= CROSSED;
         self.known.stacked |= self.stacked >= WALL;
         self.known.floored |= self.floored >= LINE as u32;
-        self.known.wrenched |= game.marks.len() > 1;
+        let wrench = KIT[game.held].1 == Held::Wrench;
+        self.known.wrenched |= wrench && game.marks.len() > 1;
+        self.known.bettered |= !wrench && game.marks.len() > 1;
         self.known.split |= belts.iter().any(|(_, lane)| lane.splits);
-        let loader = |station: &Station| station.machine == Machine::Loader;
+        let loader = |station: &Station| station.machine.is_loader();
         self.known.loaded |= game.base.stations.iter().any(loader);
         let hatched = |station: &Station| station.host.is_some();
         self.known.hatched |= game.base.stations.iter().any(hatched);
@@ -724,7 +726,7 @@ impl Board {
             return;
         };
         let name = match fixture {
-            Fixture::Loader(_) => Machine::Loader.label(),
+            Fixture::Loader(index) => game.base.stations[index].machine.label(),
             Fixture::Hatch(index) => spout::title(game, &game.base.stations[index]),
             Fixture::Splitter(_) => "Splitter",
         };
@@ -759,15 +761,31 @@ impl Board {
         })
     }
 
-    /// What a click with the wrench would take.
-    fn marked(&self, game: &Mine) -> Option<String> {
-        let kit = game.kit_of(*game.marks.first()?);
-        let (name, _) = KIT.iter().find(|(_, held)| *held == kit)?;
-        let name = name.to_lowercase();
-        Some(match game.marks.len() {
+    /// What a click with the wrench would take, or how many better ones it takes to
+    /// replace what they would, and whether there are enough.
+    fn marked(&self, game: &Mine) -> Option<(String, bool)> {
+        let kits = game.marks.iter().map(|&part| game.kit_of(part));
+        // If there are better ones among them, the plain name does for all.
+        let kit = kits.filter_map(|kit| KIT.iter().position(|(_, held)| *held == kit));
+        let name = KIT[kit.min()?].0.to_lowercase();
+        let need = game.marks.len() as u64;
+        let number = |count| self.goods.number(count);
+        if KIT[game.held].1 != Held::Wrench {
+            let have = game.stock(game.held)?;
+            let text = match need {
+                1 => format!("Upgrade {name}"),
+                many => format!("Upgrade {name} {}/{}", number(have), number(many)),
+            };
+            return Some(match need.checked_sub(have) {
+                None | Some(0) => (text, true),
+                Some(more) => (format!("{text}. Build {} more.", number(more)), false),
+            });
+        }
+        let text = match need {
             1 => format!("Remove {name}"),
-            many => format!("Remove {name} ×{}", self.goods.number(many as u64)),
-        })
+            many => format!("Remove {name} ×{}", number(many)),
+        };
+        Some((text, true))
     }
 
     /// The keys that drive the car, beside it. The one for a way that it can't
@@ -1074,7 +1092,8 @@ impl Board {
         if !self.windows.is_open() {
             touch.claims.push([x, y, wide, 44]);
         }
-        let passed = self.passed(game).or_else(|| self.marked(game));
+        let passed = self.passed(game).map(|text| (text, true));
+        let passed = passed.or_else(|| self.marked(game));
         let calm = passed.is_none() && self.full == 0 && !game.low && !self.windows.is_open();
         let mut at = (x + 9) as f32;
         for (i, place) in self.places.iter().enumerate() {
@@ -1117,7 +1136,7 @@ impl Board {
                 let name = match KIT[i] {
                     _ if self.precise == (true, true) => "Precise digging".to_owned(),
                     _ if self.precise == (false, true) => "Smart digging".to_owned(),
-                    (name, Held::Charge | Held::Belt | Held::Platform) => {
+                    (name, Held::Charge | Held::Belt(_) | Held::Platform) => {
                         format!("{name} ×{}", self.goods.number(place.stock))
                     }
                     (_, Held::Block) => {
@@ -1153,10 +1172,11 @@ impl Board {
             // The name of what it just took is in the way of a tip.
             let empty = game.held == EMPTY;
             let named = self.held.1 < NAMED && !empty || passed.is_some();
-            let wrench = self.step.0 == Some(Step::Wrench);
+            let wrench = matches!(self.step.0, Some(Step::Wrench | Step::Better));
             let tips = self.goods.options.tips && (!named || wrench);
-            if let Some(text) = &passed {
-                panel.tag(x + wide / 2, y - 19, text);
+            if let Some((text, enough)) = &passed {
+                let color = if *enough { CREAM } else { GOLD };
+                panel.tag_in(x + wide / 2, y - 19, text, color);
                 said.push(around(panel, x + wide / 2, text, y - 19));
             }
             let (text, color) = match trouble(game) {
@@ -1204,6 +1224,7 @@ impl Board {
                 Step::Node(_)
                     | Step::Blast
                     | Step::Wrench
+                    | Step::Better
                     | Step::Lay
                     | Step::Floor
                     | Step::Dry

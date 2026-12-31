@@ -88,7 +88,7 @@ fn a_click_on_the_hold_takes_in_hand_what_can_be_put_down() {
     }
     for (name, held) in [
         ("stone", Held::Block),
-        ("belt", Held::Belt),
+        ("belt", Held::Belt(0)),
         ("furnace", Held::Machine(Machine::Furnace)),
         ("brick", Held::Block),
     ] {
