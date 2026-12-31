@@ -43,9 +43,9 @@
         (name: "hammer", label: "Hammer drive", branch: Machines, at: 6, after: ["rig"], coins: 2000,
             about: "Auto drills dig twice as fast.",
             takes: [("iron_bar", 15)], gives: Rigs(power: 1.1, tier: 1)),
-        (name: "steel", label: "Steel", branch: Processing, at: 9, after: ["clean"], coins: 4000,
-            about: "Furnaces turn two iron bars into one of steel.",
-            takes: [("iron_bar", 20), ("coal", 60)], gives: Recipe("steel")),
+        (name: "steel", label: "Blast furnace", branch: Processing, at: 9, after: ["clean"], coins: 4000,
+            about: "The pod can build a furnace that makes steel from iron bars and coal.",
+            takes: [("iron_bar", 20), ("coal", 60)], gives: Plan("blast_furnace")),
     ]),
     (sample: ("deepstone", 90), topics: [
         (name: "ducts", label: "Ducts", branch: Machines, at: 5, after: ["hammer"], coins: 12000,

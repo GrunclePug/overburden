@@ -1,6 +1,6 @@
 //! What the research station finds out, and what comes of it.
 
-use overburden::base::{LANDING, Machine, Order, Page, Station};
+use overburden::base::{CARBON, FUEL, IN, LANDING, Machine, OUT, Order, Page, Station};
 use overburden::blast::{Charge, FUSE};
 use overburden::game::{Act, KIT, Mine, Noise};
 use overburden::items::Product;
@@ -9,7 +9,7 @@ use overburden::research::{Branch, Gift, Standing, Topic};
 use overburden::rig::{Bore, STASH, TANK};
 use oxel_core::{Command, InputScript, SimRunner};
 use oxel_inventory::ItemId;
-use oxel_inventory::container::Stack;
+use oxel_inventory::container::{Container, Rule, Stack};
 use oxel_tiles::glam::DVec2;
 use oxel_tiles::{Aim, Body, Kind, TilePos, Way};
 
@@ -308,7 +308,7 @@ fn a_world_from_before_the_research_loads() {
         ("(\"charges\", []),", ""),
         ("(\"studied\", []),", ""),
         (
-            ", \"steel\", \"lens\", \"charge\", \"stone_platform\", \"belt\", \"loader\", \"splitter\", \"hatch\", \"duct\", \"furnace\", \"winch\", \"lab\", \"rig\", \"post\"",
+            ", \"steel\", \"lens\", \"charge\", \"stone_platform\", \"belt\", \"loader\", \"splitter\", \"hatch\", \"duct\", \"furnace\", \"blast_furnace\", \"winch\", \"lab\", \"rig\", \"post\"",
             ", \"furnace\", \"winch\"",
         ),
     ] {
@@ -331,13 +331,15 @@ fn the_pod_builds_secret_plans_only_once_they_are_known() {
         plans
             .filter_map(|plan| Some((plan, game.secret(plan)?)))
             .filter(|&(_, topic)| matches!(game.topics[topic].gives, Gift::Plan(_)))
+            // Those of steel wait for the furnace that makes it.
+            .filter(|&(plan, _)| !matches!(game.plans[plan].makes, Product::Head(..)))
             .collect()
     };
     let mut all = secrets(&runner.game);
     assert_eq!(
         all.len(),
-        5,
-        "charges, posts, auto drills, ducts and the laser"
+        6,
+        "charges, posts, auto drills, blast furnaces, ducts and the laser"
     );
     // One topic comes after the other.
     all.sort_by_key(|&(_, topic)| runner.game.topics[topic].row);
@@ -375,7 +377,7 @@ fn a_better_furnace_makes_more_and_sooner() {
     know(&mut runner, "steel");
     press(&mut runner, "Use");
     assert_eq!(press(&mut runner, "Use"), [Noise::Move]);
-    assert_eq!(count(&runner, "iron_bar"), 5, "steel is made on purpose");
+    assert_eq!(count(&runner, "iron_bar"), 5, "it makes no steel");
     // Four pieces in the time of two, twice over.
     let noises = play(&mut runner, 722, "[]");
     assert_eq!(noises, [Noise::Made, Noise::Made]);
@@ -384,29 +386,62 @@ fn a_better_furnace_makes_more_and_sooner() {
         (count(&runner, "copper_bar"), count(&runner, "copper")),
         (6, 0)
     );
-    let bars = item(&runner, "iron_bar");
-    assert_eq!(ask(&mut runner, Order::Put(bars)), [Noise::Move]);
-    let noises = play(&mut runner, 980, "[]");
-    assert_eq!(noises, [Noise::Made, Noise::Made]);
-    press(&mut runner, "Other");
-    assert_eq!(count(&runner, "steel"), 2);
 }
 
 #[test]
-fn iron_comes_out_as_bars_even_where_bars_go_in() {
-    let mut runner = at_a(Machine::Furnace, 0);
-    give(&mut runner, "coal", 20);
+fn a_blast_furnace_makes_steel_from_bars_and_coal() {
+    let mut runner = at_a(Machine::BlastFurnace, 0);
     know(&mut runner, "steel");
-    // As much as one batch takes, so that the slot it came from is empty.
-    give(&mut runner, "iron", 4);
+    give(&mut runner, "coal", 11);
+    give(&mut runner, "iron_bar", 12);
     press(&mut runner, "Use");
+    assert_eq!(press(&mut runner, "Use"), [Noise::Move]);
+    let there = |runner: &Runner, slot: usize| {
+        let stack = runner.game.base.stations[1].store.get(slot);
+        stack.map_or(0, |stack| stack.count)
+    };
+    play(&mut runner, 30, "[]");
+    // One burns already.
+    assert_eq!([FUEL, CARBON].map(|slot| there(&runner, slot)), [5, 5]);
+    // A piece burns for as long as steel takes, which takes another.
+    let noises = play(&mut runner, 5 * 1200, "[]");
+    assert_eq!(noises, [Noise::Made; 5]);
+    assert_eq!(there(&runner, OUT), 5);
+    let left = there(&runner, FUEL) + there(&runner, CARBON);
+    assert_eq!(left, 1, "that isn't enough for another");
+    let noises = play(&mut runner, 1300, "[]");
+    assert_eq!(noises, [Noise::Alarm], "it says so");
+    assert_eq!((there(&runner, IN), there(&runner, OUT)), (2, 5));
+    give(&mut runner, "coal", 1);
     press(&mut runner, "Use");
-    play(&mut runner, 1200, "[]");
+    assert_eq!(play(&mut runner, 1210, "[]"), [Noise::Made]);
     press(&mut runner, "Other");
-    assert_eq!(
-        (count(&runner, "iron_bar"), count(&runner, "steel")),
-        (3, 0)
-    );
+    assert_eq!(count(&runner, "steel"), 6);
+    assert!((IN..=CARBON).all(|slot| there(&runner, slot) == 0));
+}
+
+#[test]
+fn a_furnace_that_made_steel_gives_its_bars_back() {
+    let mut runner = at_a(Machine::Furnace, 0);
+    let bars = item(&runner, "iron_bar");
+    know(&mut runner, "steel");
+    // As it was before there were blast furnaces.
+    let furnace = &mut runner.game.base.stations[1];
+    let mut slots = furnace.store.slots().to_vec();
+    slots[IN].stack = Some(Stack::new(bars, 7));
+    slots[IN].filter = Some(Rule::Only(vec![bars]));
+    furnace.store = Container::fixed(slots);
+    furnace
+        .melt
+        .put(&runner.game.items, Stack::new(bars, 1))
+        .unwrap();
+    let new = Runner::load(&runner.save().unwrap()).unwrap();
+    let [pod, furnace] = &new.game.base.stations[..] else {
+        panic!("a pod and a furnace");
+    };
+    assert_eq!(pod.store.count(bars), 8);
+    assert!(furnace.store.is_empty() && furnace.melt.is_empty());
+    assert_eq!(furnace.store.slots()[IN].filter, None);
 }
 
 /// Puts the robot on top of a node of an ore, in a cave of its own.

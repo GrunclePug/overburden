@@ -293,6 +293,7 @@ impl Works {
                 Machine::Post => look.charge(game, station, near.then_some(beat), smoke),
                 Machine::Pod
                 | Machine::Furnace
+                | Machine::BlastFurnace
                 | Machine::Winch
                 | Machine::Loader
                 | Machine::Hatch => {}
@@ -395,6 +396,7 @@ impl Works {
                 Machine::Post => self.post(game, station, look, alpha, frame),
                 Machine::Pod
                 | Machine::Furnace
+                | Machine::BlastFurnace
                 | Machine::Winch
                 | Machine::Loader
                 | Machine::Hatch => {}
@@ -964,8 +966,12 @@ impl Works {
                 frame.sprite(self.wheel[0], part(&station, 7.0, 15.0) - up, how);
             }
             Machine::Post => frame.sprite(self.post, mid, how),
-            Machine::Pod | Machine::Furnace | Machine::Winch | Machine::Loader | Machine::Hatch => {
-            }
+            Machine::Pod
+            | Machine::Furnace
+            | Machine::BlastFurnace
+            | Machine::Winch
+            | Machine::Loader
+            | Machine::Hatch => {}
         }
     }
 

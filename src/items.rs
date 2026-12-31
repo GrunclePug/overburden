@@ -161,7 +161,11 @@ pub(crate) fn item(items: &Items, name: &str) -> anyhow::Result<ItemId> {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RecipeDef {
+    #[serde(default = "furnace")]
+    at: Machine,
     takes: (String, u64),
+    #[serde(default)]
+    with: Option<(String, u64)>,
     makes: (String, u64),
     seconds: f64,
     #[serde(default)]
@@ -222,11 +226,15 @@ pub fn lengths(items: &Items) -> anyhow::Result<Vec<Length>> {
     Ok(lengths)
 }
 
-/// Something a furnace makes.
+/// Something a furnace or a blast furnace makes.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Recipe {
+    /// The machine that makes it.
+    pub at: Machine,
     /// What it is made of, and how many go into one batch.
     pub takes: (ItemId, u64),
+    /// What a blast furnace adds to a batch out of its slot for that.
+    pub with: Option<(ItemId, u64)>,
     /// What comes out of one batch.
     pub makes: (ItemId, u64),
     /// How many ticks a batch takes.
@@ -243,7 +251,7 @@ impl Recipe {
     }
 }
 
-/// What a furnace makes, lowest tier first.
+/// What furnaces make, lowest tier first.
 ///
 /// # Errors
 ///
@@ -258,7 +266,9 @@ pub fn recipes(items: &Items) -> anyhow::Result<Vec<Recipe>> {
     let recipe = |def: RecipeDef| {
         ensure!((0.1..3600.0).contains(&def.seconds), "{} s", def.seconds);
         Ok(Recipe {
+            at: def.at,
             takes: count(def.takes)?,
+            with: def.with.map(count).transpose()?,
             makes: count(def.makes)?,
             ticks: (def.seconds * 60.0) as u32,
             by_hand: def.by_hand,
@@ -281,6 +291,10 @@ struct PlanDef {
 
 fn one() -> u64 {
     1
+}
+
+fn furnace() -> Machine {
+    Machine::Furnace
 }
 
 #[derive(Debug, Deserialize)]

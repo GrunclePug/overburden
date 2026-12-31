@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use oxel_core::Command;
 use oxel_inventory::ItemId;
-use oxel_inventory::container::{Container, Rule, Slot};
+use oxel_inventory::container::{Container, Rule, Slot, Stack};
 use oxel_tiles::glam::DVec2;
 use oxel_tiles::{Belts, Net, Rank, TilePos, Way};
 use serde::{Deserialize, Serialize};
@@ -20,6 +20,10 @@ use crate::setup::{Copied, Sides, Sorter};
 const ORE: u64 = 100;
 const COAL: u64 = 50;
 const MADE: u64 = 100;
+/// How many bars a blast furnace takes, and how much coal for its fire and for the steel
+/// each. That is what they come to, and leaves some bars to build with.
+const BARS: u64 = 40;
+const SHARE: u64 = 20;
 /// How many ticks a piece of coal burns.
 pub const BURN: u32 = 8 * 60;
 /// How many ticks the pod takes to come down and open.
@@ -35,6 +39,8 @@ pub const IN: usize = 0;
 pub const FUEL: usize = 1;
 /// Where what it made waits.
 pub const OUT: usize = 2;
+/// Where a blast furnace has the coal that goes into the steel.
+pub const CARBON: usize = 3;
 
 /// A kind of station.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -43,6 +49,8 @@ pub enum Machine {
     Pod,
     /// It burns coal to make bars.
     Furnace,
+    /// It burns coal to make steel, which takes some of it too.
+    BlastFurnace,
     /// It carries the robot up and down a shaft. See [`crate::lift`].
     Winch,
     /// It finds things out. See [`crate::research`].
@@ -64,11 +72,25 @@ impl Machine {
         matches!(self, Self::Loader | Self::Hatch)
     }
 
+    /// Whether it is a furnace of any kind.
+    pub fn smelts(self) -> bool {
+        matches!(self, Self::Furnace | Self::BlastFurnace)
+    }
+
+    /// How many ticks a piece of coal burns in it.
+    pub fn burn(self) -> u32 {
+        match self {
+            Self::BlastFurnace => 1200,
+            _ => BURN,
+        }
+    }
+
     /// Its name, for the player.
     pub fn label(self) -> &'static str {
         match self {
             Self::Pod => "Drop pod",
             Self::Furnace => "Furnace",
+            Self::BlastFurnace => "Blast furnace",
             Self::Winch => "Winch",
             Self::Lab => "Research station",
             Self::Rig => "Auto drill",
@@ -83,6 +105,7 @@ impl Machine {
         match self {
             Self::Pod => [6, 7],
             Self::Furnace => [3, 3],
+            Self::BlastFurnace => [4, 6],
             Self::Winch => [4, 5],
             Self::Lab => [5, 4],
             Self::Rig => [3, 4],
@@ -99,7 +122,8 @@ pub struct Station {
     pub machine: Machine,
     /// Its top left tile.
     pub at: TilePos,
-    /// What is in it. A furnace has the slots [`IN`], [`FUEL`] and [`OUT`], and
+    /// What is in it. A furnace has the slots [`IN`], [`FUEL`] and [`OUT`], a blast
+    /// furnace [`CARBON`] as well, and
     /// a winch one for everything that its next length takes. An auto drill and
     /// a charging post keep coal in [`crate::rig::TANK`], and the drill what it
     /// brings up in [`crate::rig::STASH`]. A loader has one thing in its arm.
@@ -143,14 +167,21 @@ impl Station {
         let store = match machine {
             // There is room for all that machines will ever bring.
             Machine::Pod | Machine::Winch => Container::loose(None),
-            Machine::Furnace => {
-                let ores = recipes.iter().map(|recipe| recipe.takes.0).collect();
-                let coal = items.find("coal").into_iter().collect();
-                Container::fixed(vec![
-                    Slot::new(Rule::Only(ores), Some(ORE)),
-                    Slot::new(Rule::Only(coal), Some(COAL)),
+            Machine::Furnace | Machine::BlastFurnace => {
+                let own = recipes.iter().filter(|recipe| recipe.at == machine);
+                let ores = own.map(|recipe| recipe.takes.0).collect();
+                let coal: Vec<ItemId> = items.find("coal").into_iter().collect();
+                let blast = machine == Machine::BlastFurnace;
+                let (most, fuel) = if blast { (BARS, SHARE) } else { (ORE, COAL) };
+                let mut slots = vec![
+                    Slot::new(Rule::Only(ores), Some(most)),
+                    Slot::new(Rule::Only(coal.clone()), Some(fuel)),
                     Slot::new(Rule::Output, Some(MADE)),
-                ])
+                ];
+                if blast {
+                    slots.push(Slot::new(Rule::Only(coal), Some(SHARE)));
+                }
+                Container::fixed(slots)
             }
             Machine::Rig | Machine::Post => bins(machine, items),
             Machine::Lab | Machine::Hatch => Container::fixed(Vec::new()),
@@ -176,8 +207,9 @@ impl Station {
         }
     }
 
-    /// Makes a furnace take what `recipes` do, with everything left in it.
-    pub(crate) fn refit_slots(&mut self, items: &Items, recipes: &[Recipe]) {
+    /// Makes a furnace take what `recipes` do, with everything left in it. Returns what
+    /// it doesn't work on any more, as after an update.
+    pub(crate) fn refit_slots(&mut self, items: &Items, recipes: &[Recipe]) -> Vec<Stack> {
         let new = Self::new(self.machine, self.at, items, recipes).store;
         let slots = new.slots().iter().zip(self.store.slots());
         let slots = slots.map(|(new, old)| Slot {
@@ -185,7 +217,46 @@ impl Station {
             filter: old.filter.clone(),
             ..new.clone()
         });
-        self.store = Container::fixed(slots.collect());
+        let mut slots: Vec<Slot> = slots.collect();
+        let rule = slots[IN].rule.clone();
+        let goes = |item: ItemId| rule.takes(item);
+        let other = slots[IN].stack.take_if(|stack| !goes(stack.item));
+        let ids = || items.iter().map(|(id, _)| id);
+        let some = |filter: &Rule| ids().any(|id| goes(id) && items.takes(filter, id));
+        slots[IN].filter.take_if(|filter| !some(filter));
+        self.store = Container::fixed(slots);
+        let melted: Vec<Stack> = self.melt.stacks().copied().collect();
+        let melted = melted.into_iter().filter(|stack| !goes(stack.item));
+        let mut over: Vec<Stack> = other.into_iter().collect();
+        for stack in melted {
+            if self.melt.take(stack.item, stack.count).is_ok() {
+                over.push(stack);
+            }
+        }
+        over
+    }
+
+    /// Splits the coal of a blast furnace evenly between its fire and the steel, a piece
+    /// at a time. What burns already counts for the fire.
+    pub(crate) fn share_coal(&mut self, items: &Items) {
+        if self.machine != Machine::BlastFurnace {
+            return;
+        }
+        let there = |slot| self.store.get(slot).map_or(0, |stack: &Stack| stack.count);
+        let (fuel, carbon) = (there(FUEL), there(CARBON));
+        let fire = fuel + u64::from(self.heat > 0);
+        if fuel > 0 && fire > carbon + 1 {
+            self.store.shift(items, FUEL, CARBON, 1);
+        } else if carbon > fire + 1 {
+            self.store.shift(items, CARBON, FUEL, 1);
+        }
+    }
+
+    /// Whether a furnace has too little coal to go on with a recipe.
+    pub fn lacks_coal(&self, recipe: &Recipe) -> bool {
+        let carbon = self.store.get(CARBON).map_or(0, |stack| stack.count);
+        let cold = self.heat == 0 && self.store.get(FUEL).is_none();
+        cold || recipe.with.is_some_and(|(_, count)| carbon < count)
     }
 
     /// Its middle, in tiles.
@@ -223,14 +294,16 @@ impl Station {
     /// What a furnace makes of what is in it now.
     pub fn recipe<'a>(&self, recipes: &'a [Recipe]) -> Option<&'a Recipe> {
         let ore = self.store.get(IN)?.item;
-        recipes.iter().find(|recipe| recipe.takes.0 == ore)
+        let mut own = recipes.iter().filter(|recipe| recipe.at == self.machine);
+        own.find(|recipe| recipe.takes.0 == ore)
     }
 
     /// Whether a furnace, an auto drill or a charging post is at work.
     pub fn works(&self) -> bool {
         match self.machine {
-            Machine::Furnace => self.heat > 0 && self.done > 0,
-            Machine::Rig => self.heat > 0 && self.done > 0,
+            Machine::Furnace | Machine::BlastFurnace | Machine::Rig => {
+                self.heat > 0 && self.done > 0
+            }
             Machine::Post => self.done > 0,
             Machine::Pod | Machine::Winch | Machine::Lab | Machine::Loader | Machine::Hatch => {
                 false

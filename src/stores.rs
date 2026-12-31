@@ -183,7 +183,7 @@ impl Mine {
     pub fn filling(&self, station: usize) -> Vec<Load> {
         let machine = self.base.stations.get(station).map(|s| s.machine);
         let items = match machine {
-            Some(Machine::Furnace) => {
+            Some(machine) if machine.smelts() => {
                 let coal = self.items.find("coal");
                 self.fuse(station).into_iter().chain(coal).collect()
             }
@@ -237,7 +237,7 @@ impl Mine {
             return false;
         };
         let furnace = station.checked_sub(1).and_then(|i| others.get_mut(i));
-        let furnace = furnace.filter(|station| station.machine == Machine::Furnace);
+        let furnace = furnace.filter(|station| station.machine.smelts());
         let Some(furnace) = furnace else {
             return false;
         };

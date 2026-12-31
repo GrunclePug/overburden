@@ -15,20 +15,73 @@ use crate::smoke::{PIXEL, Smoke, Stuff};
 /// How bright the fire must be to show flames instead of embers.
 const FLAMES: f64 = 0.5;
 
-/// A place on the furnace's picture, in its pixels, from its middle.
-fn part(x: f64, y: f64) -> DVec2 {
-    DVec2::new(x - 12.0, y - 12.0) * PIXEL
+/// Where things are on a furnace's picture, in its pixels from the top left.
+struct Parts {
+    /// The middle of the fire.
+    mouth: [f64; 2],
+    /// Where the smoke comes out.
+    top: [f64; 2],
+    /// Where the light is that says how it does.
+    sign: [f64; 2],
 }
 
-pub struct Furnaces {
+const FURNACE: Parts = Parts {
+    mouth: [12.0, 16.0],
+    top: [18.0, -0.5],
+    sign: [10.0, 5.0],
+};
+const BLAST: Parts = Parts {
+    mouth: [16.0, 41.0],
+    top: [12.5, -0.5],
+    sign: [28.0, 4.0],
+};
+
+fn parts(machine: Machine) -> &'static Parts {
+    match machine {
+        Machine::BlastFurnace => &BLAST,
+        _ => &FURNACE,
+    }
+}
+
+/// How far a place on a machine's picture is from its middle, in tiles.
+fn off(machine: Machine, [x, y]: [f64; 2]) -> DVec2 {
+    let [w, h] = machine.size().map(f64::from);
+    DVec2::new(x, y) * PIXEL - DVec2::new(w, h) / 2.0
+}
+
+/// The pictures of one kind of furnace.
+struct Look {
     cold: SpriteId,
     ember: SpriteId,
     lit: [SpriteId; 2],
+    /// The one the robot carries.
+    small: SpriteId,
+}
+
+impl Look {
+    fn new(art: &Art, name: &str) -> anyhow::Result<Self> {
+        let sprite = |more: &str| art.sprite(&format!("{name}{more}"));
+        Ok(Self {
+            cold: sprite("")?,
+            ember: sprite("_ember")?,
+            lit: [sprite("_lit_a")?, sprite("_lit_b")?],
+            small: sprite("_small")?,
+        })
+    }
+}
+
+/// The middle of the fire, or so many pixels below it, from a machine's middle.
+fn mouth(machine: Machine, below: f64) -> DVec2 {
+    let [x, y] = parts(machine).mouth;
+    off(machine, [x, y + below])
+}
+
+pub struct Furnaces {
+    plain: Look,
+    blast: Look,
     /// What shines in the mouth.
     embers: SpriteId,
     fire: [SpriteId; 4],
-    /// The one the robot carries.
-    small: SpriteId,
     /// A light that says how each station does, and in which colour.
     sign: SpriteId,
     signs: Vec<[f32; 4]>,
@@ -40,9 +93,8 @@ pub struct Furnaces {
 impl Furnaces {
     pub fn new(art: &Art) -> anyhow::Result<Self> {
         Ok(Self {
-            cold: art.sprite("furnace")?,
-            ember: art.sprite("furnace_ember")?,
-            lit: [art.sprite("furnace_lit_a")?, art.sprite("furnace_lit_b")?],
+            plain: Look::new(art, "furnace")?,
+            blast: Look::new(art, "blast_furnace")?,
             embers: art.sprite("embers")?,
             fire: [
                 art.sprite("fire_a")?,
@@ -50,12 +102,18 @@ impl Furnaces {
                 art.sprite("fire_c")?,
                 art.sprite("fire_d")?,
             ],
-            small: art.sprite("furnace_small")?,
             sign: art.sprite("rig_beacon")?,
             signs: Vec::new(),
             glow: Vec::new(),
             tick: 0,
         })
+    }
+
+    fn look(&self, machine: Machine) -> &Look {
+        match machine {
+            Machine::BlastFurnace => &self.blast,
+            _ => &self.plain,
+        }
     }
 
     pub fn tick(&mut self, game: &Mine, smoke: &mut Smoke) {
@@ -74,7 +132,8 @@ impl Furnaces {
         let known = self.glow.len();
         self.glow.resize(stations.len(), 0.0);
         for ((station, glow), index) in stations.iter().zip(&mut self.glow).zip(0..) {
-            if station.machine != Machine::Furnace {
+            let machine = station.machine;
+            if !machine.smelts() {
                 continue;
             }
             let to = match station.heat {
@@ -89,14 +148,14 @@ impl Furnaces {
             let beat = self.tick + index as u64 * 17;
             let every = if *glow > FLAMES { 15 } else { 64 };
             if *glow > 0.1 && beat.is_multiple_of(every) {
-                let top = station.middle() + part(18.0, -0.5);
+                let top = station.middle() + off(machine, parts(machine).top);
                 let rise = DVec2::new(2.0 + 1.2 * smoke.spread(), -3.0);
                 let big = *glow > FLAMES && beat.is_multiple_of(2 * every);
                 smoke.puff(Stuff::Smoke, top, rise, if big { 1 } else { 2 });
             }
             if *glow > FLAMES && beat.is_multiple_of(47) {
                 smoke.sparks(
-                    station.middle() + part(12.0, 17.0),
+                    station.middle() + mouth(machine, 1.0),
                     1,
                     4.0,
                     station.foot().y,
@@ -104,20 +163,23 @@ impl Furnaces {
             }
         }
         for event in &game.events {
+            let mut there = stations.iter().filter(|s| s.machine.smelts());
+            let Some(station) = there.find(|station| station.middle() == event.at) else {
+                continue;
+            };
+            let machine = station.machine;
             match event.noise {
                 Noise::Made => {
-                    smoke.sparks(event.at + part(12.0, 17.0), 14, 8.0, event.at.y + 1.5);
-                    let top = event.at + part(18.0, -1.0);
+                    let foot = station.foot().y;
+                    smoke.sparks(event.at + mouth(machine, 1.0), 14, 8.0, foot);
+                    let top = event.at + off(machine, parts(machine).top);
                     smoke.puff(Stuff::Smoke, top, DVec2::new(0.6, -4.5), 0);
                 }
-                // One was put down just there.
-                Noise::Build
-                    if stations
-                        .iter()
-                        .any(|s| s.machine == Machine::Furnace && s.middle() == event.at) =>
-                {
+                // It was put down just now.
+                Noise::Build => {
+                    let [w, h] = machine.size().map(f64::from);
                     for side in [-1.0, 1.0] {
-                        let foot = event.at + DVec2::new(side * 1.3, 1.2);
+                        let foot = event.at + DVec2::new(side * (w / 2.0 - 0.2), h / 2.0 - 0.3);
                         for fast in [2.0, 5.0, 8.0] {
                             smoke.puff(Stuff::Dust, foot, DVec2::new(side * fast, -0.8), 1);
                         }
@@ -135,14 +197,14 @@ impl Furnaces {
     pub fn lamps(&self, game: &Mine, lamps: &mut Vec<Lamp>) {
         for (index, station) in game.base.stations.iter().enumerate() {
             let glow = self.glow(index);
-            if station.machine != Machine::Furnace || glow < 0.02 {
+            if !station.machine.smelts() || glow < 0.02 {
                 continue;
             }
             let beat = self.tick as f64 + index as f64 * 40.0;
             let waver = 0.07 * libm::sin(beat * 0.37) + 0.06 * libm::sin(beat * 0.93 + 1.0);
             let bright = (glow * (1.5 + 1.6 * waver)) as f32;
             lamps.push(Lamp {
-                pos: station.middle() + part(12.0, 18.0),
+                pos: station.middle() + mouth(station.machine, 2.0),
                 color: [1.15 * bright, 0.62 * bright, 0.25 * bright],
             });
         }
@@ -150,7 +212,7 @@ impl Furnaces {
 
     pub fn draw(&self, game: &Mine, frame: &mut Frame<'_>) {
         for (index, station) in game.base.stations.iter().enumerate() {
-            if station.machine == Machine::Furnace {
+            if station.machine.smelts() {
                 self.one(station, index, frame);
             }
         }
@@ -158,18 +220,19 @@ impl Furnaces {
 
     fn one(&self, station: &Station, index: usize, frame: &mut Frame<'_>) {
         let (mid, glow) = (station.middle(), self.glow(index));
-        let mouth = mid + part(12.0, 16.0);
+        let machine = station.machine;
+        let (look, mouth) = (self.look(machine), mid + mouth(machine, 0.0));
         let beat = self.tick + index as u64 * 7;
         let shines = Sprite {
             lit: 0.0,
             ..Sprite::default()
         };
         if glow > FLAMES {
-            let body = self.lit[(beat / 9 % 2) as usize];
+            let body = look.lit[(beat / 9 % 2) as usize];
             frame.sprite(body, mid, Sprite::default());
             frame.sprite(self.fire[(beat / 6 % 4) as usize], mouth, shines);
         } else if glow > 0.02 {
-            frame.sprite(self.ember, mid, Sprite::default());
+            frame.sprite(look.ember, mid, Sprite::default());
             // They breathe, and fade as the last coal goes out.
             let breath = 0.75 + 0.25 * libm::sin(beat as f64 * 0.05);
             let share = ((glow / 0.3).min(1.0) * breath) as f32;
@@ -179,11 +242,11 @@ impl Furnaces {
             };
             frame.sprite(self.embers, mouth, how);
         } else {
-            frame.sprite(self.cold, mid, Sprite::default());
+            frame.sprite(look.cold, mid, Sprite::default());
         }
         if let Some(&tint) = self.signs.get(index) {
             let how = Sprite { tint, ..shines };
-            frame.sprite(self.sign, mid + part(10.0, 5.0), how);
+            frame.sprite(self.sign, mid + off(machine, parts(machine).sign), how);
         }
     }
 
@@ -205,11 +268,11 @@ impl Furnaces {
             lit: 0.0,
             ..Sprite::default()
         };
-        frame.sprite(self.cold, mid, how);
+        frame.sprite(self.look(machine).cold, mid, how);
     }
 
     /// The small one in the robot's hand.
-    pub fn small(&self) -> SpriteId {
-        self.small
+    pub fn small(&self, machine: Machine) -> SpriteId {
+        self.look(machine).small
     }
 }

@@ -25,23 +25,26 @@ const REACH: u8 = 5;
 const GHOST: [f32; 4] = [1.0, 1.0, 1.0, 0.6];
 
 /// How far the picture of a machine is from the edge of its tiles, in pixels: on both
-/// sides from the top down, and at the top from left to right. Below it stands on the
-/// ground.
-fn gaps(machine: Machine) -> [&'static [u8]; 2] {
+/// sides from the top down, left before right, and at the top from left to right. Below
+/// it stands on the ground.
+fn gaps(machine: Machine) -> [&'static [u8]; 3] {
+    let pod = &[18, 11, 8, 7, 2, 2, 2];
     match machine {
-        Machine::Pod => [&[18, 11, 8, 7, 2, 2, 2], &[31, 12, 3, 3, 10, 31]],
-        Machine::Furnace => [&[], &[5, 5]],
-        Machine::Rig => [&[], &[3, 8, 3]],
-        Machine::Post => [&[3, 4, 1], &[1, 1]],
-        _ => [&[], &[]],
+        Machine::Pod => [pod, pod, &[31, 12, 3, 3, 10, 31]],
+        Machine::Furnace => [&[], &[], &[5, 5]],
+        Machine::BlastFurnace => [&[9, 6, 4, 1], &[12, 1, 1, 1], &[7, 0, 5, 5]],
+        Machine::Rig => [&[], &[], &[3, 8, 3]],
+        Machine::Post => [&[3, 4, 1], &[3, 4, 1], &[1, 1]],
+        _ => [&[], &[], &[]],
     }
 }
 
 /// How far a machine's picture is from a tile beside it, which is this way from it.
 fn gap(station: &Station, pos: TilePos, way: Way) -> u8 {
-    let [sides, top] = gaps(station.machine);
+    let [left, right, top] = gaps(station.machine);
     let (list, at) = match way {
-        Way::Left | Way::Right => (sides, pos.y - station.at.y),
+        Way::Left => (left, pos.y - station.at.y),
+        Way::Right => (right, pos.y - station.at.y),
         Way::Up => (top, pos.x - station.at.x),
         Way::Down => (&[][..], 0),
     };

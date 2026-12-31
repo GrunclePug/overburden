@@ -95,7 +95,7 @@ fn color(name: &str) -> [f32; 4] {
         "steel" => [0x8a, 0xa2, 0xcf],
         "lens" => [0xd2, 0xa6, 0xff],
         "charge" => [0xff, 0x5a, 0x4a],
-        "furnace" | "lab" | "post" | "belt" => [0x7d, 0x88, 0x9a],
+        "furnace" | "blast_furnace" | "lab" | "post" | "belt" => [0x7d, 0x88, 0x9a],
         "winch" | "rig" | "loader" | "splitter" => [0xd9, 0x72, 0x2b],
         _ => [0xb9, 0x82, 0x46],
     };
@@ -395,7 +395,9 @@ impl MineScene {
                 }
                 let small = match machine {
                     Machine::Winch => self.elevators.small(),
-                    Machine::Furnace | Machine::Pod => self.furnaces.small(),
+                    Machine::Furnace | Machine::BlastFurnace | Machine::Pod => {
+                        self.furnaces.small(machine)
+                    }
                     machine => self.works.small(machine),
                 };
                 Some((small, 1.0))
@@ -682,7 +684,7 @@ impl Scene for MineScene {
                 self.lines.ghost(game, frame);
             }
             Held::Machine(Machine::Winch) => self.elevators.ghost(game, frame),
-            Held::Machine(machine @ (Machine::Furnace | Machine::Pod)) => {
+            Held::Machine(machine @ (Machine::Furnace | Machine::BlastFurnace | Machine::Pod)) => {
                 self.furnaces.ghost(game, machine, frame);
             }
             Held::Machine(machine) => self.works.ghost(game, machine, frame),

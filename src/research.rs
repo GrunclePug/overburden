@@ -6,7 +6,6 @@ use oxel_inventory::ItemId;
 use oxel_tiles::{Kind, Tool};
 use serde::Deserialize;
 
-use crate::base::Machine;
 use crate::game::{KIT, Mine, Noise};
 use crate::items::{self, Items, Plan, Product, Recipe};
 
@@ -317,14 +316,23 @@ impl Mine {
         let itself =
             |gift: &Gift| matches!(gift, Gift::Plan(name) if is(&self.items, *makes, name));
         // Nor is there any sense in a plan whose parts can't be made yet.
-        let part = |gift: &Gift| match gift {
-            Gift::Recipe(name) => {
-                let item = self.items.find(name);
-                takes.iter().any(|take| Some(take.0) == item)
+        let part = |gift: &Gift| takes.iter().any(|&(item, _)| self.lets_make(gift, item));
+        self.unknown(itself).or_else(|| self.unknown(part))
+    }
+
+    /// Whether nothing makes an item until a topic with this gift is known: it is the
+    /// recipe, or the machine for it.
+    fn lets_make(&self, gift: &Gift, made: ItemId) -> bool {
+        match gift {
+            Gift::Recipe(name) => self.items.find(name) == Some(made),
+            Gift::Plan(name) => {
+                let kit = self.items.find(name).and_then(|kit| self.items.get(kit));
+                let machine = kit.and_then(|kit| kit.kind.builds);
+                let mut recipes = self.all_recipes.iter();
+                machine.is_some() && recipes.any(|r| r.makes.0 == made && Some(r.at) == machine)
             }
             _ => false,
-        };
-        self.unknown(itself).or_else(|| self.unknown(part))
+        }
     }
 
     /// The first topic that isn't known and gives something like this.
@@ -345,11 +353,8 @@ impl Mine {
         self.hold.set_limit(Some(perks.hold));
         let mut recipes = Vec::new();
         for recipe in &self.all_recipes {
-            let made = self.items.get(recipe.makes.0).map(|item| &*item.name);
-            let secret = self
-                .unknown(|gift| matches!(gift, Gift::Recipe(name) if Some(&**name) == made))
-                .is_some();
-            if secret {
+            let made = recipe.makes.0;
+            if self.unknown(|gift| self.lets_make(gift, made)).is_some() {
                 continue;
             }
             let mut recipe = *recipe;
@@ -365,11 +370,15 @@ impl Mine {
         }
         self.recipes = recipes;
         let mut stations = std::mem::take(&mut self.base.stations);
+        let mut over = Vec::new();
         for station in &mut stations {
-            if station.machine == Machine::Furnace {
-                station.refit_slots(&self.items, &self.recipes);
+            if station.machine.smelts() {
+                over.extend(station.refit_slots(&self.items, &self.recipes));
             }
         }
         self.base.stations = stations;
+        for stack in over {
+            self.put_away(stack);
+        }
     }
 }

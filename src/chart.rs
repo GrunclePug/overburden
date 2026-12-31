@@ -28,6 +28,9 @@ const POD: [&str; 8] = [
 const FURNACE: [&str; 6] = [
     "...kkk.", "kkkkGk.", "kGGGGDk", "kGryrDk", "kGyYyDk", "kkkkkkk",
 ];
+const BLAST: [&str; 8] = [
+    "kkkkk..", "kOOok..", ".kGkkk.", ".kGgkGk", "kkOokGk", "kGGgkGk", "kGyYyDk", "kkkkkkk",
+];
 const WINCH: [&str; 7] = [
     "..kkk..", ".kGgDk.", "kkgOgkk", "kOOoodk", "kTkGktk", "kTkGktk", "kkkGkkk",
 ];
@@ -204,6 +207,7 @@ impl Chart {
             let mark: &[&str] = match station.machine {
                 Machine::Pod => &POD,
                 Machine::Furnace => &FURNACE,
+                Machine::BlastFurnace => &BLAST,
                 Machine::Winch => &WINCH,
                 Machine::Lab => &LAB,
                 Machine::Rig => &RIG,

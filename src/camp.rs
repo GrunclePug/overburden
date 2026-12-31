@@ -8,7 +8,7 @@ use oxel_tiles::glam::DVec2;
 use oxel_tiles::{Body, Grid, Kind, Shape, TilePos, TileSet};
 
 use crate::base::{
-    BURN, Desk, FLIGHT, FUEL, IMPACT, IN, Machine, OUT, Order, Page, Rocket, Station, again,
+    CARBON, Desk, FLIGHT, FUEL, IMPACT, IN, Machine, OUT, Order, Page, Rocket, Station, again,
 };
 use crate::belts::SPAN;
 use crate::game::{Act, Held, KIT, Mine, Noise, TOOLS};
@@ -470,7 +470,7 @@ impl Mine {
             }
             Order::TakeAll => {
                 let made = match machine {
-                    Machine::Furnace => OUT..OUT + 1,
+                    Machine::Furnace | Machine::BlastFurnace => OUT..OUT + 1,
                     Machine::Rig => TANK + 1..station.store.slots().len(),
                     _ => 0..0,
                 };
@@ -758,22 +758,24 @@ impl Mine {
         let mut made = Vec::new();
         let flow = &mut self.base.flow;
         for station in &mut self.base.stations {
-            if station.machine != Machine::Furnace {
+            if !station.machine.smelts() {
                 continue;
             }
+            station.share_coal(&self.items);
             let recipe = station.recipe(&self.recipes).copied();
             // Each piece melts by itself, so that a few of one ore never keep another
             // out. The last one of a batch waits until there is room for the bars.
             let ready = recipe.filter(|recipe| {
                 let batch = Stack::new(recipe.makes.0, recipe.makes.1);
-                station.melted(recipe) + 1 < recipe.takes.1
-                    || station.store.can_make(&self.items, &[batch])
+                let room = station.melted(recipe) + 1 < recipe.takes.1
+                    || station.store.can_make(&self.items, &[batch]);
+                room && !station.lacks_coal(recipe)
             });
             if ready.is_some()
                 && station.heat == 0
                 && let Some(coal) = station.store.take_from(FUEL, 1)
             {
-                station.heat = BURN;
+                station.heat = station.machine.burn();
                 flow.used(coal.item, coal.count);
             }
             let hot = station.heat > 0;
@@ -798,6 +800,10 @@ impl Mine {
                             let makes = station.store.make(&self.items, batch).is_ok()
                                 && station.melt.take(ore, melted).is_ok();
                             if makes {
+                                if let Some((coal, count)) = recipe.with {
+                                    station.store.take_from(CARBON, count);
+                                    flow.used(coal, count);
+                                }
                                 made.push((station.middle(), batch.item));
                                 flow.made(batch.item, batch.count);
                             }

@@ -238,7 +238,7 @@ pub enum Held {
 
 /// What the robot has at hand: the tools, weakest first, the wrench, what it can
 /// place, and nothing.
-pub const KIT: [(&str, Held); 19] = [
+pub const KIT: [(&str, Held); 20] = [
     ("Pickaxe", Held::Tool),
     ("Drill", Held::Tool),
     ("Laser", Held::Tool),
@@ -253,6 +253,7 @@ pub const KIT: [(&str, Held); 19] = [
     ("Hatch", Held::Machine(Machine::Hatch)),
     ("Duct", Held::Duct),
     ("Furnace", Held::Machine(Machine::Furnace)),
+    ("Blast furnace", Held::Machine(Machine::BlastFurnace)),
     ("Winch", Held::Machine(Machine::Winch)),
     ("Research station", Held::Machine(Machine::Lab)),
     ("Auto drill", Held::Machine(Machine::Rig)),

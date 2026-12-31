@@ -7,7 +7,7 @@ use oxel_inventory::ItemId;
 use oxel_inventory::container::{Slot, Stack};
 use oxel_tiles::TilePos;
 
-use overburden::base::{BURN, Desk, FLIGHT, FUEL, IN, Machine, OUT, Order, Page, Station};
+use overburden::base::{CARBON, Desk, FLIGHT, FUEL, IN, Machine, OUT, Order, Page, Station};
 use overburden::game::{Act, Held, KIT, Mine};
 use overburden::heads;
 use overburden::items::{Group, Plan, Product, Recipe};
@@ -316,7 +316,7 @@ impl State {
         let last = station.melted(recipe) + 1 >= recipe.takes.1;
         if last && !station.store.can_make(&game.items, &[batch]) {
             Self::Full
-        } else if station.heat == 0 && station.store.get(FUEL).is_none() {
+        } else if station.lacks_coal(recipe) {
             Self::NeedsCoal
         } else {
             Self::Working
@@ -344,13 +344,36 @@ fn ahead(station: &Station, recipe: &Recipe) -> (u64, u64, bool) {
     let most = room.saturating_mul(each).saturating_add(each - 1);
     let pieces = most.min(melted + station.store.count(recipe.takes.0));
     let done = recipe.until(melted) + u64::from(station.done);
-    let coal = station.store.get(FUEL).map_or(0, |stack| stack.count);
-    let heat = u64::from(station.heat) + coal * u64::from(BURN);
+    let there = |slot| {
+        station
+            .store
+            .get(slot)
+            .map_or(0, |stack: &Stack| stack.count)
+    };
+    let burn = u64::from(station.machine.burn());
     let need = recipe.until(pieces).saturating_sub(done);
-    if heat >= need {
-        (pieces / each, need, true)
+    let Some((_, carbon)) = recipe.with else {
+        let heat = u64::from(station.heat) + there(FUEL) * burn;
+        return if heat >= need {
+            (pieces / each, need, true)
+        } else {
+            ((heat + done) / u64::from(recipe.ticks), heat, false)
+        };
+    };
+    // It splits its coal, so what counts is how much there is of it.
+    let coal = there(FUEL) + there(CARBON);
+    let heat = |batches: u64| (u64::from(recipe.ticks) * batches).saturating_sub(done);
+    let takes = |batches: u64| {
+        let fire = heat(batches).saturating_sub(u64::from(station.heat));
+        fire.div_ceil(burn) + batches * carbon
+    };
+    let all = pieces / each;
+    let batches = (0..=all).rev().find(|&batches| takes(batches) <= coal);
+    let batches = batches.unwrap_or(0);
+    if batches == all {
+        (all, need, true)
     } else {
-        ((heat + done) / u64::from(recipe.ticks), heat, false)
+        (batches, heat(batches), false)
     }
 }
 
@@ -504,6 +527,7 @@ enum Open {
 pub struct Windows {
     pod: SpriteId,
     furnace: SpriteId,
+    blast: SpriteId,
     winch: (SpriteId, Winch),
     lab: (SpriteId, Tree),
     feeders: Feeders,
@@ -540,6 +564,7 @@ impl Windows {
         Ok(Self {
             pod: art.sprite("icon_pod")?,
             furnace: art.sprite("icon_furnace")?,
+            blast: art.sprite("icon_blast_furnace")?,
             winch: (art.sprite("icon_winch")?, Winch::default()),
             lab: (art.sprite("icon_lab")?, Tree::new(art, game)?),
             feeders: Feeders::new(art, game)?,
@@ -690,7 +715,7 @@ impl Windows {
         };
         Some(match machine {
             Machine::Pod => place(canvas, POD, LEAST, hold),
-            Machine::Furnace => place(canvas, FURNACE, FURNACE[1], hold),
+            Machine::Furnace | Machine::BlastFurnace => place(canvas, FURNACE, FURNACE[1], hold),
             Machine::Winch => place(canvas, WINCH, LOW, hold),
             Machine::Lab => alone(canvas, tree::SIZE),
             Machine::Rig => place(canvas, feeders::RIG, feeders::RIG[1], hold),
@@ -760,6 +785,7 @@ impl Windows {
         let icon = match station.machine {
             Machine::Pod => self.pod,
             Machine::Furnace => self.furnace,
+            Machine::BlastFurnace => self.blast,
             Machine::Winch => self.winch.0,
             Machine::Lab => self.lab.0,
             Machine::Rig | Machine::Post => self.feeders.icon(station.machine),
@@ -1451,8 +1477,10 @@ impl Windows {
         let slots = station.store.slots();
         let state = State::of(station, game);
         let (text, color) = state.text();
+        let blast = station.machine == Machine::BlastFurnace;
         let only = slots[IN].filter.as_ref().and(slots[IN].only(&game.items));
         let text = match (state, only) {
+            (State::NeedsOre, _) if blast => "Needs iron bars".to_owned(),
             (State::NeedsOre, Some(ore)) => format!("Needs {}", label(game, ore).to_lowercase()),
             _ => text.to_owned(),
         };
@@ -1469,11 +1497,14 @@ impl Windows {
         let next = slots[IN].only(&game.items);
         let next = next.or(adds(IN).map(|load| load.item));
         let made = inside(OUT).map(|(item, _)| item);
-        let coming = next.and_then(|ore| game.recipes.iter().find(|recipe| recipe.takes.0 == ore));
+        let mut own = own(game, station.machine);
+        let coming = next.and_then(|ore| own.find(|recipe| recipe.takes.0 == ore));
         let makes = made.or(recipe.or(coming).map(|recipe| recipe.makes.0));
+        // A blast furnace has its fire further down.
+        let second = if blast { CARBON } else { FUEL };
         for (slot, left, ghost, plain) in [
             (IN, 12, next, "Ore"),
-            (FUEL, 116, coal, "Coal"),
+            (second, 116, coal, "Coal"),
             (OUT, w - 90, makes, "Bars"),
         ] {
             let (left, top) = (x + left, y + 38);
@@ -1503,23 +1534,32 @@ impl Windows {
             if slots[slot].filter.is_some() {
                 panel.lock(left + 23, top + 21, LOCK);
             }
-            let name = item.map_or(plain.to_owned(), |item| stock::short(label(game, item)));
+            let name = match item {
+                _ if slot == CARBON => "Carbon".to_owned(),
+                Some(_) if blast && slot == IN => "Bars".to_owned(),
+                Some(item) => stock::short(label(game, item)),
+                None => plain.to_owned(),
+            };
             let color = if count > 0 { CREAM } else { DIM };
             panel.text(left + 40, top + 5, &name, color);
             let color = if count > 0 { GOLD } else { 0x7d7486 };
             let number = goods.number(count);
             panel.text(left + 40, top + 20, &number, color);
-            if let Some(load) = adds(slot).filter(|_| slot != OUT) {
+            if let Some(load) = adds(slot).filter(|_| slot != OUT && slot != CARBON) {
                 let after = left + 44 + panel.canvas().width(&number);
                 panel.text(after, top + 20, &format!("+{}", load.count()), MORE);
             }
         }
         // What is left of the coal that burns now.
-        let fire = (26.0 * station.heat as f32 / BURN as f32).ceil() as i32;
-        panel.rect(x + 116 + 28, y + 41, 4, 28, 0x0d0a12);
-        panel.rect(x + 116 + 29, y + 42 + 26 - fire, 2, fire, FIRE);
+        let share = station.heat as f32 / station.machine.burn() as f32;
+        if !blast {
+            let fire = (26.0 * share).ceil() as i32;
+            panel.rect(x + 116 + 28, y + 41, 4, 28, 0x0d0a12);
+            panel.rect(x + 116 + 29, y + 42 + 26 - fire, 2, fire, FIRE);
+        }
         // The batch that it is on.
-        let (left, top, wide) = (x + 204, y + 50, w - 90 - 204 - 12);
+        let left = if blast { 212 } else { 204 };
+        let (left, top, wide) = (x + left, y + 50, w - 90 - left - 12);
         panel.well(left, top, wide, 9, 0x0d0a12);
         if let Some(recipe) = recipe {
             let done = recipe.until(station.melted(recipe)) + u64::from(station.done);
@@ -1529,7 +1569,12 @@ impl Windows {
             panel.veil(left, top, full, 2, WHITE, 0.43);
             panel.rect(left, top + 7, full, 2, 0xc4501f);
         }
-        Self::locks(panel, sight, touch, [x + 12, y + 80]);
+        if blast {
+            let more = adds(FUEL).map_or(0, |load| load.count());
+            Self::fire(panel, sight, touch, [x + 12, y + 80], (share, more));
+        } else {
+            Self::locks(panel, sight, touch, [x + 12, y + 80]);
+        }
         panel.groove(x + 8, y + 108, w - 16);
 
         let [first, second] = words(game, station, state, next);
@@ -1546,7 +1591,7 @@ impl Windows {
         Self::melt(panel, sight, touch, [x + 12, y + 148]);
 
         Self::fill(panel, sight, touch, rect, Half::Left, "Nothing to put in");
-        let text = made.map_or("bars".to_owned(), |item| {
+        let text = makes.map_or("bars".to_owned(), |item| {
             many(&stock::short(label(game, item)))
         });
         let text = format!("Take the {}", text.rsplit(' ').next().unwrap_or(&text));
@@ -1554,6 +1599,55 @@ impl Windows {
         let order = made.is_some_and(room).then_some(Order::TakeAll);
         let text = (&*text, goods.key(Act::Other), Vec::new());
         Self::button(panel, touch, rect, Half::Right, text, order);
+    }
+
+    /// The coal for the fire of a blast furnace: how much of a piece is left of what
+    /// burns, and how many more pieces would go in.
+    fn fire(
+        panel: &mut Panel<'_>,
+        sight: Sight<'_>,
+        touch: &mut Touch,
+        [x, y]: [i32; 2],
+        (share, more): (f32, u64),
+    ) {
+        const SIDE: i32 = 22;
+        let Sight {
+            goods,
+            game,
+            station,
+            desk,
+        } = sight;
+        let Some(coal) = game.items.find("coal") else {
+            return;
+        };
+        let count = station.store.get(FUEL).map_or(0, |stack| stack.count);
+        panel.text(x, y + 7, "Fire", DIM);
+        let left = x + panel.canvas().width("Fire") + 8;
+        let place = [left, y, SIDE, SIDE];
+        panel.well(left, y, SIDE, SIDE, 0x15111c);
+        let offer = if count > 0 {
+            take(game, goods, station, coal)
+        } else {
+            put(game, goods, desk.station, coal)
+        };
+        if touch.take_up(place, offer) {
+            panel.veil(left, y, SIDE, SIDE, WHITE, 0.2);
+        }
+        panel.inset(left, y, SIDE, SIDE);
+        let light = if count > 0 { 1.0 } else { 0.3 };
+        panel.lit_sprite(goods.icon(coal), left + 3, y + 3, light);
+        let fire = (18.0 * share).ceil() as i32;
+        panel.rect(left + SIDE + 3, y + 1, 4, 20, 0x0d0a12);
+        panel.rect(left + SIDE + 4, y + 2 + 18 - fire, 2, fire, FIRE);
+        let (at, number) = (left + SIDE + 13, goods.number(count));
+        panel.text(at, y + 7, &number, if count > 0 { GOLD } else { 0x7d7486 });
+        let mut at = at + panel.canvas().width(&number) + 4;
+        if more > 0 {
+            let more = format!("+{more}");
+            panel.text(at, y + 7, &more, MORE);
+            at += panel.canvas().width(&more) + 4;
+        }
+        panel.text(at + 8, y + 7, "It shares coal with the steel", DIM);
     }
 
     /// What a furnace has melted of each ore that doesn't make a batch yet.
@@ -1566,7 +1660,7 @@ impl Windows {
         } = sight;
         let some = |recipe: &&Recipe| station.melted(recipe) > 0;
         let mut left = x;
-        for recipe in game.recipes.iter().filter(some) {
+        for recipe in own(game, station.machine).filter(some) {
             if left == x {
                 panel.text(x, y + 4, "Melted", DIM);
                 left += panel.canvas().width("Melted") + 6;
@@ -1605,7 +1699,7 @@ impl Windows {
         let mut left = x + panel.canvas().width("Lock to") + 8;
         // The groups that it takes more than one of.
         for group in Group::ALL {
-            let ores = game.recipes.iter().map(|recipe| recipe.takes.0);
+            let ores = own(game, station.machine).map(|recipe| recipe.takes.0);
             let kind = |ore: ItemId| game.items.get(ore).and_then(|item| item.kind.group);
             if ores.filter(|&ore| kind(ore) == Some(group)).count() < 2 {
                 continue;
@@ -1625,7 +1719,7 @@ impl Windows {
             panel.page([left, y + 1, wide], group.label(), on, near);
             left += wide + 6;
         }
-        for recipe in &game.recipes {
+        for recipe in own(game, station.machine) {
             let ore = recipe.takes.0;
             let on = locked == Some(ore);
             let goes = filter.is_none_or(|rule| game.items.takes(rule, ore));
@@ -1747,14 +1841,17 @@ pub fn lacks(game: &Mine, goods: &Goods, plan: usize) -> Vec<String> {
     lacks
 }
 
+/// Everything that a kind of furnace makes.
+fn own(game: &Mine, machine: Machine) -> impl Iterator<Item = &Recipe> {
+    game.recipes
+        .iter()
+        .filter(move |recipe| recipe.at == machine)
+}
+
 /// What a furnace does and for how long, in two lines.
 fn words(game: &Mine, station: &Station, state: State, next: Option<ItemId>) -> [String; 2] {
     let slot = &station.store.slots()[IN];
-    let of = |item| {
-        game.recipes
-            .iter()
-            .find(|recipe| Some(recipe.takes.0) == item)
-    };
+    let of = |item| own(game, station.machine).find(|recipe| Some(recipe.takes.0) == item);
     let Some(recipe) = station.recipe(&game.recipes).or_else(|| of(next)) else {
         let first = "Put in ore, or dirt for bricks".to_owned();
         return [first, "It burns coal".to_owned()];
@@ -1763,7 +1860,11 @@ fn words(game: &Mine, station: &Station, state: State, next: Option<ItemId>) -> 
     let from = label(game, recipe.takes.0);
     let from = from.strip_suffix(" ore").unwrap_or(from);
     let seconds = span(u64::from(recipe.ticks));
-    let takes = count_of(&recipe.takes.1.to_string(), from);
+    let mut takes = count_of(&recipe.takes.1.to_string(), from);
+    if let Some((item, count)) = recipe.with {
+        let with = count_of(&count.to_string(), &label(game, item).to_lowercase());
+        takes = format!("{takes} and {with}");
+    }
     let makes = match (recipe.makes.1, plural(&made)) {
         (1, Some(_)) => format!("a {made}"),
         (1, None) => made.clone(),
@@ -1791,7 +1892,7 @@ fn words(game: &Mine, station: &Station, state: State, next: Option<ItemId>) -> 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use overburden::base::LANDING;
+    use overburden::base::{BURN, LANDING};
     use overburden::world;
     use oxel_core::SimRunner;
 
@@ -1917,6 +2018,39 @@ mod tests {
         station.melt.put(&game.items, copper).unwrap();
         assert_eq!(ahead(&station, &recipe).0, 0);
         assert_eq!(State::of(&station, &game), State::Full);
+    }
+
+    #[test]
+    fn a_blast_furnace_says_how_far_its_coal_goes() {
+        let mut runner = SimRunner::<Mine>::new(7).unwrap();
+        runner.game.studied.fill(true);
+        let runner = SimRunner::<Mine>::load(&runner.save().unwrap()).unwrap();
+        let game = &runner.game;
+        let item = |name: &str| game.items.find(name).unwrap();
+        let at = game.base.stations[0].at;
+        let mut station = Station::new(Machine::BlastFurnace, at, &game.items, &game.recipes);
+        let text = |station: &Station, state| words(game, station, state, None);
+        let give = |station: &mut Station, slot, name: &str, count| {
+            let stack = Stack::new(item(name), count);
+            assert_eq!(station.store.put_in(&game.items, slot, stack), count);
+        };
+        give(&mut station, IN, "iron_bar", 10);
+        assert_eq!(State::of(&station, game), State::NeedsCoal);
+        give(&mut station, FUEL, "coal", 3);
+        assert_eq!(
+            State::of(&station, game),
+            State::NeedsCoal,
+            "the steel needs some"
+        );
+        give(&mut station, CARBON, "coal", 3);
+        assert_eq!(State::of(&station, game), State::Working);
+        let [first, second] = text(&station, State::Working);
+        assert_eq!(first, "2 iron bars and 1 coal make steel in 20 s");
+        assert_eq!(second, "Coal for 3 steel");
+        let recipe = *station.recipe(&game.recipes).unwrap();
+        assert_eq!(ahead(&station, &recipe), (3, 3600, false));
+        give(&mut station, FUEL, "coal", 4);
+        assert_eq!(ahead(&station, &recipe), (5, 6000, true), "it shares them");
     }
 
     #[test]

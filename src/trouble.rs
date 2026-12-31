@@ -5,7 +5,7 @@ use oxel_inventory::container::Stack;
 use oxel_tiles::{Joint, Kind, Lane, Rank, TilePos, Way};
 use serde::{Deserialize, Serialize};
 
-use crate::base::{FUEL, Machine, Station};
+use crate::base::{Machine, Station};
 use crate::flow::{MINUTE, Span};
 use crate::game::{Mine, Noise};
 use crate::hatch::{Pick, behind};
@@ -86,7 +86,7 @@ impl Mine {
                 Bore::Full => Some(Trouble::Full),
                 Bore::Hard => Some(Trouble::Hard),
             },
-            Machine::Furnace => {
+            Machine::Furnace | Machine::BlastFurnace => {
                 let Some(recipe) = station.recipe(&self.recipes) else {
                     return Some(Trouble::Idle);
                 };
@@ -94,7 +94,7 @@ impl Mine {
                 let last = station.melted(recipe) + 1 >= recipe.takes.1;
                 if last && !station.store.can_make(&self.items, &[batch]) {
                     Some(Trouble::Full)
-                } else if station.heat == 0 && station.store.get(FUEL).is_none() {
+                } else if station.lacks_coal(recipe) {
                     Some(Trouble::Cold)
                 } else {
                     None
@@ -291,7 +291,7 @@ impl Mine {
                 let (item, ticks) = self.yields(station)?;
                 Some((item, minute / f64::from(ticks)))
             }
-            Machine::Furnace => {
+            Machine::Furnace | Machine::BlastFurnace => {
                 let recipe = station.recipe(&self.recipes)?;
                 let (item, count) = recipe.makes;
                 Some((item, count as f64 * minute / f64::from(recipe.ticks)))

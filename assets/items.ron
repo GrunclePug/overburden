@@ -27,6 +27,7 @@
     (name: "hatch", label: "Hatch", kg: 10, worth: 0, builds: Some(Hatch)),
     (name: "duct", label: "Duct", kg: 2, worth: 0),
     (name: "furnace", label: "Furnace", kg: 80, worth: 0, builds: Some(Furnace)),
+    (name: "blast_furnace", label: "Blast furnace", kg: 240, worth: 0, builds: Some(BlastFurnace)),
     (name: "winch", label: "Winch", kg: 120, worth: 0, builds: Some(Winch)),
     (name: "lab", label: "Research station", kg: 150, worth: 0, builds: Some(Lab)),
     (name: "rig", label: "Auto drill", kg: 100, worth: 0, builds: Some(Rig)),

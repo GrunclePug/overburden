@@ -75,11 +75,11 @@ impl Station {
     /// The slot of a machine where an item goes when nobody is there to choose.
     fn inlet(&self, items: &Items, item: ItemId) -> Option<usize> {
         let slots = match self.machine {
-            Machine::Furnace => IN..FUEL + 1,
-            Machine::Rig | Machine::Post => TANK..TANK + 1,
+            Machine::Furnace | Machine::BlastFurnace => &[IN, FUEL][..],
+            Machine::Rig | Machine::Post => &[TANK],
             _ => return None,
         };
-        let mut slots = slots.into_iter();
+        let mut slots = slots.iter().copied();
         slots.find(|&slot| self.store.slots()[slot].takes(items, item))
     }
 
@@ -107,14 +107,14 @@ impl Station {
 
     /// What a loader takes one of an item to a machine up to.
     fn few(&self, items: &Items, item: ItemId) -> u64 {
-        let ore = self.machine == Machine::Furnace && self.inlet(items, item) == Some(IN);
+        let ore = self.machine.smelts() && self.inlet(items, item) == Some(IN);
         FEW[usize::from(ore)]
     }
 
     /// The slot with what a machine made, if it makes anything.
     pub(crate) fn product(&self) -> Option<usize> {
         match self.machine {
-            Machine::Furnace => Some(OUT),
+            Machine::Furnace | Machine::BlastFurnace => Some(OUT),
             Machine::Rig => Some(STASH),
             _ => None,
         }
@@ -670,7 +670,7 @@ impl Mine {
         }
         self.run_hatches(&mut belts);
         let (items, stations) = (&self.items, &mut self.base.stations);
-        belts.step(SPEED, |pos, _, &item| {
+        belts.step(&[SPEED], |pos, _, &item| {
             let to = behind(stations, pos).ok().flatten();
             to.is_some_and(|i| stations[i].feed(items, item, u64::MAX))
         });
@@ -731,7 +731,7 @@ impl Mine {
                 && goal.is_none_or(|goal| {
                     let goal = &stations[goal];
                     let locked = || goal.store.slots()[IN].filter.is_some();
-                    let furnace = goal.machine == Machine::Furnace;
+                    let furnace = goal.machine.smelts();
                     goal.wants(items, item, goal.few(items, item))
                         && (!furnace || picky || !by_hand(item) || locked())
                 })

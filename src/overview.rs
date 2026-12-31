@@ -221,7 +221,7 @@ impl Overview {
         });
         let money = goods.number(worth.sum::<f64>().round() as u64);
         let reports = game.reports();
-        let makes = |station: &&Station| matches!(station.machine, Machine::Rig | Machine::Furnace);
+        let makes = |s: &&Station| s.machine == Machine::Rig || s.machine.smelts();
         let machines: Vec<&Station> = game.base.stations.iter().filter(makes).collect();
         let halted = |station: &&&Station| reports.iter().any(|report| report.at == station.at);
         let works = machines.len() - machines.iter().filter(halted).count();
@@ -275,10 +275,8 @@ impl Overview {
         let mouse = touch.hand.at;
         let mut near: Option<(i32, usize)> = None;
         for (i, station) in game.base.stations.iter().enumerate() {
-            if !matches!(
-                station.machine,
-                Machine::Rig | Machine::Furnace | Machine::Post
-            ) {
+            let machine = station.machine;
+            if !(matches!(machine, Machine::Rig | Machine::Post) || machine.smelts()) {
                 continue;
             }
             // On the right shoulder of its mark, which is seven wide.
@@ -292,8 +290,7 @@ impl Overview {
                 Some(report) if report.urgent && !report.muted => NEEDS,
                 Some(_) => WAITS,
             };
-            let furnace = station.machine == Machine::Furnace;
-            let side = if furnace { -1 } else { 4 };
+            let side = if machine == Machine::Furnace { -1 } else { 4 };
             light(panel, x + across + side, y + down - 8, color);
             let away = (mouse[0] - x - across).abs() + (mouse[1] - y - down + 3).abs();
             if away < 9 && near.is_none_or(|(before, _)| away < before) {
