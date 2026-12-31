@@ -151,10 +151,21 @@ impl Mine {
             && !self.base.stations.iter().any(|station| station.covers(pos))
     }
 
+    /// Whether a free tile is right on top of a pillar or a beam, which carries a block.
+    fn rests(&self, pos: TilePos) -> bool {
+        let below = self.built_behind(Way::Down.after(pos));
+        below.is_some_and(|(_, form)| form == Form::Beam)
+            && self
+                .grid
+                .get(pos)
+                .is_some_and(|cell| cell.front == Kind::AIR)
+            && !self.base.stations.iter().any(|station| station.covers(pos))
+    }
+
     /// Whether a block can go on a tile where nothing is. It can't in the way of the
     /// robot or of an elevator's car.
     fn takes_block(&self, pos: TilePos) -> bool {
-        self.hangs(pos)
+        (self.hangs(pos) || self.rests(pos))
             && !self.base.belts.has(pos)
             && !self.base.ducts.has(pos)
             && !self.body.tiles().any(|tile| tile == pos)

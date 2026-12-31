@@ -244,6 +244,47 @@ fn bricks_make_walls_and_pillars_that_the_wrench_takes_off() {
 }
 
 #[test]
+fn a_roof_rests_on_pillars_and_beams() {
+    let (mut runner, at) = start();
+    wield(&mut runner, "stone_brick", 20);
+    runner.game.base.form = Form::Beam;
+    let post = |x: i32| [at.offset(x, -1), at.offset(x, -4)];
+    drag(&mut runner, Act::Dig, &post(0), &[]);
+    drag(&mut runner, Act::Dig, &post(6), &[]);
+    // Not beside a pillar, and not in the air above it.
+    runner.game.base.form = Form::Block;
+    drag(&mut runner, Act::Dig, &[at.offset(1, -3)], &[]);
+    drag(&mut runner, Act::Dig, &[at.offset(0, -6)], &[]);
+    assert_eq!(front(&runner, at.offset(1, -3)), "air");
+    assert_eq!(front(&runner, at.offset(0, -6)), "air");
+    // On top of it, and from there all the way to the other one.
+    let roof: Vec<TilePos> = (0..7).map(|x| at.offset(x, -5)).collect();
+    drag(&mut runner, Act::Dig, &roof, &[]);
+    for &pos in &roof {
+        assert_eq!(front(&runner, pos), "stone_brick");
+    }
+    // A beam carries blocks anywhere along it.
+    runner.game.base.form = Form::Beam;
+    drag(
+        &mut runner,
+        Act::Dig,
+        &[at.offset(0, -3), at.offset(6, -3)],
+        &[],
+    );
+    runner.game.base.form = Form::Block;
+    drag(&mut runner, Act::Dig, &[at.offset(3, -4)], &[]);
+    assert_eq!(front(&runner, at.offset(3, -4)), "stone_brick");
+    // Walls carry none, and torches still need something behind or beside them.
+    runner.game.base.form = Form::Wall;
+    drag(&mut runner, Act::Dig, &[at.offset(9, -1)], &[]);
+    runner.game.base.form = Form::Block;
+    drag(&mut runner, Act::Dig, &[at.offset(9, -2)], &[]);
+    assert_eq!(front(&runner, at.offset(9, -2)), "air");
+    drag(&mut runner, Act::Torch, &[at.offset(2, -4)], &[]);
+    assert_eq!(front(&runner, at.offset(2, -4)), "torch", "below the roof");
+}
+
+#[test]
 fn walls_bring_the_ground_behind_them_back() {
     let (mut runner, _) = start();
     // The ground as it was made, a little below the grass.
