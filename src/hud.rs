@@ -581,7 +581,7 @@ impl Board {
             hud.ui.claim(claim.map(|side| (side * scale as i32) as f32));
         }
         if clicked || hud.ui.mouse_released() || (hand.again && touch.order.is_none()) {
-            let builds = clicked && matches!(touch.order, Some(Order::Build(_)));
+            let builds = clicked && matches!(touch.order, Some(Order::Build(_) | Order::Take(..)));
             self.pressing = builds.then_some(0);
         }
         if let Some(order) = touch.order {

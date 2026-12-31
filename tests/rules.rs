@@ -325,9 +325,10 @@ fn the_last_piece_goes_in_as_long_as_there_is_any_room() {
     give(&mut runner, "stone", 200);
     give(&mut runner, "furnace", 1);
     ask(&mut runner, Order::PutAll);
-    for order in [Order::Take(stone), Order::TakeAll] {
+    ask(&mut runner, Order::PutAll);
+    for order in [Order::Take(stone, 50), Order::Take(stone, u32::MAX)] {
         give(&mut runner, "dirt", most - 21);
-        ask(&mut runner, Order::Take(furnace));
+        ask(&mut runner, Order::Take(furnace, 1));
         assert_eq!(
             (runner.game.room(furnace), runner.game.kg()),
             (0, most - 21)
@@ -341,6 +342,40 @@ fn the_last_piece_goes_in_as_long_as_there_is_any_room() {
         play(&mut runner, 1, "[(from: 0, to: 0, press: [Dump])]");
         ask(&mut runner, Order::Put(stone));
     }
+}
+
+#[test]
+fn storage_takes_resources_first_and_gives_them_back_by_the_handful() {
+    let mut runner = at_the_pod();
+    let [stone, belt, loader, brick] =
+        ["stone", "belt", "loader", "brick"].map(|name| item(&runner, name));
+    for (name, count) in [("stone", 60), ("belt", 30), ("loader", 2), ("brick", 5)] {
+        give(&mut runner, name, count);
+    }
+    give(&mut runner, "furnace", 1);
+    let held = |runner: &Runner| {
+        let names = ["stone", "brick", "belt", "loader", "furnace"];
+        names.map(|name| count(runner, name))
+    };
+    // First goes what isn't there to build with, and then the rest.
+    assert_eq!(ask(&mut runner, Order::PutAll), [Noise::Move]);
+    assert_eq!(held(&runner), [0, 0, 30, 2, 1]);
+    assert_eq!(ask(&mut runner, Order::PutAll), [Noise::Move]);
+    assert_eq!(held(&runner), [0; 5]);
+    assert_eq!(ask(&mut runner, Order::PutAll), [Noise::Refuse]);
+
+    // The light parts come back in one go.
+    assert_eq!(ask(&mut runner, Order::TakeAll), [Noise::Move]);
+    assert_eq!(held(&runner), [0, 0, 30, 2, 0]);
+    assert_eq!(ask(&mut runner, Order::TakeAll), [Noise::Refuse]);
+
+    let handful = |runner: &Runner| [stone, belt, loader].map(|item| runner.game.handful(item));
+    assert_eq!(handful(&runner), [10, 10, 1]);
+    ask(&mut runner, Order::Take(stone, 10));
+    ask(&mut runner, Order::Take(brick, 10));
+    assert_eq!(held(&runner), [10, 5, 30, 2, 0], "no more than there are");
+    play(&mut runner, 1, "[(from: 0, to: 0, hold: [Whole])]");
+    assert_eq!(handful(&runner), [u64::MAX; 3]);
 }
 
 #[test]
@@ -458,7 +493,7 @@ fn every_order_survives_the_input() {
         Order::Turn(Page::Build),
         Order::Put(item),
         Order::PutAll,
-        Order::Take(item),
+        Order::Take(item, 10),
         Order::TakeAll,
         Order::Sell(item),
         Order::SellAll,

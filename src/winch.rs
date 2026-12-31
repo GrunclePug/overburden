@@ -1054,7 +1054,7 @@ mod tests {
         assert_eq!(order(&game), Ok(Order::Put(brick)));
         let store = &mut game.base.stations[1].store;
         game.hold.move_to(&game.items, store, brick, u64::MAX);
-        assert_eq!(order(&game), Ok(Order::Take(brick)), "there is no room");
+        assert_eq!(order(&game), Ok(Order::Take(brick, 10)), "there is no room");
     }
 
     #[test]

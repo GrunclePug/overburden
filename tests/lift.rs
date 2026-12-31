@@ -265,7 +265,7 @@ fn putting_materials_in_makes_it_longer() {
     let left = ["copper_bar", "brick", "dirt"].map(|name| count(&runner, name));
     assert_eq!(left, [8, 0, 7]);
     let bar = item(&runner, "copper_bar");
-    assert_eq!(ask(&mut runner, Order::Take(bar)), [Noise::Move]);
+    assert_eq!(ask(&mut runner, Order::Take(bar, u32::MAX)), [Noise::Move]);
     assert_eq!(count(&runner, "copper_bar"), 20);
     assert_eq!(ask(&mut runner, Order::Put(bar)), [Noise::Move]);
     give(&mut runner, "brick", 9);

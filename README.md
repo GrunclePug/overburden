@@ -12,7 +12,7 @@ Overburden is a 2D mining game for Linux in the spirit of Terraria. A robot land
 
 * **Layers**: Dig through four kinds of ground, each with its own ores and each harder than the one above.
 * **Drop pod**: Home. It charges the battery, sells your goods to the ship in orbit by rocket, and has a workshop. Sell just your hold, or your hold and storage together down to how many of each you want to keep.
-* **Storage**: The pod keeps any amount of anything. Whatever you build, study or fill takes from your hold first and then from storage, wherever you are.
+* **Storage**: The pod keeps any amount of anything. Whatever you build, study or fill takes from your hold first and then from storage, wherever you are. E puts your resources away and leaves you your conveyors and other parts, unless you press it again. R brings those back.
 * **Furnaces**: Burn coal to turn ore into bars, which are worth more, and dirt into bricks. Build as many as you like, anywhere there is level ground, and lock one to a single ore if you want. Each piece melts by itself, so a little of one ore never holds up the next.
 * **Tools**: Keep the pickaxe for careful work, and build a drill and then a laser to go fast. Hard rock needs a better tool.
 * **Smart or precise digging**: Dig whatever is in the way towards the pointer, or switch to only the block right under it.
@@ -86,6 +86,7 @@ An installed game starts with `overburden`.
 | Shift with the wrench | Take the whole line: conveyors up to the next splitter, a duct up to its next branch, a row of platforms, or all the loaders along a conveyor |
 | Left button with an empty hand | Open the loader, splitter or hatch under the pointer |
 | Left button on the hold or the toolbar | Take that in hand |
+| Left button in storage | Take 10 of something, or one machine. Hold it to take more and more, or hold Shift to take all of it |
 | Right button or F | Place a torch, or take up platforms, conveyors, loaders, hatches and ducts with one of those in hand |
 | 1, 2, 3, 4 or the wheel | Take the pickaxe, your best mining tool, the wrench or torches |
 | 5 or the wheel | Take blocks to build with: dirt, or what you last clicked in the hold |

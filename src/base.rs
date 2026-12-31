@@ -326,7 +326,7 @@ impl Base {
     }
 }
 
-/// Whether a button that builds, held down for so many ticks, does it again now.
+/// Whether a button that builds or takes, held down for so many ticks, does it again now.
 /// It gets faster after a while.
 pub fn again(ticks: u32) -> bool {
     let gap = if ticks < 90 { 6 } else { 3 };
@@ -344,16 +344,18 @@ pub enum Order {
     /// Put all of an item in, or as much as fits. Machines get it from storage
     /// too: see [`crate::stores`].
     Put(ItemId),
-    /// Put in everything that fits, as [`Mine::filling`] says.
+    /// Put in everything that fits, as [`Mine::filling`] says. The parts to build
+    /// with only go to storage once there is nothing else.
     ///
     /// [`Mine::filling`]: crate::game::Mine::filling
     PutAll,
     /// Let a furnace take only one kind of ore, or a loader only one item, or any
     /// again. On the picked side of a splitter and for a hatch only the latter.
     Lock(Option<ItemId>),
-    /// Take all of an item out, or as much as fits in the hold.
-    Take(ItemId),
-    /// Take out everything that fits. From a furnace, what it made.
+    /// Take so many of an item out, or as many as fit in the hold.
+    Take(ItemId, u32),
+    /// Take out everything that a machine made, or the parts to build with that
+    /// storage has.
     TakeAll,
     /// Sell what [`Mine::surplus`] says of an item.
     ///
@@ -415,7 +417,10 @@ impl From<Order> for Command {
             Order::Turn(page) => (1, page as u32),
             Order::Put(item) => (2, item.0),
             Order::PutAll => (3, 0),
-            Order::Take(item) => (4, item.0),
+            Order::Take(item, count) => {
+                b = count;
+                (4, item.0)
+            }
             Order::TakeAll => (5, 0),
             Order::Sell(item) => (6, item.0),
             Order::SellAll => (7, 0),
@@ -462,7 +467,7 @@ impl Order {
             1 => Self::Turn(*Page::ALL.get(a as usize)?),
             2 => Self::Put(ItemId(a)),
             3 => Self::PutAll,
-            4 => Self::Take(ItemId(a)),
+            4 => Self::Take(ItemId(a), command.b),
             5 => Self::TakeAll,
             6 => Self::Sell(ItemId(a)),
             7 => Self::SellAll,

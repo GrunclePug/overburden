@@ -11,6 +11,7 @@ use overburden::base::{BURN, Desk, FLIGHT, FUEL, IN, Machine, OUT, Order, Page, 
 use overburden::game::{Act, Held, KIT, Mine};
 use overburden::items::{Group, Plan, Product, Recipe};
 use overburden::setup::Sorter;
+use overburden::stores::parts;
 
 use crate::feeders::{self, Feeders};
 use crate::hud::ease;
@@ -96,7 +97,9 @@ impl Touch {
     /// Whether the mouse is over something that does `order` when clicked.
     pub fn press(&mut self, rect: [i32; 4], order: Order) -> bool {
         let near = self.hand.over(rect);
-        if near && self.hand.clicked {
+        // Holding the button down takes more and more.
+        let more = self.hand.again && matches!(order, Order::Take(..));
+        if near && (self.hand.clicked || more) {
             self.order = Some(order);
         }
         near
@@ -263,14 +266,25 @@ pub fn put(game: &Mine, goods: &Goods, index: usize, item: ItemId) -> Offer {
     .to_owned())
 }
 
-/// What a click on an item in a station does.
+/// What a click on an item in a station does. Out of storage it takes a handful.
 pub fn take(game: &Mine, goods: &Goods, station: &Station, item: ItemId) -> Offer {
     let have = station.store.count(item);
     match game.room(item) {
         0 => Err("The hold is full".to_owned()),
         room => {
-            let many = count_of(&goods.number(have.min(room)), label(game, item));
-            Ok((Order::Take(item), format!("Take {many}")))
+            let most = have.min(room);
+            let handful = match station.machine {
+                Machine::Pod => game.handful(item).min(most),
+                _ => most,
+            };
+            let count = goods.number(handful);
+            let shift = goods.key(Act::Whole).filter(|_| handful < most);
+            let text = match shift {
+                Some(key) => format!("Take {count}, or all with {key}"),
+                None => format!("Take {}", count_of(&count, label(game, item))),
+            };
+            let count = u32::try_from(handful).unwrap_or(u32::MAX);
+            Ok((Order::Take(item, count), text))
         }
     }
 }
@@ -1116,11 +1130,20 @@ impl Windows {
             panel.text_mid(x + 9 + wide / 2, line, "Nothing in here yet", DIM);
         }
         let order = (!game.hold.is_empty()).then_some(Order::PutAll);
-        let text = ("Put it all in", goods.key(Act::Use), Vec::new());
+        let part = |stack: &Stack| {
+            let item = game.items.get(stack.item);
+            item.is_some_and(|item| item.kind.group.is_none())
+        };
+        let text = if !game.hold.is_empty() && game.hold.stacks().all(part) {
+            "Store the parts"
+        } else {
+            "Store resources"
+        };
+        let text = (text, goods.key(Act::Use), Vec::new());
         Self::button(panel, touch, rect, Half::Left, text, order);
-        let room = |stack: &Stack| game.room(stack.item) > 0;
-        let order = station.store.stacks().any(room).then_some(Order::TakeAll);
-        let text = ("Take it all", goods.key(Act::Other), Vec::new());
+        let goes = |item| station.store.count(item) > 0 && game.room(item) > 0;
+        let order = parts(&game.items).any(goes).then_some(Order::TakeAll);
+        let text = ("Take the parts", goods.key(Act::Other), Vec::new());
         Self::button(panel, touch, rect, Half::Right, text, order);
     }
 

@@ -386,6 +386,8 @@ pub struct Mine {
     pub full: bool,
     /// What the wrench in hand would take now, first what the player points at.
     pub marks: Vec<Part>,
+    /// Whether [`Act::Whole`] is held.
+    pub whole: bool,
     /// What the player did this tick with the settings of a loader or a splitter.
     pub passed: Option<Passed>,
     /// The deepest it has been, in tiles below the grass.
@@ -780,6 +782,7 @@ impl Game for Mine {
             hold: Container::loose(Some(CAPACITY)),
             full: false,
             marks: Vec::new(),
+            whole: false,
             passed: None,
             deepest: 0,
             seen: Seen::default(),
@@ -880,6 +883,7 @@ impl Game for Mine {
         self.run_base();
         self.run_charges(sim.tick.0);
         self.collect();
+        self.whole = input.held(Act::Whole);
         self.mark(input);
         self.grass.grow(&mut self.grid, &self.tiles, &mut sim.rng);
         Ok(())

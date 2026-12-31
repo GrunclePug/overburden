@@ -1,12 +1,12 @@
 //! Storage. The pod keeps any number of anything, and whatever the robot
 //! builds, studies or fills takes from the hold first and then from there.
 
-use oxel_inventory::container::{Container, Rule, Stack};
+use oxel_inventory::container::{Container, Item as Entry, Rule, Stack};
 use oxel_inventory::{Filter, ItemId};
 
 use crate::base::{IN, Machine, Station};
 use crate::game::Mine;
-use crate::items::{Items, Recipe};
+use crate::items::{Item, Items, Recipe};
 
 /// So many of an item that go into a station.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -50,7 +50,44 @@ pub(crate) fn stow(hold: &mut Container, items: &Items, item: ItemId) -> bool {
     done
 }
 
+/// Takes up to so many of an item out of a station, as many as fit in the hold.
+/// Returns how many that is.
+pub(crate) fn fetch(
+    station: &mut Station,
+    items: &Items,
+    hold: &mut Container,
+    item: ItemId,
+    count: u64,
+) -> u64 {
+    let moved = station.store.move_to(items, hold, item, count);
+    let more = moved < count && station.store.count(item) > 0 && stow(hold, items, item);
+    moved + u64::from(more && station.store.take(item, 1).is_ok())
+}
+
+/// The parts that the robot has with it to build with: all that is there to be put
+/// down and isn't heavy.
+pub fn parts(items: &Items) -> impl Iterator<Item = ItemId> {
+    let part = |item: &Entry<Item>| item.kind.group.is_none() && item.weight <= SMALL;
+    items
+        .iter()
+        .filter(move |(_, item)| part(item))
+        .map(|(id, _)| id)
+}
+
 impl Mine {
+    /// How many of an item a click takes out of storage: a handful, or one if it is
+    /// something to be set up. With [`Act::Whole`] held it is all.
+    pub fn handful(&self, item: ItemId) -> u64 {
+        const HANDFUL: u64 = 10;
+        let one = (self.items.get(item))
+            .is_some_and(|item| item.kind.group.is_none() && item.weight >= HANDFUL / 2);
+        match (self.whole, one) {
+            (true, _) => u64::MAX,
+            (_, true) => 1,
+            _ => HANDFUL,
+        }
+    }
+
     /// How many of an item there are to use: in the hold and in storage.
     pub fn supply(&self, item: ItemId) -> u64 {
         self.hold.count(item) + self.stored(item)
@@ -148,7 +185,16 @@ impl Mine {
             _ => self.items.iter().map(|(item, _)| item).collect::<Vec<_>>(),
         };
         let loads = items.into_iter().map(|item| self.load(station, item));
-        loads.filter(|load| load.count() > 0).collect()
+        let mut loads: Vec<_> = loads.filter(|load| load.count() > 0).collect();
+        let part = |load: &Load| {
+            let item = self.items.get(load.item);
+            item.is_some_and(|item| item.kind.group.is_none())
+        };
+        if station == 0 && !loads.iter().all(part) {
+            // What there is to build with stays until everything else is away.
+            loads.retain(|load| !part(load));
+        }
+        loads
     }
 
     /// Brings a load to its station. Returns how many of it got there.

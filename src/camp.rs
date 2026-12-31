@@ -17,7 +17,7 @@ use crate::lift::TALL;
 use crate::research::Standing;
 use crate::rig::TANK;
 use crate::setup::{Copied, flip, flip_group};
-use crate::stores::{has_room, stow};
+use crate::stores::{fetch, parts, stow};
 use crate::world::{self, WIDTH};
 
 /// How far from a station's edge the robot reaches it, in tiles.
@@ -426,21 +426,15 @@ impl Mine {
                 self.keep_for(desk.station, Some(filter))
                     .then_some(Noise::Move)
             }
-            Order::Take(item) => {
-                let to = &mut self.hold;
-                let mut moved = station.store.move_to(items, to, item, u64::MAX);
-                if station.store.count(item) > 0 && stow(to, items, item) {
-                    moved += station.store.take(item, 1).map_or(0, |()| 1);
-                }
+            Order::Take(item, count) => {
+                let moved = fetch(station, items, &mut self.hold, item, u64::from(count));
                 (moved > 0).then_some(Noise::Move)
             }
             Order::TakeAll if pod => {
-                let to = &mut self.hold;
-                let mut moved = station.store.move_all(items, to);
-                let rest: Vec<_> = station.store.stacks().map(|stack| stack.item).collect();
-                let last = rest.into_iter().find(|&item| has_room(to, items, item));
-                if let Some(item) = last.filter(|&item| stow(to, items, item)) {
-                    moved += station.store.take(item, 1).map_or(0, |()| 1);
+                let parts: Vec<_> = parts(items).collect();
+                let mut moved = 0;
+                for item in parts {
+                    moved += fetch(station, items, &mut self.hold, item, u64::MAX);
                 }
                 (moved > 0).then_some(Noise::Move)
             }
