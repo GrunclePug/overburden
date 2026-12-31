@@ -57,12 +57,9 @@ pub fn state(game: &Mine, hatch: &Station) -> (String, bool) {
     if line.is_empty() {
         return ("Pick what it lets out of storage".to_owned(), false);
     }
-    let leads = |way: Way| {
-        let mut lanes = game.base.belts.lanes(way.after(hatch.at));
-        lanes.any(|lane| !lane.splits && lane.way == way)
-    };
-    if !Way::ALL.into_iter().any(leads) {
-        return ("Lead a conveyor away from it".to_owned(), false);
+    let fills = |way| game.would_fill(hatch.at, way);
+    if !Way::ALL.into_iter().any(fills) {
+        return ("Begin a conveyor beside it".to_owned(), false);
     }
     let none = line.iter().find(|&&pick| !about(game, pick).1);
     match none {

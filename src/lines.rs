@@ -106,6 +106,12 @@ fn fed(belts: &Lanes, pos: TilePos, way: Way) -> bool {
     lanes.any(|lane| lane.splits || lane.way == way)
 }
 
+/// The way things come onto a conveyor that turns a corner: from another one, or out
+/// of a hatch where it begins.
+fn corner(game: &Mine, pos: TilePos) -> Option<Way> {
+    (game.base.belts.bend(pos)).or_else(|| game.filled_from(pos))
+}
+
 /// Whether what leaves a tile this way gets anywhere.
 fn goes_on(game: &Mine, pos: TilePos, way: Way) -> bool {
     let to = way.after(pos);
@@ -244,7 +250,7 @@ impl Lines {
     fn belt(&self, game: &Mine, pos: TilePos, lane: &Lane<ItemId>, frame: &mut Frame<'_>) {
         let belts = &game.base.belts;
         let mid = pos.center();
-        if let Some(from) = belts.bend(pos) {
+        if let Some(from) = corner(game, pos) {
             frame.sprite(self.bend[bend(from, lane.way)], mid, Sprite::default());
             return;
         }
@@ -305,7 +311,7 @@ impl Lines {
         }
         let long = f64::from(Lanes::LONG);
         let along = (f64::from(self.run) + alpha * f64::from(SPEED)) % long / long - 0.5;
-        let from = game.base.belts.bend(pos).unwrap_or(lane.way);
+        let from = corner(game, pos).unwrap_or(lane.way);
         let way = if along < 0.0 { from } else { lane.way };
         // It doesn't stick out of a loose end.
         let end = if along < 0.0 { way.back() } else { way };

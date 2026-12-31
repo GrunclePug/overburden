@@ -519,3 +519,119 @@ fn an_older_save_keeps_its_filters() {
     assert_eq!(game.base.stations[1].filter(), Filter::items([coal]));
     assert_eq!(game.base.clip, None);
 }
+
+/// A hatch under the left end of the pod, which lets out coal.
+fn below(runner: &mut Runner) -> TilePos {
+    let pod = runner.game.base.stations[0].at;
+    let at = pod.offset(1, Machine::Pod.size()[1]);
+    for (x, y) in (-12..12).flat_map(|x| (0..4).map(move |y| (x, y))) {
+        let pos = at.offset(x, y);
+        runner.game.grid.set_front(pos, oxel_tiles::Kind::AIR);
+    }
+    let coal = item(runner, "coal");
+    hatch(runner, at, &[Order::Name(coal)]);
+    store(runner, "coal", 200);
+    at
+}
+
+/// How many things are on belts.
+fn riding(runner: &Runner) -> usize {
+    let lanes = runner.game.base.belts.iter();
+    lanes.filter(|(_, lane)| lane.ride.is_some()).count()
+}
+
+#[test]
+fn a_line_that_begins_beside_a_hatch_is_filled() {
+    let coal = |runner: &Runner| item(runner, "coal");
+    for (side, way) in [
+        (Way::Down, Way::Left),
+        (Way::Down, Way::Right),
+        (Way::Left, Way::Down),
+        (Way::Right, Way::Down),
+    ] {
+        let mut runner = start();
+        let at = below(&mut runner);
+        let first = side.after(at);
+        assert!(!runner.game.would_fill(at, side));
+        lay(&mut runner, first, way, 4);
+        assert!(runner.game.would_fill(at, side));
+        assert_eq!(runner.game.filled_from(first), Some(side));
+        let (dx, dy) = way.step();
+        let end = collect(&mut runner, first.offset(dx * 3, dy * 3), 600);
+        // It is as full as one that leads straight away.
+        assert!((34..=38).contains(&end.len()), "{side:?} {}", end.len());
+        assert!(end.iter().all(|&item| item == coal(&runner)));
+    }
+}
+
+#[test]
+fn a_line_that_passes_a_hatch_stays_clean() {
+    type Build = fn(&mut Runner, TilePos);
+    let cases: [(&str, Build); 7] = [
+        ("from behind", |runner, at| {
+            lay(runner, at.offset(1, 1), Way::Left, 5);
+        }),
+        ("around a corner", |runner, at| {
+            lay(runner, at.offset(0, 1), Way::Left, 4);
+            lay(runner, at.offset(0, 2), Way::Up, 1);
+        }),
+        ("out of a splitter", |runner, at| {
+            lay(runner, at.offset(0, 1), Way::Left, 4);
+            runner.game.base.belts.split(at.offset(1, 1));
+        }),
+        ("a splitter", |runner, at| {
+            lay(runner, at.offset(-1, 1), Way::Left, 3);
+            runner.game.base.belts.split(at.offset(0, 1));
+        }),
+        ("a crossing", |runner, at| {
+            lay(runner, at.offset(0, 1), Way::Left, 4);
+            runner.game.base.belts.lay(at.offset(0, 1), Way::Up);
+        }),
+        ("to the hatch", |runner, at| {
+            lay(runner, at.offset(0, 1), Way::Up, 1);
+        }),
+        ("from a loader", |runner, at| {
+            lay(runner, at.offset(0, 1), Way::Left, 4);
+            give(runner, "loader", 1);
+            hold(runner, Held::Machine(Machine::Loader));
+            runner.game.base.way = Way::Up;
+            assert_eq!(place(runner, at.offset(0, 2)), [Noise::Build]);
+        }),
+    ];
+    for (name, build) in cases {
+        let mut runner = start();
+        let at = below(&mut runner);
+        build(&mut runner, at);
+        wait(&mut runner, 120);
+        assert_eq!(riding(&runner), 0, "{name}");
+        assert_eq!(runner.game.filled_from(at.offset(0, 1)), None, "{name}");
+    }
+}
+
+#[test]
+fn a_line_isnt_filled_while_it_is_drawn_past_a_hatch() {
+    let mut runner = start();
+    let at = below(&mut runner);
+    give(&mut runner, "belt", 9);
+    hold(&mut runner, Held::Belt);
+    runner.game.base.way = Way::Left;
+    // From the end to the start, with a rest right under the hatch.
+    point(&mut runner, at.offset(-3, 1));
+    press(&mut runner, &[Act::Dig], &[Act::Dig]);
+    point(&mut runner, at.offset(0, 1));
+    for _ in 0..60 {
+        press(&mut runner, &[Act::Dig], &[]);
+    }
+    assert!(runner.game.would_fill(at, Way::Down));
+    assert_eq!(riding(&runner), 0);
+    point(&mut runner, at.offset(3, 1));
+    for _ in 0..5 {
+        press(&mut runner, &[Act::Dig], &[]);
+    }
+    wait(&mut runner, 60);
+    assert_eq!(riding(&runner), 0);
+    // Without what came before it, the line begins at the hatch.
+    runner.game.base.belts.take_up(at.offset(1, 1));
+    wait(&mut runner, 60);
+    assert!(riding(&runner) > 0);
+}
