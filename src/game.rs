@@ -889,6 +889,10 @@ impl Game for Mine {
             self.base.precise = !self.base.precise;
             self.say(Noise::Move, self.body.pos, Kind::AIR);
         }
+        if input.pressed(Act::Page) && !self.base.has_window() {
+            self.base.unlabelled = !self.base.unlabelled;
+            self.say(Noise::Move, self.body.pos, Kind::AIR);
+        }
         self.drive(input);
         self.left = self.aim.x < 0;
         self.deepest = self.deepest.max(self.depth());

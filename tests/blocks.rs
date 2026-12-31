@@ -1,6 +1,6 @@
 //! Building with blocks out of the hold, without a window.
 
-use overburden::base::{LANDING, Machine, Order, Station};
+use overburden::base::{Desk, LANDING, Machine, Order, Page, Station};
 use overburden::game::{Act, Held, KIT, Mine, Noise};
 use oxel_core::{InputFrame, InputScript, SimRunner};
 use oxel_inventory::ItemId;
@@ -263,4 +263,33 @@ fn precise_digging_takes_only_the_tile_under_the_pointer() {
     press(&mut runner);
     drag(&mut runner, Act::Dig, &[feet.offset(0, 5); 90]);
     assert_eq!(front(&runner, feet.offset(0, 1)), "air");
+}
+
+#[test]
+fn a_key_hides_labels_and_a_save_keeps_that() {
+    let (mut runner, _) = start();
+    let press = |runner: &mut Runner| {
+        let bit = 1 << Act::Page as u64;
+        runner.step(&InputFrame::new(bit, bit, [0, 0])).unwrap();
+        runner.step(&InputFrame::default()).unwrap();
+    };
+    assert!(!runner.game.base.unlabelled);
+    press(&mut runner);
+    assert!(runner.game.base.unlabelled);
+    let mut runner = Runner::load(&runner.save().unwrap()).unwrap();
+    assert!(runner.game.base.unlabelled);
+    // In the pod's window the same key turns the page.
+    let pod = runner.game.base.stations[0].middle();
+    runner.game.body.pos = pod;
+    runner.game.base.desk = Some(Desk {
+        station: 0,
+        page: Page::Sell,
+        plan: 0,
+    });
+    press(&mut runner);
+    assert_eq!(runner.game.base.desk.unwrap().page, Page::Store);
+    assert!(runner.game.base.unlabelled);
+    runner.game.base.desk = None;
+    press(&mut runner);
+    assert!(!runner.game.base.unlabelled);
 }

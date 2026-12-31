@@ -53,7 +53,7 @@ const ACTS: [(Act, &str); 29] = [
     (Act::Dump, "Dump dirt"),
     (Act::Use, "Open, or the main button"),
     (Act::Other, "Turn, or the second button"),
-    (Act::Page, "Next page of a window"),
+    (Act::Page, "Hide labels, or next page"),
     (Act::Overview, "Overview of the mine"),
     (Act::Whole, "Whole line, or take 100"),
     (Act::Copy, "Copy how it is set up"),

@@ -293,6 +293,8 @@ pub struct Board {
     strays: u32,
     /// How the robot digs, and whether that changed after what is in hand did.
     precise: (bool, bool),
+    /// Whether labels are hidden, and for how many ticks that has been so.
+    unlabelled: (bool, u32),
     /// Blocks placed, and platforms.
     stacked: u32,
     floored: u32,
@@ -356,6 +358,7 @@ impl Board {
             joins: 0,
             strays: 0,
             precise: (game.base.precise, false),
+            unlabelled: (game.base.unlabelled, NAMED),
             stacked: 0,
             floored: 0,
             aboard: 0,
@@ -468,6 +471,10 @@ impl Board {
                 self.precise.1 = false;
                 (game.held, 0)
             }
+        };
+        self.unlabelled = match self.unlabelled {
+            (before, ticks) if before == game.base.unlabelled => (before, ticks.saturating_add(1)),
+            (before, _) => (!before, 0),
         };
         if self.precise.0 != game.base.precise {
             self.precise = (game.base.precise, true);
@@ -586,8 +593,12 @@ impl Board {
         }
         let warns = self.goods.options.warnings && !self.windows.is_open();
         if !self.windows.is_open() {
-            self.node_tag(&mut panel, game, view);
-            let sign = self.prompt(&mut panel, game, view);
+            let sign = if game.base.unlabelled {
+                None
+            } else {
+                self.node_tag(&mut panel, game, view);
+                self.prompt(&mut panel, game, view)
+            };
             if warns {
                 let alerts = &self.windows.alerts;
                 alerts.over(&mut panel, &self.goods, game, view, sign);
@@ -743,6 +754,17 @@ impl Board {
         }
         let part = ease((ticks + 1) as f32 / PROMPT);
         panel.prompt(x, y, key.as_deref(), name, part);
+    }
+
+    /// What the key for labels just did.
+    fn labels(&self) -> Option<String> {
+        let (hidden, ticks) = self.unlabelled;
+        let key = self.goods.key(Act::Page).filter(|_| ticks < NAMED)?;
+        Some(if hidden {
+            format!("Labels hidden. {key} shows them again.")
+        } else {
+            "Labels shown".to_owned()
+        })
     }
 
     /// What the player just did with how one is set up.
@@ -1092,7 +1114,8 @@ impl Board {
         if !self.windows.is_open() {
             touch.claims.push([x, y, wide, 44]);
         }
-        let passed = self.passed(game).map(|text| (text, true));
+        let passed = self.labels().or_else(|| self.passed(game));
+        let passed = passed.map(|text| (text, true));
         let passed = passed.or_else(|| self.marked(game));
         let calm = passed.is_none() && self.full == 0 && !game.low && !self.windows.is_open();
         let mut at = (x + 9) as f32;

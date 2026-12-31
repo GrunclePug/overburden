@@ -104,7 +104,7 @@ An installed game starts with `overburden`.
 | R | The blue button in a window. Outside, turn around the line of conveyors you point at, or turn a loader, a splitter's settings or what is in hand. While you draw a line, turn a corner |
 | C | Copy how the loader, splitter or hatch under the pointer is set up, and take one like it in hand if you have any |
 | V | Paste that onto the one of its kind under the pointer. Hold it to go over many |
-| Tab | The pod's next page |
+| Tab | Hide the labels over machines, nodes and the elevator while you build, or show them again. In the pod, the next page |
 | M | Open the overview of the mine, anywhere |
 | X | Dump all the dirt you carry |
 | -, = | Zoom |

@@ -395,6 +395,10 @@ pub struct Base {
     /// Whether a tool digs only the tile under the pointer. Otherwise it finds
     /// what is in the way there.
     pub precise: bool,
+    /// Whether the labels over machines, nodes and the elevator stay hidden, so that they
+    /// aren't in the way. The keys on them work all the same.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub unlabelled: bool,
     /// How splitters treat their sides, unless they just share evenly. The belts
     /// only know the items that this comes down to.
     pub sorts: BTreeMap<TilePos, Sides>,
