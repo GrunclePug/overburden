@@ -1,23 +1,29 @@
-//! Hatches, which let conveyors and loaders in and out of storage, and the ducts
-//! that take storage along to them.
+//! Hatches, which let conveyors and loaders in and out of machines and storage, and
+//! the ducts that take storage along to them.
 //!
-//! A hatch goes on the pod or on a duct. While it is joined to the pod it is as
-//! good as a piece of its wall. Besides, it lets out what the player lined up on
-//! every conveyor that leads away from it, and on every line that begins beside it.
-//! One that only passes by stays as it is.
+//! A hatch is as good as a piece of the wall of what it is on: the pod, also by way
+//! of a duct, or else a machine. Conveyors go straight into those as well, but
+//! nothing comes out onto one without a hatch or a loader. A hatch fills every
+//! conveyor that leads away from it, and every line that begins beside it. One that
+//! only passes by stays as it is.
+//!
+//! A machine lets out all that it made, or only what the player lined up. Storage
+//! lets out nothing else.
 
 use oxel_inventory::ItemId;
-use oxel_inventory::container::Container;
+use oxel_inventory::container::{Container, Rule, Slot, Stack};
 use oxel_tiles::{Belts, Kind, Lane, Net, TilePos, Way};
 use serde::{Deserialize, Serialize};
 
-use crate::base::{Machine, Order, Station};
+use crate::base::{Base, Machine, Order, Station};
 use crate::belts::{SPAN, Stroke};
 use crate::game::{Mine, Noise};
 use crate::items::{Group, Items};
 
 /// How many places a hatch's line has.
 pub const LINE: usize = 8;
+/// How far the robot sees that a line gets nothing, in tiles.
+const NEAR: f64 = 12.0;
 /// The most tiles that a drag goes on in a tick.
 const FAST: i32 = 40;
 
@@ -103,22 +109,26 @@ impl Outlet {
         self.line = renumbered(line, now);
     }
 
-    /// What leaves next on a side, and its place in the line.
-    fn next(&self, side: Way, items: &Items, store: &Container) -> Option<(usize, ItemId)> {
+    /// What leaves next on a side of all that is `there`, and its place in the line.
+    fn next(
+        &self,
+        side: Way,
+        items: &Items,
+        there: impl Fn(&ItemId) -> bool,
+    ) -> Option<(usize, ItemId)> {
         let turn = &self.turns[side as usize];
-        let there = |item: &ItemId| store.count(*item) > 0;
         let long = self.line.len();
         let mut places = (0..long).map(|i| (turn.at + i) % long);
         places.find_map(|at| {
             let item = match self.line[at] {
-                Pick::Item(item) => Some(item).filter(there),
+                Pick::Item(item) => Some(item).filter(&there),
                 Pick::Any(group) => {
                     let all = items
                         .iter()
                         .filter(|(_, item)| item.kind.group == Some(group));
                     let mut last = turn.last.iter();
                     let last = last.find(|last| last.0 == group).map(|last| last.1);
-                    after(all.map(|(id, _)| id).filter(there), last)
+                    after(all.map(|(id, _)| id).filter(&there), last)
                 }
             };
             Some((at, item?))
@@ -148,17 +158,13 @@ pub(crate) fn renumbered(
     line.filter_map(pick).collect()
 }
 
-/// The station on a tile, as conveyors and loaders see it: a hatch that is joined
-/// to the pod is the pod. `Err` if the hatch leads nowhere.
+/// The station on a tile, as conveyors and loaders see it: a hatch is what it is on.
+/// `Err` if it is on nothing.
 pub(crate) fn behind(stations: &[Station], pos: TilePos) -> Result<Option<usize>, ()> {
     let index = stations.iter().position(|station| station.covers(pos));
     match index {
         Some(index) if stations[index].machine == Machine::Hatch => {
-            if stations[index].joined {
-                Ok(Some(0))
-            } else {
-                Err(())
-            }
+            stations[index].host.map(Some).ok_or(())
         }
         _ => Ok(index),
     }
@@ -178,15 +184,18 @@ fn leads_away(belts: &Belts<ItemId>, pos: TilePos, side: Way) -> bool {
 }
 
 /// Whether a line begins on a tile and runs past a hatch, which has the tile on this
-/// side. If anything else fills the line there, it doesn't begin with the hatch.
-fn begins(belts: &Belts<ItemId>, stations: &[Station], pos: TilePos, side: Way) -> bool {
+/// side.
+fn begins_past(belts: &Belts<ItemId>, stations: &[Station], pos: TilePos, side: Way) -> bool {
+    let mut lanes = belts.lanes(pos);
+    lanes.all(|lane| lane.way.upright() != side.upright()) && begins(belts, stations, pos)
+}
+
+/// Whether a line begins on a tile, and nothing fills it there.
+fn begins(belts: &Belts<ItemId>, stations: &[Station], pos: TilePos) -> bool {
     let mut lanes = belts.lanes(pos);
     let (Some(lane), None) = (lanes.next(), lanes.next()) else {
         return false;
     };
-    if lane.splits || lane.way.upright() == side.upright() {
-        return false;
-    }
     let behind = lane.way.back();
     let mut others = Way::ALL.into_iter().filter(|&other| other != lane.way);
     let joined = others.any(|other| {
@@ -195,17 +204,58 @@ fn begins(belts: &Belts<ItemId>, stations: &[Station], pos: TilePos, side: Way) 
     });
     let fills = |station: &Station| match station.machine {
         Machine::Loader => station.ends()[1] == pos,
-        Machine::Rig => station.covers(behind.after(pos)),
-        Machine::Hatch => station.lets_out() && station.covers(behind.after(pos)),
+        Machine::Hatch => station.covers(behind.after(pos)) && lets_out(stations, station),
         _ => false,
     };
-    !joined && !stations.iter().any(fills)
+    !lane.splits && !joined && !stations.iter().any(fills)
 }
 
-impl Station {
-    /// Whether this is a hatch that lets things out of storage.
-    pub fn lets_out(&self) -> bool {
-        self.joined && !self.outlet.is_empty()
+/// Whether a station is a hatch that things come out of.
+fn lets_out(stations: &[Station], hatch: &Station) -> bool {
+    hatch.host.is_some_and(|host| match stations[host].machine {
+        Machine::Pod => !hatch.outlet.is_empty(),
+        _ => stations[host].product().is_some(),
+    })
+}
+
+/// The tiles around a station, and the way that leads there from it.
+fn rim(station: &Station) -> impl Iterator<Item = (TilePos, Way)> {
+    let [w, h] = station.machine.size();
+    let sides = (0..h).flat_map(move |y| [(-1, y, Way::Left), (w, y, Way::Right)]);
+    let ends = (0..w).flat_map(move |x| [(x, -1, Way::Up), (x, h, Way::Down)]);
+    let at = station.at;
+    sides
+        .chain(ends)
+        .map(move |(x, y, way)| (at.offset(x, y), way))
+}
+
+impl Base {
+    /// Auto drills once dropped what they dug on conveyors that led away. Puts a
+    /// loader between the two, so that all goes on as it did.
+    pub(crate) fn add_loaders(&mut self) {
+        let mut loaders = Vec::new();
+        for rig in self.stations.iter().filter(|s| s.machine == Machine::Rig) {
+            for (at, way) in rim(rig) {
+                if !leads_away(&self.belts, at, way) || !begins(&self.belts, &self.stations, at) {
+                    continue;
+                }
+                let ride = self
+                    .belts
+                    .take_up(at)
+                    .into_iter()
+                    .find_map(|lane| lane.ride);
+                let stack = ride.map(|ride| Stack::new(ride.item, 1));
+                let arm = Slot {
+                    stack,
+                    ..Slot::new(Rule::Any, Some(1))
+                };
+                loaders.push(Station {
+                    way,
+                    ..Station::holding(Machine::Loader, at, Container::fixed(vec![arm]))
+                });
+            }
+        }
+        self.stations.extend(loaders);
     }
 }
 
@@ -213,7 +263,7 @@ impl Mine {
     /// Whether a hatch here would fill the conveyor on this side of it.
     pub fn would_fill(&self, hatch: TilePos, side: Way) -> bool {
         let (belts, pos) = (&self.base.belts, side.after(hatch));
-        leads_away(belts, pos, side) || begins(belts, &self.base.stations, pos, side)
+        leads_away(belts, pos, side) || begins_past(belts, &self.base.stations, pos, side)
     }
 
     /// The way that things come onto the conveyor on a tile, if its line begins there
@@ -222,32 +272,51 @@ impl Mine {
         let stations = &self.base.stations;
         Way::ALL.into_iter().find(|side| {
             let hatch = side.back().after(pos);
-            let mut hatches = stations.iter().filter(|station| station.lets_out());
-            hatches.any(|station| station.at == hatch)
-                && begins(&self.base.belts, stations, pos, *side)
+            let mut hatches = stations.iter().filter(|station| station.at == hatch);
+            hatches.any(|station| lets_out(stations, station))
+                && begins_past(&self.base.belts, stations, pos, *side)
         })
     }
 
-    /// Finds out which hatches are joined to the pod.
+    /// Whether a line by the robot begins at a machine that makes something, but there
+    /// is neither a hatch nor a loader in between.
+    pub fn is_dry(&self) -> bool {
+        let (belts, stations) = (&self.base.belts, &self.base.stations);
+        let near = |station: &&Station| station.middle().distance(self.body.pos) < NEAR;
+        let makes = |station: &&Station| station.product().is_some();
+        let dry = |(pos, way)| leads_away(belts, pos, way) && begins(belts, stations, pos);
+        let mut machines = stations.iter().filter(makes).filter(near);
+        machines.any(|station| rim(station).any(dry))
+    }
+
+    /// Finds out what every hatch is on.
     pub(crate) fn join(&mut self) {
         let net = self.piped();
-        let Some((pod, others)) = self.base.stations.split_first_mut() else {
-            return;
-        };
-        for hatch in others {
-            hatch.joined = hatch.machine == Machine::Hatch
-                && around(hatch.at).any(|pos| net.has(pos) || pod.covers(pos));
+        for index in 0..self.base.stations.len() {
+            let station = &self.base.stations[index];
+            let hatch = (station.machine == Machine::Hatch).then_some(station.at);
+            self.base.stations[index].host = hatch.and_then(|at| self.host(&net, at));
         }
     }
 
-    /// Whether a hatch on this tile would be joined to the pod.
-    pub fn would_join(&self, at: TilePos) -> bool {
-        let Some(pod) = self.base.stations.first() else {
-            return false;
-        };
-        let net = self.piped();
-        let mut near = around(at);
-        near.any(|pos| net.has(pos) || pod.covers(pos))
+    /// What a hatch on this tile would be on.
+    pub fn would_join(&self, at: TilePos) -> Option<usize> {
+        self.host(&self.piped(), at)
+    }
+
+    /// What a hatch on this tile is on, with the ducts that are joined to the pod.
+    /// The pod goes first, and then machines that make something.
+    fn host(&self, net: &Net, at: TilePos) -> Option<usize> {
+        let stations = &self.base.stations;
+        let pod = stations.first()?;
+        if around(at).any(|pos| net.has(pos) || pod.covers(pos)) {
+            return Some(0);
+        }
+        let beside = |station: &Station| around(at).any(|pos| station.covers(pos));
+        let makes = |station: &Station| station.product().is_some() && beside(station);
+        let burns = |station: &Station| station.machine == Machine::Post && beside(station);
+        let first = stations.iter().position(makes);
+        first.or_else(|| stations.iter().position(burns))
     }
 
     /// The ducts that are joined to the pod.
@@ -272,27 +341,49 @@ impl Mine {
         );
         for index in 1..self.base.stations.len() {
             let stations = &mut self.base.stations;
-            if !stations[index].lets_out() {
+            if !lets_out(stations, &stations[index]) {
                 continue;
             }
+            let Some(host) = stations[index].host else {
+                continue;
+            };
+            let slot = stations[host].product();
             for way in Way::ALL {
                 let pos = way.after(stations[index].at);
                 let free = |lane: &Lane<ItemId>| !lane.splits && lane.ride.is_none();
                 if !belts.lanes(pos).any(free)
                     || !(leads_away(belts, pos, way)
-                        || settled && begins(belts, stations, pos, way))
+                        || settled && begins_past(belts, stations, pos, way))
                 {
                     continue;
                 }
-                let Some((pod, others)) = stations.split_first_mut() else {
-                    return;
+                let (line, store) = (&stations[index].outlet, &stations[host].store);
+                let next = match slot.map(|slot| store.get(slot)) {
+                    // All that a machine made.
+                    Some(made) if line.is_empty() => made.map(|made| (None, made.item)),
+                    Some(made) => {
+                        let there = |item: &ItemId| made.is_some_and(|made| made.item == *item);
+                        let next = line.next(way, &self.items, there);
+                        next.map(|(at, item)| (Some(at), item))
+                    }
+                    None => {
+                        let next = line.next(way, &self.items, |&item| store.count(item) > 0);
+                        next.map(|(at, item)| (Some(at), item))
+                    }
                 };
-                let hatch = &mut others[index - 1];
-                let Some(next) = hatch.outlet.next(way, &self.items, &pod.store) else {
+                let Some((at, item)) = next else {
                     break;
                 };
-                if belts.put_along(pos, way, next.1) && pod.store.take(next.1, 1).is_ok() {
-                    hatch.outlet.went(way, next);
+                if !belts.put_along(pos, way, item) {
+                    continue;
+                }
+                let store = &mut stations[host].store;
+                match slot {
+                    Some(slot) => _ = store.take_from(slot, 1),
+                    None => _ = store.take(item, 1),
+                }
+                if let Some(at) = at {
+                    stations[index].outlet.went(way, (at, item));
                 }
             }
         }
@@ -302,7 +393,7 @@ impl Mine {
     /// `None` if the order isn't one for hatches.
     pub(crate) fn line_up(&mut self, index: usize, order: Order) -> Option<bool> {
         let hatch = &mut self.base.stations[index];
-        let joined = hatch.joined;
+        let pod = hatch.host == Some(0);
         let outlet = &mut hatch.outlet;
         Some(match order {
             Order::Name(item) => {
@@ -317,11 +408,11 @@ impl Mine {
             }
             Order::Lock(None) => outlet.set(Vec::new()),
             // The robot can put things in as well.
-            Order::Put(item) if joined => {
+            Order::Put(item) if pod => {
                 let load = self.load(0, item);
                 self.haul(0, load) > 0
             }
-            Order::PutAll if joined => {
+            Order::PutAll if pod => {
                 let loads = self.filling(0).into_iter();
                 loads.map(|load| self.haul(0, load)).sum::<u64>() > 0
             }

@@ -1,6 +1,6 @@
 [package]
 name = "overburden"
-version = "0.20.1"
+version = "0.21.0"
 edition = "2024"
 rust-version = "1.100"
 description = "A side-on 2D mining game in pixel art, where a robot digs down through ever harder layers"

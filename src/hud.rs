@@ -18,6 +18,7 @@ use crate::feeders::{metal, soft};
 use crate::options::Options;
 use crate::panel::{CREAM, GOLD, LOOKS, Panel, RED, ROW, Slot, Stuff, WHITE, places, rows_height};
 use crate::scene::MineScene;
+use crate::spout;
 use crate::steps::{self, Known, Step};
 pub use crate::stock::color;
 use crate::stock::{Goods, Line, Purse, label};
@@ -408,8 +409,8 @@ impl Board {
         self.known.split |= belts.iter().any(|(_, lane)| lane.splits);
         let loader = |station: &Station| station.machine == Machine::Loader;
         self.known.loaded |= game.base.stations.iter().any(loader);
-        let joined = |station: &Station| station.joined;
-        self.known.hatched |= game.base.stations.iter().any(joined);
+        let hatched = |station: &Station| station.host.is_some();
+        self.known.hatched |= game.base.stations.iter().any(hatched);
         self.known.ducted |= game.base.ducts.len() >= LINE;
         self.node = pointed(game).map(|node| match self.node {
             Some((before, ticks)) if before == node => (node, ticks.saturating_add(1)),
@@ -677,8 +678,7 @@ impl Board {
         };
         let name = match fixture {
             Fixture::Loader(_) => Machine::Loader.label(),
-            Fixture::Hatch(index) if game.base.stations[index].joined => Machine::Hatch.label(),
-            Fixture::Hatch(_) => "Hatch, not joined to the pod",
+            Fixture::Hatch(index) => spout::title(game, &game.base.stations[index]),
             Fixture::Splitter(_) => "Splitter",
         };
         let key = self.goods.click();
@@ -1139,6 +1139,7 @@ impl Board {
                     | Step::Wrench
                     | Step::Lay
                     | Step::Floor
+                    | Step::Dry
                     | Step::Load
                     | Step::Split
                     | Step::Hatch

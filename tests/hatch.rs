@@ -1,12 +1,12 @@
 //! Hatches, ducts and what filters pick, without a window.
 
-use overburden::base::{IN, LANDING, Machine, Order, Station};
+use overburden::base::{IN, LANDING, Machine, OUT, Order, Station};
 use overburden::game::{Act, Held, KIT, Mine, Noise};
 use overburden::hatch::{LINE, Pick};
 use overburden::items::Group;
 use overburden::setup::{Sides, Sort, flip, flip_group};
 use oxel_core::{InputFrame, SimRunner};
-use oxel_inventory::container::Stack;
+use oxel_inventory::container::{Container, Stack};
 use oxel_inventory::{Filter, ItemId};
 use oxel_tiles::{Aim, Kind, TilePos, Way};
 
@@ -133,7 +133,7 @@ fn count(all: &[ItemId], one: ItemId) -> usize {
 }
 
 fn is_joined(runner: &Runner, index: usize) -> bool {
-    runner.game.base.stations[index].joined
+    runner.game.base.stations[index].host == Some(0)
 }
 
 #[test]
@@ -634,4 +634,89 @@ fn a_line_isnt_filled_while_it_is_drawn_past_a_hatch() {
     runner.game.base.belts.take_up(at.offset(1, 1));
     wait(&mut runner, 60);
     assert!(riding(&runner) > 0);
+}
+
+/// Adds a machine without paying for it.
+fn put(runner: &mut Runner, machine: Machine, at: TilePos) -> usize {
+    let game = &mut runner.game;
+    let station = Station::new(machine, at, &game.items, &game.recipes);
+    game.base.stations.push(station);
+    game.base.stations.len() - 1
+}
+
+/// Puts so many of an item in a slot, whatever it is for.
+fn fill(runner: &mut Runner, index: usize, slot: usize, name: &str, count: u64) {
+    let stack = Stack::new(item(runner, name), count);
+    let store = &runner.game.base.stations[index].store;
+    let mut slots = store.slots().to_vec();
+    slots[slot].stack = Some(stack);
+    runner.game.base.stations[index].store = Container::fixed(slots);
+}
+
+#[test]
+fn a_hatch_opens_a_furnace_both_ways() {
+    let mut runner = start();
+    let pod = runner.game.base.stations[0].at;
+    let at = pod.offset(9, 1);
+    let furnace = put(&mut runner, Machine::Furnace, at);
+    let copper_bar = item(&runner, "copper_bar");
+    fill(&mut runner, furnace, OUT, "copper_bar", 40);
+    let out = hatch(&mut runner, at.offset(3, 1), &[]);
+    assert_eq!(runner.game.base.stations[out].host, Some(furnace));
+    // Without a word it lets out all that was made, and nothing that goes in.
+    fill(&mut runner, furnace, IN, "iron", 20);
+    lay(&mut runner, at.offset(4, 1), Way::Right, 4);
+    let bars = collect(&mut runner, at.offset(7, 1), 600);
+    assert!((34..=38).contains(&bars.len()), "{}", bars.len());
+    assert!(bars.iter().all(|&item| item == copper_bar));
+
+    // Told to let out something else, it keeps them.
+    fill(&mut runner, furnace, OUT, "copper_bar", 40);
+    collect(&mut runner, at.offset(7, 1), 100);
+    let iron_bar = item(&runner, "iron_bar");
+    hold(&mut runner, Held::Nothing);
+    place(&mut runner, at.offset(3, 1));
+    assert_eq!(click(&mut runner, Order::Name(iron_bar)), [Noise::Move]);
+    assert_eq!(click(&mut runner, Order::PutAll), [Noise::Refuse]);
+    click(&mut runner, Order::Close);
+    collect(&mut runner, at.offset(7, 1), 100);
+    assert_eq!(collect(&mut runner, at.offset(7, 1), 200), []);
+    fill(&mut runner, furnace, OUT, "iron_bar", 40);
+    let bars = collect(&mut runner, at.offset(7, 1), 200);
+    assert!(bars.len() > 8 && bars.iter().all(|&item| item == iron_bar));
+
+    // What comes in through one goes where it belongs.
+    let into = hatch(&mut runner, at.offset(1, -1), &[]);
+    assert_eq!(runner.game.base.stations[into].host, Some(furnace));
+    lay(&mut runner, at.offset(1, -4), Way::Down, 3);
+    let coal = item(&runner, "coal");
+    assert!(runner.game.base.belts.put(at.offset(1, -3), coal));
+    wait(&mut runner, 100);
+    let stored = &runner.game.base.stations[furnace];
+    assert!(stored.heat > 0 || stored.store.count(coal) == 1);
+}
+
+#[test]
+fn a_hatch_is_on_the_pod_first() {
+    let mut runner = start();
+    let pod = runner.game.base.stations[0].at;
+    // Between the pod and a furnace.
+    put(&mut runner, Machine::Furnace, pod.offset(7, 2));
+    let both = hatch(&mut runner, pod.offset(6, 3), &[]);
+    assert_eq!(runner.game.base.stations[both].host, Some(0));
+    // Between a post, which only burns coal, and a furnace.
+    let post = put(&mut runner, Machine::Post, pod.offset(12, 2));
+    let last = put(&mut runner, Machine::Furnace, pod.offset(15, 2));
+    let [w, _] = Machine::Post.size();
+    let at = pod.offset(12 + w, 3);
+    runner.game.base.stations[last].at = pod.offset(13 + w, 2);
+    let between = hatch(&mut runner, at, &[]);
+    assert_eq!(runner.game.base.stations[between].host, Some(last));
+    // Without the furnace it is on the post, and then on nothing.
+    for (gone, host) in [(last, Some(post)), (post, None)] {
+        hold(&mut runner, Held::Wrench);
+        let tile = runner.game.base.stations[gone].at;
+        place(&mut runner, tile);
+        assert_eq!(runner.game.base.stations.last().unwrap().host, host);
+    }
 }

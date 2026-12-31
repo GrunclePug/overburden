@@ -144,7 +144,7 @@ impl Station {
             way: Way::default(),
             outlet: Outlet::default(),
             last: None,
-            joined: false,
+            host: None,
         }
     }
 

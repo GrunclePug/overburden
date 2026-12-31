@@ -121,9 +121,9 @@ pub struct Station {
     /// What a loader took out of storage last, if it takes turns.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last: Option<ItemId>,
-    /// Whether a hatch is joined to the pod.
+    /// The station that a hatch is on.
     #[serde(skip)]
-    pub joined: bool,
+    pub host: Option<usize>,
 }
 
 impl Station {
@@ -146,6 +146,11 @@ impl Station {
             Machine::Lab | Machine::Hatch => Container::fixed(Vec::new()),
             Machine::Loader => Container::fixed(vec![Slot::new(Rule::Any, Some(1))]),
         };
+        Self::holding(machine, at, store)
+    }
+
+    /// Any station but a winch with this in it.
+    pub(crate) fn holding(machine: Machine, at: TilePos, store: Container) -> Self {
         Self {
             machine,
             at,
@@ -156,7 +161,7 @@ impl Station {
             way: Way::default(),
             outlet: Outlet::default(),
             last: None,
-            joined: false,
+            host: None,
         }
     }
 

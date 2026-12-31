@@ -915,7 +915,7 @@ impl Game for Mine {
 
     const SAVES: Option<SaveKind> = Some(SaveKind {
         game: "overburden",
-        version: 5,
+        version: 6,
     });
 
     fn save(&self, _: &Sim, out: &mut GameState) -> Result<(), SaveError> {
@@ -1104,12 +1104,30 @@ impl Game for Mine {
                 save.state.push((name.to_owned(), raw("[]")));
             }
             save.version = 5;
+        }
+        if save.version == 5 {
+            // Its auto drills filled conveyors without a loader.
+            let base = save.state.iter_mut().find(|(name, _)| name == "base");
+            if let Some((name, value)) = base {
+                let mut base: Base =
+                    ron::from_str(value.get_ron()).map_err(|source| SaveError::Deserialize {
+                        name: name.clone(),
+                        source: Box::new(source),
+                    })?;
+                base.add_loaders();
+                let text = ron::to_string(&base).map_err(|source| SaveError::Serialize {
+                    name: name.clone(),
+                    source,
+                })?;
+                *value = raw(&text);
+            }
+            save.version = 6;
             return Ok(());
         }
         Err(SaveError::NoMigration {
             game: save.game.clone(),
             found: save.version,
-            supported: 5,
+            supported: 6,
         })
     }
 

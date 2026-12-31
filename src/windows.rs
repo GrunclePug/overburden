@@ -678,7 +678,8 @@ impl Windows {
             Machine::Loader => self.loader,
             Machine::Hatch => self.hatch,
         };
-        let esc = Self::head(panel, touch, rect, icon, station.machine.label());
+        let name = station.machine.label();
+        let esc = Self::head(panel, touch, rect, icon, name);
         if station.machine == Machine::Winch {
             self.winch.1.draw(panel, sight, touch, icon, rect);
             let aboard = game.base.riding == Some(desk.station);
@@ -693,7 +694,7 @@ impl Windows {
                     if spot.covers {
                         // Between the title and the chip to pack up.
                         let chip = panel.canvas().width(self.pack_text()) + 20;
-                        let title = panel.canvas().width(station.machine.label());
+                        let title = panel.canvas().width(name);
                         let at = [pack[0] - chip, y + 12];
                         Self::money(panel, goods, at, purse, x + 39 + title);
                     }

@@ -266,7 +266,7 @@ fn a_world_from_before_the_research_loads() {
     let mut text = runner.save().unwrap();
     // What version 4 wrote.
     for (new, old) in [
-        ("version: 5", "version: 4"),
+        ("version: 6", "version: 4"),
         ("(\"charges\", []),", ""),
         ("(\"studied\", []),", ""),
         (

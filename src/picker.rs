@@ -123,10 +123,14 @@ pub fn waits(game: &Mine, loader: &Station) -> Option<&'static str> {
     };
     let hatch = |station: &Station| station.machine == Machine::Hatch;
     let ends = loader.ends().map(at);
-    if ends.iter().flatten().any(|end| hatch(end) && !end.joined) {
-        return Some("Its hatch isn't joined up");
+    if ends
+        .iter()
+        .flatten()
+        .any(|end| hatch(end) && end.host.is_none())
+    {
+        return Some("Its hatch is on nothing");
     }
-    let stores = |station: &Station| hatch(station) || station.machine == Machine::Pod;
+    let stores = |station: &Station| station.host == Some(0) || station.machine == Machine::Pod;
     let needs = ends[0].is_some_and(stores) && loader.filter().is_empty();
     needs.then_some("Pick what it takes out of storage")
 }

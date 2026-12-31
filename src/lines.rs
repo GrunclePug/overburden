@@ -30,7 +30,7 @@ const EDGE: [f32; 4] = [1.0, 0.1, 0.07, 1.0];
 /// that while there is one in hand.
 const BEHIND: [f32; 4] = [0.8, 0.8, 0.84, 1.0];
 const THROUGH: [f32; 4] = [0.8, 0.95, 1.0, 0.45];
-/// The light of a hatch that is joined to the pod, and of one that isn't.
+/// The light of a hatch that is on something, and of one that isn't.
 const JOINED: u32 = 0x8fdc55;
 const LOOSE: u32 = 0xff4a3a;
 
@@ -428,10 +428,11 @@ impl Lines {
         }
     }
 
-    /// The lights of a hatch: what it lets out, or whether it is joined to the pod.
-    fn lights(&self, game: &Mine, line: &[Pick], joined: bool, mid: DVec2, frame: &mut Frame<'_>) {
+    /// The lights of a hatch: what it was told to let out, or whether it is `on`
+    /// anything.
+    fn lights(&self, game: &Mine, line: &[Pick], on: bool, mid: DVec2, frame: &mut Frame<'_>) {
         let mut colors = Vec::new();
-        for pick in line.iter().filter(|_| joined) {
+        for pick in line.iter().filter(|_| on) {
             let item = match *pick {
                 Pick::Item(item) => Some(item),
                 Pick::Any(group) => members(&game.items, group).next().map(|(item, _)| item),
@@ -440,7 +441,7 @@ impl Lines {
             colors.extend(color.filter(|color| !colors.contains(color)));
         }
         if colors.is_empty() {
-            colors.push(shade(if joined { JOINED } else { LOOSE }));
+            colors.push(shade(if on { JOINED } else { LOOSE }));
         }
         Self::pips(&colors, mid, frame);
     }
@@ -460,7 +461,7 @@ impl Lines {
             if hatch.machine == Machine::Hatch {
                 let mid = hatch.middle();
                 frame.sprite(self.hatch, mid, Sprite::default());
-                self.lights(game, &hatch.outlet.line, hatch.joined, mid, frame);
+                self.lights(game, &hatch.outlet.line, hatch.host.is_some(), mid, frame);
             }
         }
         for station in &game.base.stations {
@@ -571,7 +572,7 @@ impl Lines {
                     Some(Copied::Hatch(line)) => &**line,
                     _ => &[],
                 };
-                self.lights(game, line, game.would_join(spot), mid, frame);
+                self.lights(game, line, game.would_join(spot).is_some(), mid, frame);
             }
             Held::Machine(_) => {
                 self.loader(mid, way, 0.0, tint, frame);

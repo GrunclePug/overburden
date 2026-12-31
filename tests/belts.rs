@@ -692,9 +692,8 @@ fn loaders_make_a_furnace_work_by_itself() {
     assert_eq!(stored(&runner, "copper_bar"), 20);
 }
 
-#[test]
-fn an_auto_drill_drops_what_it_digs_on_a_belt_that_leads_away() {
-    let mut runner = start();
+/// An auto drill on a node of copper with three pieces of coal, and room around it.
+fn drill(runner: &mut Runner) -> (usize, TilePos) {
     let game = &mut runner.game;
     let copper = game.tiles.find("copper").unwrap();
     let node = game.nodes.iter().find(|node| node.ore == copper).unwrap();
@@ -702,30 +701,89 @@ fn an_auto_drill_drops_what_it_digs_on_a_belt_that_leads_away() {
     for (x, y) in (-8..4).flat_map(|x| (0..4).map(move |y| (x, y))) {
         game.grid.set_front(at.offset(x, y), Kind::AIR);
     }
-    let rig = put(&mut runner, Machine::Rig, at);
-    let coal = Stack::new(item(&runner, "coal"), 3);
+    let rig = put(runner, Machine::Rig, at);
+    let coal = Stack::new(item(runner, "coal"), 3);
     let game = &mut runner.game;
     let store = &mut game.base.stations[rig].store;
     assert_eq!(store.put_in(&game.items, TANK, coal), 3);
-    // One leads in, with coal, and the other one leads away.
-    line(&mut runner, at.offset(-6, 1), 6, &["coal"]);
+    (rig, at)
+}
+
+/// What rides on belts in a row, from the left.
+fn row(runner: &Runner, y: i32) -> Vec<ItemId> {
+    let on = runner.game.base.belts.iter();
+    let on = on.filter(|(pos, _)| pos.y == y);
+    on.filter_map(|(_, lane)| Some(lane.ride?.item)).collect()
+}
+
+#[test]
+fn an_auto_drill_needs_a_loader_or_a_hatch_to_fill_a_belt() {
+    for through in [None, Some(Machine::Loader), Some(Machine::Hatch)] {
+        let mut runner = start();
+        let (rig, at) = drill(&mut runner);
+        // One belt leads in, with coal, and the other one leads away.
+        line(&mut runner, at.offset(-6, 1), 6, &["coal"]);
+        let first = 1 + i32::from(through.is_some());
+        for x in first..first + 5 {
+            runner.game.base.belts.lay(at.offset(-x, 3), Way::Left);
+        }
+        match through {
+            Some(Machine::Loader) => _ = load(&mut runner, at.offset(-1, 3), Way::Left, None),
+            Some(_) => {
+                give(&mut runner, "hatch", 1);
+                hold(&mut runner, Held::Machine(Machine::Hatch));
+                runner.game.body.pos = at.offset(-5, 2).center();
+                let noises = drag(&mut runner, Act::Dig, &[at.offset(-1, 3)]);
+                assert!(noises.contains(&Noise::Build));
+                assert_eq!(runner.game.base.stations.last().unwrap().host, Some(rig));
+                hold(&mut runner, Held::Nothing);
+            }
+            None => {}
+        }
+        play(&mut runner, 3000, "[]");
+        let copper = item(&runner, "copper");
+        let full: &[ItemId] = if through.is_some() { &[copper; 5] } else { &[] };
+        assert_eq!(row(&runner, at.y + 3), full, "{through:?}");
+        assert!(inside(&runner, rig, STASH) > 0, "the rest stays there");
+        // Three pieces of the six have burned.
+        assert_eq!(inside(&runner, rig, TANK), 3, "the coal went in");
+        runner.game.body.pos = at.offset(-3, 2).center();
+        assert_eq!(runner.game.is_dry(), through.is_none());
+    }
+}
+
+#[test]
+fn auto_drills_of_older_worlds_get_a_loader() {
+    let mut runner = start();
+    let (rig, at) = drill(&mut runner);
+    let stone = item(&runner, "stone");
     for x in 1..6 {
         runner.game.base.belts.lay(at.offset(-x, 3), Way::Left);
     }
-    play(&mut runner, 3000, "[]");
-    let copper = item(&runner, "copper");
-    let belts = &runner.game.base.belts;
-    let on = belts.iter();
-    let on: Vec<_> = on
-        .filter_map(|(pos, lane)| Some((pos.y, lane.ride?.item)))
-        .collect();
-    assert_eq!(on, [(at.y + 3, copper); 5], "it is full of ore");
-    assert!(
-        inside(&runner, rig, STASH) > 0,
-        "the rest stays in the drill"
+    // One that leads in, and one that only passes, stay as they are.
+    line(&mut runner, at.offset(-6, 1), 6, &[]);
+    runner.game.base.belts.put(at.offset(-1, 3), stone);
+    let mut text = runner.save().unwrap();
+    assert!(text.contains("version: 6"));
+    text = text.replacen("version: 6", "version: 5", 1);
+    let mut old = Runner::load(&text).unwrap();
+    let stations = &old.game.base.stations;
+    assert_eq!(stations.len(), 3);
+    let loader = &stations[2];
+    assert_eq!(
+        (loader.machine, loader.at),
+        (Machine::Loader, at.offset(-1, 3))
     );
-    // Three pieces of the six have burned.
-    assert_eq!(inside(&runner, rig, TANK), 3, "the coal went in");
+    assert_eq!((loader.way, loader.grips()), (Way::Left, Some(stone)));
+    assert!(!old.game.base.belts.has(at.offset(-1, 3)));
+    assert!(old.game.base.belts.has(at.offset(-1, 1)));
+    play(&mut old, 3000, "[]");
+    let copper = item(&old, "copper");
+    assert_eq!(row(&old, at.y + 3), [stone, copper, copper, copper]);
+    assert!(inside(&old, rig, STASH) > 0);
+    // Once is enough.
+    let again = Runner::load(&old.save().unwrap()).unwrap();
+    assert_eq!(again.game.base.stations.len(), 3);
 }
 
 #[test]

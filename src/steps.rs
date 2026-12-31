@@ -68,6 +68,8 @@ pub enum Step {
     Pass,
     /// Look at the node with this number. There is nothing to do.
     Node(usize),
+    /// Put something between a machine and the conveyor that is to empty it.
+    Dry,
     /// Take the auto drill to a node.
     Seek,
     /// Put coal in the auto drill.
@@ -213,6 +215,9 @@ pub fn next(game: &Mine, known: Known) -> Option<Step> {
         } else {
             Step::SetUp
         });
+    }
+    if game.is_dry() {
+        return Some(Step::Dry);
     }
     match KIT[game.held].1 {
         Held::Belt if !known.laid => return Some(Step::Lay),
@@ -452,7 +457,8 @@ impl Step {
                 format!("It takes from behind and puts in front. {turn} turns it.")
             }
             Self::Split => "Put it on a conveyor. It shares things out over all that lead away, and joins all that lead in.".to_owned(),
-            Self::Hatch => "Put it against the pod or on a duct. Conveyors that end there store, and those that lead away take out.".to_owned(),
+            Self::Hatch => "Put it on a machine, the pod or a duct. Conveyors that end there go in, and those that begin there come out.".to_owned(),
+            Self::Dry => "To get things out of a machine, put a hatch or a loader on it.".to_owned(),
             Self::Duct => {
                 let take = goods.key(Act::Torch)?;
                 format!("Draw it from the pod to where you want a hatch. It runs behind everything. {take} takes it up.")

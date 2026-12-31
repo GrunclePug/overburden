@@ -139,7 +139,7 @@ fn before_the_pod(runner: &Runner) -> String {
     let kind = |name: &str| runner.game.tiles.find(name).unwrap().0;
     let [dirt, gold] = ["dirt", "gold"].map(kind);
     let hold = format!("(\"hold\", {{({dirt}): 54, ({gold}): 2}}),\n");
-    cut(text, "hold", &hold).replace("version: 5", "version: 2")
+    cut(text, "hold", &hold).replace("version: 6", "version: 2")
 }
 
 #[test]
@@ -161,7 +161,7 @@ fn a_world_from_before_the_winches_loads() {
     let mut text = runner.save().unwrap();
     // What version 3 wrote.
     for (new, old) in [
-        ("version: 5", "version: 3"),
+        ("version: 6", "version: 3"),
         ("(\"charges\", []),", ""),
         ("(\"studied\", []),", ""),
         (", lift: None, way: Right)", ")"),

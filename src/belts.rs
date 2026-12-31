@@ -106,8 +106,8 @@ impl Station {
         FEW[usize::from(ore)]
     }
 
-    /// The slot with what a machine made.
-    fn outlet(&self) -> Option<usize> {
+    /// The slot with what a machine made, if it makes anything.
+    pub(crate) fn product(&self) -> Option<usize> {
         match self.machine {
             Machine::Furnace => Some(OUT),
             Machine::Rig => Some(STASH),
@@ -606,11 +606,6 @@ impl Mine {
     /// Moves everything that rides on a belt or in the arm of a loader.
     pub(crate) fn run_belts(&mut self) {
         let mut belts = std::mem::take(&mut self.base.belts);
-        for station in &mut self.base.stations {
-            if station.machine == Machine::Rig {
-                unload(station, &mut belts);
-            }
-        }
         for index in 0..self.base.stations.len() {
             if self.base.stations[index].machine == Machine::Loader {
                 self.run_loader(index, &mut belts);
@@ -699,7 +694,7 @@ impl Mine {
             stations[loader].last = Some(item);
             return stations[source].store.take(item, 1).is_ok().then_some(item);
         }
-        let slot = stations[source].outlet()?;
+        let slot = stations[source].product()?;
         let item = store.get(slot)?.item;
         if !wanted(stations, item) {
             return None;
@@ -708,23 +703,6 @@ impl Mine {
             .store
             .take_from(slot, 1)
             .map(|stack| stack.item)
-    }
-}
-
-/// Drops what an auto drill has on a belt that leads away from it.
-fn unload(station: &mut Station, belts: &mut Belts<ItemId>) {
-    let Some(item) = station.store.get(STASH).map(|stack| stack.item) else {
-        return;
-    };
-    let [w, h] = station.machine.size();
-    let sides = (0..h).flat_map(|y| [(-1, y, Way::Left), (w, y, Way::Right)]);
-    let ends = (0..w).flat_map(|x| [(x, -1, Way::Up), (x, h, Way::Down)]);
-    for (x, y, way) in sides.chain(ends) {
-        let pos = station.at.offset(x, y);
-        if belts.lanes(pos).any(|lane| lane.way == way) && belts.put_along(pos, way, item) {
-            station.store.take_from(STASH, 1);
-            return;
-        }
     }
 }
 

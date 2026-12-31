@@ -1,9 +1,9 @@
-//! The window of a hatch: what it lets out of storage, and in which order.
+//! The window of a hatch: what it lets out, and in which order.
 
 use oxel_inventory::ItemId;
 use oxel_tiles::Way;
 
-use overburden::base::{Order, Station};
+use overburden::base::{Machine, Order, Station};
 use overburden::game::{Act, Mine};
 use overburden::hatch::{LINE, Pick};
 use overburden::setup::members;
@@ -24,12 +24,23 @@ const LIST: i32 = 92;
 /// How far apart the places in the line are.
 const STEP: i32 = 34;
 
+/// What to call a hatch, by what it is on.
+pub fn title(game: &Mine, hatch: &Station) -> &'static str {
+    match hatch.host.map(|host| game.base.stations[host].machine) {
+        Some(Machine::Furnace) => "Furnace hatch",
+        Some(Machine::Rig) => "Auto drill hatch",
+        Some(Machine::Post) => "Charging post hatch",
+        Some(_) => "Hatch",
+        None => "Hatch, on nothing yet",
+    }
+}
+
 /// What a click on an item in the hold does: it goes to storage.
 pub fn give(game: &Mine, goods: &Goods, hatch: &Station, item: ItemId) -> Offer {
-    if hatch.joined {
-        windows::put(game, goods, 0, item)
-    } else {
-        Err("It isn't joined to the pod".to_owned())
+    match hatch.host {
+        Some(0) => windows::put(game, goods, 0, item),
+        Some(_) => Err("Open the machine itself to put this in".to_owned()),
+        None => Err("It isn't on anything".to_owned()),
     }
 }
 
@@ -51,15 +62,30 @@ fn about(game: &Mine, pick: Pick) -> (Vec<ItemId>, bool) {
 /// What there is to say about a hatch, and whether it is in the way of its work.
 pub fn state(game: &Mine, hatch: &Station) -> (String, bool) {
     let line = &hatch.outlet.line;
-    if !hatch.joined {
-        return ("It isn't joined to the pod".to_owned(), true);
+    let Some(host) = hatch.host else {
+        let text = "Put it on a machine, the pod or a duct";
+        return (text.to_owned(), true);
+    };
+    let machine = game.base.stations[host].machine;
+    if machine == Machine::Post {
+        return ("It only takes coal in".to_owned(), false);
     }
-    if line.is_empty() {
+    let pod = machine == Machine::Pod;
+    if pod && line.is_empty() {
         return ("Pick what it lets out of storage".to_owned(), false);
     }
     let fills = |way| game.would_fill(hatch.at, way);
     if !Way::ALL.into_iter().any(fills) {
         return ("Begin a conveyor beside it".to_owned(), false);
+    }
+    if !pod {
+        let name = machine.label().to_lowercase();
+        let text = if line.is_empty() {
+            format!("It lets out all that the {name} makes")
+        } else {
+            "It lets out nothing but these".to_owned()
+        };
+        return (text, false);
     }
     let none = line.iter().find(|&&pick| !about(game, pick).1);
     match none {
@@ -92,6 +118,7 @@ pub fn draw(panel: &mut Panel<'_>, sight: Sight<'_>, touch: &mut Touch, rect: [i
             continue;
         };
         let (items, some) = about(game, pick);
+        let some = some || station.host != Some(0);
         panel.well(px, py, SIDE, SIDE, 0x4a3524);
         let item = items.get((age / TURN) as usize % items.len().max(1));
         if let Some(kind) = item.and_then(|&item| game.items.get(item)) {
@@ -122,7 +149,12 @@ pub fn draw(panel: &mut Panel<'_>, sight: Sight<'_>, touch: &mut Touch, rect: [i
         let text = "Clear";
         let wide = panel.canvas().width(text) + 14;
         let at = [x + w - EDGE, y + LIST - 21];
-        let offer = Ok((Order::Lock(None), "Let nothing out".to_owned()));
+        let hint = if station.host == Some(0) {
+            "Let nothing out"
+        } else {
+            "Let everything out"
+        };
+        let offer = Ok((Order::Lock(None), hint.to_owned()));
         let near = touch.take_up([at[0] - wide, at[1], wide, 19], offer);
         panel.chip(at[0], at[1], text, false, near);
     }
@@ -136,9 +168,13 @@ pub fn draw(panel: &mut Panel<'_>, sight: Sight<'_>, touch: &mut Touch, rect: [i
     });
 
     let done = ("Done", goods.key(Act::Use), Vec::new());
+    if station.host != Some(0) {
+        Windows::button(panel, touch, rect, Half::Both, done, Some(Order::Close));
+        return;
+    }
     Windows::button(panel, touch, rect, Half::Left, done, Some(Order::Close));
     let store = ("Store the hold", goods.key(Act::Other), Vec::new());
-    let some = station.joined && !game.filling(0).is_empty();
+    let some = !game.filling(0).is_empty();
     let order = some.then_some(Order::PutAll);
     Windows::button(panel, touch, rect, Half::Right, store, order);
 }
