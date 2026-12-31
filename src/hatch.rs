@@ -4,8 +4,9 @@
 //! A hatch is as good as a piece of the wall of what it is on: the pod, also by way
 //! of a duct, or else a machine. Conveyors go straight into those as well, but
 //! nothing comes out onto one without a hatch or a loader. A hatch fills every
-//! conveyor that leads away from it, and every line that begins beside it. One that
-//! only passes by stays as it is.
+//! conveyor that leads away from it, every line that begins beside it, and splitters,
+//! which take from all their sides that aren't shut. A conveyor that only passes by
+//! stays as it is.
 //!
 //! A machine lets out all that it made, or only what the player lined up. Storage
 //! lets out nothing else.
@@ -183,6 +184,13 @@ fn leads_away(belts: &Belts<ItemId>, pos: TilePos, side: Way) -> bool {
     lanes.any(|lane| !lane.splits && lane.way == side)
 }
 
+/// Whether there is a splitter on a tile that takes what comes from a hatch, which
+/// has the tile on this side.
+fn splits(belts: &Belts<ItemId>, pos: TilePos, side: Way) -> bool {
+    let mut lanes = belts.lanes(pos);
+    lanes.any(|lane| lane.splits && lane.leads(side.back()))
+}
+
 /// Whether a line begins on a tile and runs past a hatch, which has the tile on this
 /// side.
 fn begins_past(belts: &Belts<ItemId>, stations: &[Station], pos: TilePos, side: Way) -> bool {
@@ -260,10 +268,19 @@ impl Base {
 }
 
 impl Mine {
-    /// Whether a hatch here would fill the conveyor on this side of it.
+    /// Whether a hatch here would fill the conveyor or the splitter on this side.
     pub fn would_fill(&self, hatch: TilePos, side: Way) -> bool {
         let (belts, pos) = (&self.base.belts, side.after(hatch));
-        leads_away(belts, pos, side) || begins_past(belts, &self.base.stations, pos, side)
+        leads_away(belts, pos, side)
+            || splits(belts, pos, side)
+            || begins_past(belts, &self.base.stations, pos, side)
+    }
+
+    /// Whether there is a hatch that things come out of on this side of a tile.
+    pub fn has_spout(&self, pos: TilePos, side: Way) -> bool {
+        let stations = &self.base.stations;
+        let mut hatches = stations.iter().filter(|s| s.at == side.after(pos));
+        hatches.any(|station| lets_out(stations, station))
     }
 
     /// The way that things come onto the conveyor on a tile, if its line begins there
@@ -330,8 +347,8 @@ impl Mine {
         self.base.ducts.reach(inside.flat_map(around))
     }
 
-    /// Fills the conveyors that lead away from hatches, and those that begin beside
-    /// them.
+    /// Fills the conveyors that lead away from hatches, those that begin beside them,
+    /// and splitters.
     pub(crate) fn run_hatches(&mut self, belts: &mut Belts<ItemId>) {
         // Halfway through building or taking up a line that is to pass a hatch, it
         // may begin there for a moment.
@@ -350,9 +367,10 @@ impl Mine {
             let slot = stations[host].product();
             for way in Way::ALL {
                 let pos = way.after(stations[index].at);
-                let free = |lane: &Lane<ItemId>| !lane.splits && lane.ride.is_none();
+                let free = |lane: &Lane<ItemId>| lane.ride.is_none();
                 if !belts.lanes(pos).any(free)
                     || !(leads_away(belts, pos, way)
+                        || splits(belts, pos, way)
                         || settled && begins_past(belts, stations, pos, way))
                 {
                     continue;

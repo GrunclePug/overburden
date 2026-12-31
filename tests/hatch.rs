@@ -8,7 +8,7 @@ use overburden::setup::{Sides, Sort, flip, flip_group};
 use oxel_core::{InputFrame, SimRunner};
 use oxel_inventory::container::{Container, Stack};
 use oxel_inventory::{Filter, ItemId};
-use oxel_tiles::{Aim, Kind, TilePos, Way};
+use oxel_tiles::{Aim, Kind, Rank, TilePos, Way};
 
 type Runner = SimRunner<Mine>;
 
@@ -579,9 +579,13 @@ fn a_line_that_passes_a_hatch_stays_clean() {
             lay(runner, at.offset(0, 1), Way::Left, 4);
             runner.game.base.belts.split(at.offset(1, 1));
         }),
-        ("a splitter", |runner, at| {
+        ("a splitter that is shut", |runner, at| {
             lay(runner, at.offset(-1, 1), Way::Left, 3);
-            runner.game.base.belts.split(at.offset(0, 1));
+            let belts = &mut runner.game.base.belts;
+            belts.split(at.offset(0, 1));
+            let mut sides = belts.sides(at.offset(0, 1)).unwrap();
+            sides[Way::Up as usize].rank = Rank::Never;
+            assert!(belts.set_sides(at.offset(0, 1), sides));
         }),
         ("a crossing", |runner, at| {
             lay(runner, at.offset(0, 1), Way::Left, 4);
@@ -606,6 +610,59 @@ fn a_line_that_passes_a_hatch_stays_clean() {
         assert_eq!(riding(&runner), 0, "{name}");
         assert_eq!(runner.game.filled_from(at.offset(0, 1)), None, "{name}");
     }
+}
+
+#[test]
+fn a_splitter_beside_a_hatch_is_filled() {
+    let mut runner = start();
+    let coal = item(&runner, "coal");
+    let at = below(&mut runner);
+    let splitter = at.offset(0, 1);
+    runner.game.base.belts.split(splitter);
+    assert!(runner.game.would_fill(at, Way::Down));
+    assert!(runner.game.has_spout(splitter, Way::Up));
+    // One line goes to the left and one down, and both are as good as full.
+    lay(&mut runner, at.offset(-1, 1), Way::Left, 4);
+    lay(&mut runner, at.offset(0, 2), Way::Down, 4);
+    let ends = [at.offset(-4, 1), at.offset(0, 5)];
+    let mut got = [0, 0];
+    for _ in 0..600 {
+        wait(&mut runner, 1);
+        for (got, end) in got.iter_mut().zip(ends) {
+            let item = runner.game.base.belts.pick(end, |_| true);
+            assert!(item.is_none_or(|item| item == coal));
+            *got += u32::from(item.is_some());
+        }
+    }
+    assert!(got.iter().all(|got| (33..=38).contains(got)), "{got:?}");
+}
+
+#[test]
+fn a_hatch_only_fills_the_gaps_of_a_line_through_a_splitter() {
+    let mut runner = start();
+    let [coal, iron] = ["coal", "iron"].map(|name| item(&runner, name));
+    let at = below(&mut runner);
+    lay(&mut runner, at.offset(3, 1), Way::Left, 7);
+    runner.game.base.belts.split(at.offset(0, 1));
+    let mut shares = Vec::new();
+    // First with a full line and then with one that is half full.
+    for each in [1, 32] {
+        let mut all = Vec::new();
+        for tick in 0..900 {
+            if tick % each == 0 {
+                runner.game.base.belts.put(at.offset(3, 1), iron);
+            }
+            wait(&mut runner, 1);
+            let item = runner.game.base.belts.pick(at.offset(-3, 1), |_| true);
+            all.extend(item.filter(|_| tick > 200));
+        }
+        shares.push([count(&all, iron), count(&all, coal)]);
+    }
+    let [[full, none], [half, rest]] = shares[..] else {
+        panic!("{shares:?}");
+    };
+    assert!(full > 38 && none < 3, "{shares:?}");
+    assert!(half > 18 && rest > 15, "{shares:?}");
 }
 
 #[test]

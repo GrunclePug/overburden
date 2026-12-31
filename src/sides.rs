@@ -51,6 +51,14 @@ fn name(way: Way) -> &'static str {
     }
 }
 
+/// How what is on a side leads. Things only come in from a hatch.
+fn leading(game: &Mine, sorter: Sorter) -> Option<Joint> {
+    if game.has_spout(sorter.at, sorter.side) {
+        return Some(Joint::In);
+    }
+    game.base.belts.joint(sorter.at, sorter.side)
+}
+
 /// What a rank is called, and what it means.
 fn meaning(rank: Rank, joint: Option<Joint>) -> (&'static str, &'static str) {
     let comes = joint == Some(Joint::In);
@@ -69,7 +77,7 @@ fn meaning(rank: Rank, joint: Option<Joint>) -> (&'static str, &'static str) {
 /// What a click on something does, here or in the hold.
 fn pick(game: &Mine, sorter: Sorter, pick: Pick) -> Offer {
     let sides = game.base.sides(sorter.at).unwrap_or_default();
-    if game.base.belts.joint(sorter.at, sorter.side) == Some(Joint::In) {
+    if leading(game, sorter) == Some(Joint::In) {
         return Err("Things only come in here".to_owned());
     }
     let shut = |way: Way| sides[way as usize].rank == Rank::Never;
@@ -156,7 +164,8 @@ pub fn draw(
 ) {
     let [x, y, w, _] = rect;
     let sides = game.base.sides(sorter.at).unwrap_or_default();
-    let joint = game.base.belts.joint(sorter.at, sorter.side);
+    let joint = leading(game, sorter);
+    let spout = game.has_spout(sorter.at, sorter.side);
     let corner = [x + EDGE, y + TOP];
     plan(panel, shown, game, touch, corner, (sorter, &sides, age));
 
@@ -166,6 +175,7 @@ pub fn draw(
     let wide = w - 2 * EDGE - PLAN - 10;
     let leads = match joint {
         Some(Joint::Out) => "leads out",
+        Some(Joint::In) if spout => "from a hatch",
         Some(Joint::In) => "comes in",
         Some(Joint::Both) => "goes both ways",
         None => "no conveyor",
@@ -197,7 +207,10 @@ pub fn draw(
             );
         }
     }
-    let about = meaning(side.rank, joint).1;
+    let about = match meaning(side.rank, joint).1 {
+        _ if spout && side.rank != Rank::Never => "Whenever there is room",
+        about => about,
+    };
     let lines = wrap(panel.canvas(), about, wide);
     for (down, line) in (0..).zip(&lines) {
         panel.text(left + 1, y + TOP + 63 + down * 13, line, DIM);
@@ -254,7 +267,13 @@ fn plan(
     panel.sprite(shown.kit[splitter()], middle[0] - 8, middle[1] - 8);
     for way in Way::ALL {
         let side = &sides[way as usize];
-        let joint = game.base.belts.joint(sorter.at, way);
+        let joint = leading(
+            game,
+            Sorter {
+                side: way,
+                ..sorter
+            },
+        );
         let (dx, dy) = way.step();
         let at = [
             middle[0] + dx * OUT - SIDE / 2,
