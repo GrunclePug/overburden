@@ -1606,20 +1606,30 @@ impl Windows {
             return;
         }
         let color = |fine| if fine { GOLD } else { RED };
-        let parts = |how: fn(u64) -> String| {
+        // Without `how`, what there is doesn't show.
+        let parts = |how: Option<fn(u64) -> String>| {
             let takes = plan.takes.iter().rev();
             let part = |&(item, count): &(ItemId, u64)| {
                 let have = game.supply(item);
-                let text = format!("{}/{}", how(have), goods.number(count));
+                let need = goods.number(count);
+                let text = match how {
+                    Some(how) => format!("{}/{need}", how(have)),
+                    None => need,
+                };
                 (item, count, have, text)
             };
             takes.map(part).collect::<Vec<_>>()
         };
-        let mut takes = parts(short);
-        let coins = panel.canvas().width(&goods.number(plan.coins)) + 12;
-        let wide = |(.., text): &(ItemId, u64, u64, String)| panel.canvas().width(text) + 25;
-        if at - coins - takes.iter().map(wide).sum::<i32>() < after {
-            takes = parts(tight);
+        let mut takes = parts(Some(short));
+        let coins = match plan.coins {
+            0 => 0,
+            coins => panel.canvas().width(&goods.number(coins)) + 12,
+        };
+        for how in [Some(tight as fn(u64) -> String), None] {
+            let wide = |(.., text): &(ItemId, u64, u64, String)| panel.canvas().width(text) + 25;
+            if at - coins - takes.iter().map(wide).sum::<i32>() < after {
+                takes = parts(how);
+            }
         }
         for (item, count, have, text) in takes {
             let wide = panel.canvas().width(&text) + 18;
