@@ -5,7 +5,7 @@ use oxel_tiles::Way;
 
 use overburden::base::{Machine, Order, Station};
 use overburden::game::{Act, Mine};
-use overburden::hatch::{LINE, Pick};
+use overburden::hatch::{LINE, Pick, Stays};
 use overburden::setup::members;
 
 use crate::panel::{CREAM, GOLD, Panel, RED, WHITE};
@@ -23,6 +23,8 @@ const TOP: i32 = 38;
 const LIST: i32 = 114;
 /// How far apart the places in the line are.
 const STEP: i32 = 34;
+/// How many ticks there are to read why something waits, before the next reason.
+const READ: u32 = 150;
 
 /// What to call a hatch, by what it is on.
 pub fn title(game: &Mine, hatch: &Station) -> &'static str {
@@ -54,14 +56,14 @@ fn about(game: &Mine, hatch: &Station, pick: Pick) -> (Vec<ItemId>, bool) {
     let there: Vec<ItemId> = all
         .iter()
         .copied()
-        .filter(|&item| game.stored(item) > hatch.outlet.least(&game.base.keeps, item))
+        .filter(|&item| game.stays(hatch, item).is_none())
         .collect();
     let some = !there.is_empty();
     (if some { there } else { all }, some)
 }
 
 /// What there is to say about a hatch, and whether it is in the way of its work.
-pub fn state(game: &Mine, hatch: &Station) -> (String, bool) {
+fn state(game: &Mine, hatch: &Station, age: u32) -> (String, bool) {
     let line = &hatch.outlet.line;
     let Some(host) = hatch.host else {
         let text = "Put it on a machine, the pod or a duct";
@@ -88,21 +90,35 @@ pub fn state(game: &Mine, hatch: &Station) -> (String, bool) {
         };
         return (text, false);
     }
-    let none = line.iter().map(|&pick| (pick, about(game, hatch, pick)));
-    let mut none = none.filter(|(_, (_, some))| !some);
-    match none.next() {
-        Some((pick, (items, _))) if items.iter().any(|&item| game.stored(item) > 0) => {
-            // One item has a number, and a group may have some.
-            let count = match pick {
-                Pick::Item(item) => format!("{} ", hatch.outlet.least(&game.base.keeps, item)),
-                Pick::Any(_) => String::new(),
-            };
-            let text = format!("Storage keeps the last {count}{}", called(game, pick));
-            (text, false)
-        }
-        Some((pick, _)) => (format!("Storage is out of {}", called(game, pick)), true),
-        None => ("It lets these out in turn".to_owned(), false),
+    // One after the other, if there are several.
+    let waits: Vec<_> = (line.iter())
+        .filter_map(|&pick| wait(game, hatch, pick))
+        .collect();
+    let turn = (age / READ) as usize % waits.len().max(1);
+    let free = || ("It lets these out in turn".to_owned(), false);
+    waits.into_iter().nth(turn).unwrap_or_else(free)
+}
+
+/// Why nothing of a place in the line leaves, and whether something is missing.
+fn wait(game: &Mine, hatch: &Station, pick: Pick) -> Option<(String, bool)> {
+    let (items, some) = about(game, hatch, pick);
+    if some {
+        return None;
     }
+    let name = called(game, pick);
+    let mut stays = items.iter().filter_map(|&item| game.stays(hatch, item));
+    Some(match stays.find(|&stays| stays != Stays::Gone) {
+        // One item has a number, and a group may have some.
+        Some(Stays::Kept(count)) if matches!(pick, Pick::Item(_)) => {
+            (format!("Storage keeps the last {count} {name}"), false)
+        }
+        Some(Stays::Kept(_)) => (format!("Storage keeps the last {name}"), false),
+        Some(Stays::Enough(made)) => {
+            let made = called(game, Pick::Item(made));
+            (format!("No {name}, there are enough {made}"), false)
+        }
+        _ => (format!("Storage is out of {name}"), true),
+    })
 }
 
 /// Draws it. `age` is how many ticks it has been open.
@@ -149,7 +165,7 @@ pub fn draw(panel: &mut Panel<'_>, sight: Sight<'_>, touch: &mut Touch, rect: [i
         }
     }
 
-    let (text, bad) = state(game, station);
+    let (text, bad) = state(game, station, age);
     let color = match bad {
         true => RED,
         false if line.is_empty() => CREAM,
@@ -157,14 +173,13 @@ pub fn draw(panel: &mut Panel<'_>, sight: Sight<'_>, touch: &mut Touch, rect: [i
     };
     panel.text(x + EDGE + 1, y + LIST - 40, &text, color);
     if station.host == Some(0) {
-        // For things that are never sold there is no such number.
         let keeps = !station.outlet.drains;
         let hint = if keeps {
-            "Let these out down to the last one"
+            "Let these out whatever the limits are"
         } else {
-            "Leave as many in storage as you keep when you sell"
+            "Go by the limits that you set at the pod"
         };
-        let text = "Keep the minimum";
+        let text = "Keep to the limits";
         let wide = panel.canvas().width(text) + 24;
         let at = [x + EDGE + wide, y + LIST - 22];
         let offer = (Order::Drain(keeps), hint.to_owned());

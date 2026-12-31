@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 use crate::base::{Base, Machine, Order, Station};
 use crate::belts::{SPAN, Stroke};
 use crate::game::{Mine, Noise};
-use crate::items::{Group, Items};
+use crate::items::{Group, Items, Recipe};
 
 /// How many places a hatch's line has.
 pub const LINE: usize = 8;
@@ -46,8 +46,8 @@ pub struct Outlet {
     /// In this order, and then from the start again. What storage has none of is
     /// left out.
     pub line: Vec<Pick>,
-    /// Whether it lets out all that storage has. Otherwise as many stay as the player
-    /// keeps when the rest is sold: see [`Base::keeps`].
+    /// Whether it lets out all that storage has. Otherwise it goes by the limits of the
+    /// player: see [`Base::keeps`] and [`Base::stops`].
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub drains: bool,
     /// How far each side is, in the order of [`Way::ALL`]. If they shared a turn,
@@ -64,6 +64,44 @@ struct Turn {
     at: usize,
     /// What left last of each group.
     last: Vec<(Group, ItemId)>,
+}
+
+/// Why a hatch leaves something in storage.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stays {
+    /// There is none.
+    Gone,
+    /// The player keeps this many.
+    Kept(u64),
+    /// There is enough of what machines make from it.
+    Enough(ItemId),
+}
+
+/// How much the player wants there to be of everything.
+struct Limits<'a> {
+    keeps: &'a BTreeMap<ItemId, u64>,
+    stops: &'a BTreeMap<ItemId, u64>,
+    recipes: &'a [Recipe],
+}
+
+impl Limits<'_> {
+    /// Why `item` stays in a storage that has so many of each, if it does. What a
+    /// machine only adds to something else, or burns, is never held back for being
+    /// enough.
+    fn stays(&self, outlet: &Outlet, count: impl Fn(ItemId) -> u64, item: ItemId) -> Option<Stays> {
+        let (some, least) = (count(item), outlet.least(self.keeps, item));
+        if some == 0 {
+            return Some(Stays::Gone);
+        }
+        if some <= least {
+            return Some(Stays::Kept(least));
+        }
+        let own = self.recipes.iter().filter(|recipe| recipe.takes.0 == item);
+        let mut made = own.map(|recipe| recipe.makes.0);
+        let full = |made: ItemId| (self.stops.get(&made)).is_some_and(|&stop| count(made) >= stop);
+        let first = made.next().filter(|_| !outlet.drains)?;
+        (full(first) && made.all(full)).then_some(Stays::Enough(first))
+    }
 }
 
 /// The one after `last`, or else the first.
@@ -403,8 +441,13 @@ impl Mine {
                         next.map(|(at, item)| (Some(at), item))
                     }
                     None => {
-                        let keeps = &self.base.keeps;
-                        let there = |item: &ItemId| store.count(*item) > line.least(keeps, *item);
+                        let limits = Limits {
+                            keeps: &self.base.keeps,
+                            stops: &self.base.stops,
+                            recipes: &self.recipes,
+                        };
+                        let count = |item| store.count(item);
+                        let there = |item: &ItemId| limits.stays(line, count, *item).is_none();
                         let next = line.next(way, &self.items, there);
                         next.map(|(at, item)| (Some(at), item))
                     }
@@ -425,6 +468,16 @@ impl Mine {
                 }
             }
         }
+    }
+
+    /// Why a hatch leaves an item in storage, if it does.
+    pub fn stays(&self, hatch: &Station, item: ItemId) -> Option<Stays> {
+        let limits = Limits {
+            keeps: &self.base.keeps,
+            stops: &self.base.stops,
+            recipes: &self.recipes,
+        };
+        limits.stays(&hatch.outlet, |item| self.stored(item), item)
     }
 
     /// Follows an order in a hatch's window. Returns whether it did anything, or

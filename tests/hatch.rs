@@ -2,7 +2,7 @@
 
 use overburden::base::{Desk, IN, LANDING, Machine, OUT, Order, Page, Station};
 use overburden::game::{Act, Held, KIT, Mine, Noise};
-use overburden::hatch::{LINE, Pick};
+use overburden::hatch::{LINE, Pick, Stays};
 use overburden::items::Group;
 use overburden::setup::{Copied, Sides, Sort, flip, flip_group};
 use oxel_core::{InputFrame, SimRunner};
@@ -209,6 +209,59 @@ fn a_hatch_leaves_what_is_to_stay_in_storage() {
     point(&mut runner, pod.offset(6, 5));
     press(&mut runner, &[], &[Act::Paste]);
     assert!(runner.game.base.stations[other].outlet.drains);
+}
+
+#[test]
+fn a_hatch_holds_back_what_there_is_enough_of_the_product_of() {
+    let mut runner = start();
+    let pod = runner.game.base.stations[0].at;
+    let [dirt, brick, coal] = ["dirt", "brick", "coal"].map(|name| item(&runner, name));
+    store(&mut runner, "dirt", 20);
+    store(&mut runner, "brick", 30);
+    store(&mut runner, "coal", 5);
+    let away = runner.game.body.pos;
+    runner.game.body.pos = runner.game.base.stations[0].middle();
+    runner.game.base.desk = Some(Desk {
+        station: 0,
+        page: Page::Limits,
+        plan: 0,
+    });
+    assert_eq!(
+        click(&mut runner, Order::Stop(brick, Some(30))),
+        [Noise::Move]
+    );
+    assert_eq!(
+        click(&mut runner, Order::Keep(dirt, Some(10))),
+        [Noise::Move]
+    );
+    // The key for the main button ends it here.
+    press(&mut runner, &[], &[Act::Use]);
+    assert_eq!(runner.game.base.desk, None);
+    runner.game.body.pos = away;
+    let at = pod.offset(6, 3);
+    let index = hatch(&mut runner, at, &[Order::Name(dirt), Order::Name(coal)]);
+    lay(&mut runner, at.offset(1, 0), Way::Right, 6);
+    let end = at.offset(6, 0);
+    assert_eq!(collect(&mut runner, end, 1200), [coal; 5]);
+    let stays = |runner: &Runner| {
+        let hatch = &runner.game.base.stations[index];
+        [dirt, coal].map(|item| runner.game.stays(hatch, item))
+    };
+    assert_eq!(
+        stays(&runner),
+        [Some(Stays::Enough(brick)), Some(Stays::Gone)]
+    );
+    // With one brick less it goes on, down to what is to stay.
+    let mut runner = Runner::load(&runner.save().unwrap()).unwrap();
+    assert_eq!(runner.game.base.stops.get(&brick), Some(&30));
+    runner.game.base.stations[0].store.take(brick, 1).unwrap();
+    assert_eq!(collect(&mut runner, end, 1200), [dirt; 10]);
+    assert_eq!(stays(&runner)[0], Some(Stays::Kept(10)));
+    // A hatch that doesn't go by the limits lets all of it out.
+    store(&mut runner, "brick", 1);
+    runner.game.base.stations[index].outlet.drains = true;
+    assert_eq!(collect(&mut runner, end, 1200), [dirt; 10]);
+    assert_eq!(stays(&runner)[0], Some(Stays::Gone));
 }
 
 #[test]

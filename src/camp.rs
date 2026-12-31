@@ -275,6 +275,7 @@ impl Mine {
                     Some(match desk.page {
                         Page::Sell if pod => Order::SellHold(None),
                         Page::Build if pod => Order::Build(desk.plan),
+                        Page::Limits if pod => Order::Close,
                         _ if lab => self.look_on(desk.plan),
                         _ if loader || hatch => Order::Close,
                         _ => Order::PutAll,
@@ -517,13 +518,16 @@ impl Mine {
                 }
                 sold.then_some(Noise::Launch)
             }
-            Order::Keep(item, keep) => {
+            Order::Keep(item, count) | Order::Stop(item, count) => {
                 let known = pod && items.get(item).is_some();
                 if known {
-                    let keeps = &mut self.base.keeps;
-                    match keep {
-                        Some(keep) => keeps.insert(item, u64::from(keep)),
-                        None => keeps.remove(&item),
+                    let limits = match order {
+                        Order::Keep(..) => &mut self.base.keeps,
+                        _ => &mut self.base.stops,
+                    };
+                    match count {
+                        Some(count) => limits.insert(item, u64::from(count)),
+                        None => limits.remove(&item),
                     };
                 }
                 known.then_some(Noise::Move)
@@ -879,6 +883,11 @@ impl Mine {
         let mut kept: Vec<_> = all.filter(|&item| self.section(item) == section).collect();
         kept.sort_by_key(|&item| self.plan_for(item));
         kept
+    }
+
+    /// Whether a machine makes this.
+    pub fn is_made(&self, item: ItemId) -> bool {
+        self.recipes.iter().any(|recipe| recipe.makes.0 == item)
     }
 
     /// The plan that the build page was last at, or the next in its section if there is

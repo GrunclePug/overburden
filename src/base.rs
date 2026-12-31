@@ -341,11 +341,13 @@ pub enum Page {
     Store,
     /// Build things.
     Build,
+    /// Say how much of everything there should be.
+    Limits,
 }
 
 impl Page {
     /// Every page, from left to right.
-    pub const ALL: [Self; 3] = [Self::Sell, Self::Store, Self::Build];
+    pub const ALL: [Self; 4] = [Self::Sell, Self::Store, Self::Build, Self::Limits];
 }
 
 /// The window that is open.
@@ -392,6 +394,10 @@ pub struct Base {
     /// How many of an item stay when the rest is sold. Of the others, storage
     /// sells nothing.
     pub keeps: BTreeMap<ItemId, u64>,
+    /// How many of an item are enough. Once storage has them, hatches hold back what
+    /// machines would only make more of them from.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub stops: BTreeMap<ItemId, u64>,
     /// What there has ever been in the hold or in storage. The windows of the pod keep
     /// a place for it when it runs out.
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
@@ -486,6 +492,8 @@ pub enum Order {
     SellHold(Option<ItemId>),
     /// Keep this many of an item when the rest is sold, or all that storage has.
     Keep(ItemId, Option<u32>),
+    /// Stop making an item once storage has this many, or never.
+    Stop(ItemId, Option<u32>),
     /// Pick a plan, or a topic at a research station.
     Pick(usize),
     /// Build the plan with this number into the hold.
@@ -575,6 +583,10 @@ impl From<Order> for Command {
                 b = keep.map_or(0, |keep| keep.saturating_add(1));
                 (14, item.0)
             }
+            Order::Stop(item, stop) => {
+                b = stop.map_or(0, |stop| stop.saturating_add(1));
+                (31, item.0)
+            }
             Order::SellHold(item) => {
                 b = u32::from(item.is_some());
                 (18, item.map_or(0, |item| item.0))
@@ -623,6 +635,7 @@ impl Order {
             26 => Self::More(a as usize),
             28 => Self::Overview,
             30 => Self::Drain(a == 1),
+            31 => Self::Stop(ItemId(a), command.b.checked_sub(1)),
             29 => Self::Mute(TilePos::new(a as i32, command.b as i32)),
             _ => return None,
         })

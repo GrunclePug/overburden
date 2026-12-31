@@ -57,6 +57,8 @@ pub const FOOT: i32 = 38;
 const LEAST: i32 = 220;
 /// How wide a number is with a button on each side of it.
 const STEPPER: i32 = 56;
+/// The same for the limits, where four digits are common.
+const DIAL: i32 = 62;
 /// The room for the sections beside a list, and from one of them to the next.
 const RAIL: i32 = 26;
 const TAB: i32 = 25;
@@ -90,10 +92,11 @@ const BUILDS: &[&[Section]] = &[
     &[Section::Blocks],
 ];
 
-const PAGES: [(Page, &str); 3] = [
+const PAGES: [(Page, &str); 4] = [
     (Page::Sell, "Sell"),
     (Page::Store, "Storage"),
     (Page::Build, "Build"),
+    (Page::Limits, "Limits"),
 ];
 
 /// What the mouse is at during a picture, and what comes of it.
@@ -254,6 +257,19 @@ fn nearest(keep: Option<u64>, supply: u64) -> (Option<Option<u64>>, Option<Optio
         less.map(|&step| Some(step)),
         keep.is_some().then_some(more.copied()),
     )
+}
+
+/// The next smaller and the next larger limit, with `None` below them all.
+fn climb(limit: Option<u64>) -> [Option<Option<u64>>; 2] {
+    let mut steps = KEEPS.iter().copied().filter(|&step| step > 0);
+    let less = limit.map(|limit| steps.clone().rev().find(|&step| step < limit));
+    let more = steps.find(|&step| step > limit.unwrap_or(0));
+    [less, more.map(Some)]
+}
+
+/// A limit in an order.
+fn limited(to: Option<u64>) -> Option<u32> {
+    to.map(|to| u32::try_from(to).unwrap_or(u32::MAX - 1))
 }
 
 /// What a click does that puts an item in a station.
@@ -776,7 +792,7 @@ impl Windows {
     /// The section that shows, by its number on the page.
     fn rack(&self, game: &Mine) -> usize {
         match self.page {
-            Page::Sell => self.racks[0],
+            Page::Sell | Page::Limits => self.racks[0],
             Page::Store => self.racks[1],
             Page::Build => {
                 let plan = game.base.desk.and_then(|desk| game.plans.get(desk.plan));
@@ -917,6 +933,7 @@ impl Windows {
             Page::Sell => self.sell(panel, sight, carried, touch, rect),
             Page::Store => self.keep(panel, sight, touch, rect),
             Page::Build => self.build(panel, sight, touch, rect),
+            Page::Limits => self.limits(panel, sight, touch, rect),
         }
     }
 
@@ -1013,7 +1030,8 @@ impl Windows {
     fn tabs(&self, panel: &mut Panel<'_>, goods: &Goods, touch: &mut Touch, [x, y, w]: [i32; 3]) {
         let key = goods.key(Act::Page);
         let cap = key.as_ref().map_or(0, |key| panel.canvas().width(key) + 16);
-        let wide = (w - 18 - cap - 8) / PAGES.len() as i32;
+        let pages = PAGES.len() as i32;
+        let wide = (w - 18 - cap - 4 * (pages - 1)) / pages;
         let mut at = x + 9;
         for (page, name) in PAGES {
             let rect = [at, y + 34, wide, 19];
@@ -1304,23 +1322,188 @@ impl Windows {
         let keep = game.base.keeps.get(&item).copied();
         let text = keep.map_or("All".to_owned(), short);
         let color = if keep.is_some() { CREAM } else { DIM };
-        panel.text_mid(x + STEPPER / 2, y + 2, &text, color);
         let (less, more) = nearest(keep, game.supply(item));
         let name = many(label(game, item));
-        for (at, sign, to) in [(x, "-", less), (x + STEPPER - 13, "+", more)] {
+        let offers = [less, more].map(|to| {
+            let to = to?;
+            let text = match to {
+                Some(0) => format!("Sell all the {name}"),
+                Some(to) => format!("Keep {} {name} and sell the rest", goods.number(to)),
+                None => format!("Storage keeps all its {name}"),
+            };
+            Some((Order::Keep(item, limited(to)), text))
+        });
+        Self::dial(panel, touch, [x, y, STEPPER], (&text, color), offers);
+    }
+
+    /// A number with a button on each side of it.
+    fn dial(
+        panel: &mut Panel<'_>,
+        touch: &mut Touch,
+        [x, y, w]: [i32; 3],
+        (text, color): (&str, u32),
+        offers: [Option<(Order, String)>; 2],
+    ) {
+        panel.text_mid(x + w / 2, y + 2, text, color);
+        let places = [(x, "-"), (x + w - 13, "+")];
+        for ((at, sign), offer) in places.into_iter().zip(offers) {
             let place = [at, y, 13, 13];
-            if let Some(to) = to {
-                let text = match to {
-                    Some(0) => format!("Sell all the {name}"),
-                    Some(to) => format!("Keep {} {name} and sell the rest", goods.number(to)),
-                    None => format!("Storage keeps all its {name}"),
-                };
-                let to = to.map(|to| u32::try_from(to).unwrap_or(u32::MAX - 1));
-                touch.take_up(place, Ok((Order::Keep(item, to), text)));
+            let some = offer.is_some();
+            if let Some(offer) = offer {
+                touch.take_up(place, Ok(offer));
             }
             let near = touch.hand.over(place);
-            panel.tick(at, y, sign, to.is_some(), near);
+            panel.tick(at, y, sign, some, near);
         }
+    }
+
+    /// How much there should be of everything that machines use or make. Hatches go
+    /// by it.
+    fn limits(
+        &mut self,
+        panel: &mut Panel<'_>,
+        sight: Sight<'_>,
+        touch: &mut Touch,
+        rect: [i32; 4],
+    ) {
+        let [x, y, w, h] = rect;
+        let Sight { goods, game, .. } = sight;
+        let marks = |_| Mark::Nothing;
+        let to = self.rail(panel, sight, touch, [x + 9, y + TOP], SELLS, marks);
+        let sections = SELLS[self.racks[0]];
+        self.racks[0] = to.unwrap_or(self.racks[0]);
+        let mut items: Vec<ItemId> = sections.iter().flat_map(|&s| game.kept(s)).collect();
+        if sections.contains(&Section::Made) {
+            // Most bricks are only made by hand, at the pod.
+            let bricks = game.kept(Section::Blocks).into_iter();
+            items.extend(bricks.filter(|&item| game.is_made(item)));
+        }
+        let [x, w] = [x + RAIL, w - RAIL];
+        let (left, top) = (x + 9, y + TOP + 13);
+        let tall = h - TOP - FOOT - 13;
+        let (high, most) = spacing(tall, items.len());
+        let shown = part(items.len(), most, self.first);
+        let hidden = items.len().saturating_sub(most);
+        let wide = w - 18 - if hidden > 0 { 7 } else { 0 };
+        self.list = Some(([left, top, w - 18, tall], hidden));
+        // How far the columns are from the right.
+        let end = left + wide;
+        let made = items.iter().any(|&item| game.is_made(item));
+        let stop = 6;
+        let keep = if made { stop + DIAL + 6 } else { stop };
+        let have = keep + DIAL + 8;
+        let head = y + TOP - 1;
+        panel.text_to(end - have, head, "Have", DIM);
+        for (from, text, hint) in [
+            (keep, "Keep", "Hatches leave this many in storage"),
+            (
+                stop,
+                "Stop at",
+                "Hatches make no more once there are this many",
+            ),
+        ] {
+            if made || text == "Keep" {
+                let from = end - from - DIAL;
+                panel.text_mid(from + DIAL / 2, head, text, DIM);
+                if touch.hand.over([from, head - 2, DIAL, 14]) {
+                    touch.hint = Some((hint.to_owned(), false));
+                }
+            }
+        }
+        panel.well(left, top, w - 18, tall, 0x100d16);
+        if hidden > 0 {
+            panel.scrollbar([end + 3, top, tall], shown.start, most, items.len());
+        }
+        let mut rows = Vec::new();
+        for &item in &items[shown] {
+            let line = self.store.get(item.0 as usize);
+            let row = line.and_then(|line| goods.row(game, item, &line.stays(), true));
+            let Some((mut row, line)) = row.zip(line) else {
+                continue;
+            };
+            row.inset = have;
+            row.count = short(line.shown);
+            let room = wide - 25 - 8 - have - panel.canvas().width(&row.count);
+            row.name = row.name.map(|name| fitting(panel.canvas(), name, room));
+            row.dim = line.shown == 0;
+            rows.push((item, row));
+        }
+        let (ids, rows): (Vec<ItemId>, Vec<Row>) = rows.into_iter().unzip();
+        let at = places(&rows, left, top, high);
+        if rows.is_empty() {
+            let middle = (x + w / 2, top + tall / 2 - 4);
+            panel.text_mid(middle.0, middle.1, "Nothing here yet", DIM);
+        } else {
+            panel.rows(left, top, wide, &rows, high);
+        }
+        for ((&item, row), [_, line]) in ids.iter().zip(&rows).zip(at) {
+            if row.open <= 0.95 {
+                continue;
+            }
+            let y = line + (high - 16) / 2;
+            Self::least(panel, sight, touch, item, [end - keep - DIAL, y]);
+            if game.is_made(item) {
+                Self::enough(panel, sight, touch, item, [end - stop - DIAL, y]);
+            }
+        }
+        let rect = [rect[0], y, rect[2], h];
+        let done = ("Done", goods.key(Act::Use), Vec::new());
+        Self::button(panel, touch, rect, Half::Both, done, Some(Order::Close));
+    }
+
+    /// How many of an item stay in storage, whatever there is to make of them.
+    fn least(
+        panel: &mut Panel<'_>,
+        sight: Sight<'_>,
+        touch: &mut Touch,
+        item: ItemId,
+        [x, y]: [i32; 2],
+    ) {
+        let Sight { goods, game, .. } = sight;
+        let keep = game.base.keeps.get(&item).copied();
+        let name = many(label(game, item));
+        let sells = game.worth(item) > 0;
+        let offers = climb(keep).map(|to| {
+            let to = to?;
+            let text = match to.map(|to| goods.number(to)) {
+                Some(to) if sells => format!("Keep {to} {name} and sell the rest"),
+                Some(to) => format!("Keep {to} {name}"),
+                None if sells => format!("Use all the {name}, but sell none"),
+                None => format!("Use all the {name}"),
+            };
+            Some((Order::Keep(item, limited(to)), text))
+        });
+        let text = keep.map_or("-".to_owned(), short);
+        let color = if keep.is_some() { CREAM } else { DIM };
+        Self::dial(panel, touch, [x, y, DIAL], (&text, color), offers);
+    }
+
+    /// How many of an item are enough. It shines once there are.
+    fn enough(
+        panel: &mut Panel<'_>,
+        sight: Sight<'_>,
+        touch: &mut Touch,
+        item: ItemId,
+        [x, y]: [i32; 2],
+    ) {
+        let Sight { goods, game, .. } = sight;
+        let stop = game.base.stops.get(&item).copied();
+        let name = many(label(game, item));
+        let offers = climb(stop).map(|to| {
+            let to = to?;
+            let text = match to {
+                Some(to) => format!("Make no more {name} once there are {}", goods.number(to)),
+                None => format!("Always make more {name}"),
+            };
+            Some((Order::Stop(item, limited(to)), text))
+        });
+        let text = stop.map_or("-".to_owned(), short);
+        let color = match stop {
+            Some(stop) if game.stored(item) >= stop => GOLD,
+            Some(_) => CREAM,
+            None => DIM,
+        };
+        Self::dial(panel, touch, [x, y, DIAL], (&text, color), offers);
     }
 
     /// The goods that are on their way to the ship, before `x` in the title.
@@ -2137,6 +2320,19 @@ mod tests {
         }
         let common = place([640, 360], POD, LEAST, 440);
         assert!(!common.covers, "money shows at 1080p: {common:?}");
+    }
+
+    #[test]
+    fn limits_go_in_steps() {
+        for (limit, less, more) in [
+            (None, None, Some(Some(10))),
+            (Some(0), Some(None), Some(Some(10))),
+            (Some(10), Some(None), Some(Some(25))),
+            (Some(300), Some(Some(250)), Some(Some(500))),
+            (Some(10_000), Some(Some(5000)), None),
+        ] {
+            assert_eq!(climb(limit), [less, more], "{limit:?}");
+        }
     }
 
     #[test]

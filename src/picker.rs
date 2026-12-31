@@ -210,9 +210,8 @@ pub fn anything(panel: &mut Panel<'_>, touch: &mut Touch, [x, y]: [i32; 2], hint
 /// What a group has on the shelf. No machine makes most bricks, so they would only
 /// be in the way there. Those in the hold can still be picked with a click.
 fn shown(game: &Mine, group: Group) -> Vec<ItemId> {
-    let made = |item| game.recipes.iter().any(|recipe| recipe.makes.0 == item);
     let all = members(&game.items, group).map(|(item, _)| item);
-    all.filter(|&item| group != Group::Brick || made(item))
+    all.filter(|&item| group != Group::Brick || game.is_made(item))
         .collect()
 }
 
