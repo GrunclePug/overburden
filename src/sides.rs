@@ -6,7 +6,7 @@ use oxel_tiles::{Joint, Rank, Way};
 use overburden::base::Order;
 use overburden::game::{Act, Held, Mine};
 use overburden::hatch::Pick;
-use overburden::setup::{Sides, Sorter};
+use overburden::setup::{Sides, Sort, Sorter};
 
 use crate::panel::{CREAM, GOLD, Panel, WHITE};
 use crate::picker::{self, EDGE, Look, SIDE, called, goes, shelf};
@@ -27,9 +27,10 @@ const FLOW: i32 = 12;
 const LIST: i32 = 138;
 /// Ticks that each of several items shows.
 pub const TURN: u32 = 45;
-/// The lights of what goes first and what goes last.
+/// The lights of what goes first, what goes last, and what is shut.
 const FIRST: [u32; 2] = [0xfff3b0, GOLD];
 const LAST: [u32; 2] = [0xa9c6f5, 0x4f77bd];
+const SHUT: [u32; 2] = [0xf7b3a2, 0xc2402f];
 
 /// The light of a rank. What takes turns has none.
 pub fn light(rank: Rank) -> Option<[u32; 2]> {
@@ -37,6 +38,7 @@ pub fn light(rank: Rank) -> Option<[u32; 2]> {
         Rank::First => Some(FIRST),
         Rank::Even => None,
         Rank::Last => Some(LAST),
+        Rank::Never => Some(SHUT),
     }
 }
 
@@ -58,6 +60,9 @@ fn meaning(rank: Rank, joint: Option<Joint>) -> (&'static str, &'static str) {
         Rank::Even => ("Even", "Takes turns with others"),
         Rank::Last if comes => ("Last", "When no other has any"),
         Rank::Last => ("Overflow", "When the others are full"),
+        Rank::Never if comes => ("None", "Nothing comes in here"),
+        Rank::Never if joint == Some(Joint::Both) => ("None", "Nothing goes through"),
+        Rank::Never => ("None", "Nothing leaves here"),
     }
 }
 
@@ -67,10 +72,14 @@ fn pick(game: &Mine, sorter: Sorter, pick: Pick) -> Offer {
     if game.base.belts.joint(sorter.at, sorter.side) == Some(Joint::In) {
         return Err("Things only come in here".to_owned());
     }
+    let shut = |way: Way| sides[way as usize].rank == Rank::Never;
+    if shut(sorter.side) {
+        return Err("Nothing leaves here".to_owned());
+    }
     let look = |way: Way| Look::of(game, &sides[way as usize].only, pick);
     let picked = |way: Way| matches!(look(way), Look::On | Look::Within);
     let mut others = Way::ALL.into_iter().filter(|&way| way != sorter.side);
-    let others = others.any(picked);
+    let others = others.any(|way| picked(way) && !shut(way));
     let name = called(game, pick);
     let text = match (look(sorter.side), others) {
         (Look::On, true) => format!("Don't send {name} here"),
@@ -163,52 +172,58 @@ pub fn draw(
     };
     let title = format!("{}, {leads}", name(sorter.side));
     panel.text(left + 1, y + TOP + 2, &title, CREAM);
-    // As wide as their names, with room for the lamps.
-    let names = Rank::ALL.map(|rank| panel.canvas().width(meaning(rank, joint).0));
-    let lamps = Rank::ALL.map(|rank| if light(rank).is_some() { 10 } else { 0 });
-    let spare = wide - names.iter().chain(&lamps).sum::<i32>() - 8;
-    let mut from = left;
-    for (rank, (name, lamp)) in Rank::ALL.into_iter().zip(names.into_iter().zip(lamps)) {
-        let place = [from, y + TOP + 19, name + lamp + spare / 3];
-        from += place[2] + 4;
-        let on = side.rank == rank;
+    // Two by two, with room for the lamps.
+    let half = (wide - 4) / 2;
+    for (at, rank) in (0..).zip(Rank::ALL) {
+        let place = [left + at % 2 * (half + 4), y + TOP + 18 + at / 2 * 22, half];
         let rect = [place[0], place[1], place[2], 19];
+        let on = side.rank == rank;
         let near = touch.hand.over(rect);
         if !on {
             touch.press(rect, Order::Rank(rank));
         }
         panel.page(place, "", on, near);
         let color = if on { WHITE } else { CREAM };
-        let mid = place[0] + (place[2] + lamp) / 2;
-        panel.text_mid(mid, place[1] + 4, meaning(rank, joint).0, color);
-        if let Some(light) = light(rank) {
-            panel.lamp(mid - name / 2 - 11, place[1] + 6, light);
+        let name = meaning(rank, joint).0;
+        let light = light(rank);
+        let lamp = if light.is_some() { 10 } else { 0 };
+        let mid = place[0] + (half + lamp) / 2;
+        panel.text_mid(mid, place[1] + 4, name, color);
+        if let Some(light) = light {
+            panel.lamp(
+                mid - panel.canvas().width(name) / 2 - 11,
+                place[1] + 6,
+                light,
+            );
         }
     }
     let about = meaning(side.rank, joint).1;
     let lines = wrap(panel.canvas(), about, wide);
     for (down, line) in (0..).zip(&lines) {
-        panel.text(left + 1, y + TOP + 47 + down * 13, line, DIM);
+        panel.text(left + 1, y + TOP + 63 + down * 13, line, DIM);
     }
 
     // What leaves there.
+    let shut = side.rank == Rank::Never;
     let comes = joint == Some(Joint::In);
     let free = side.only.is_empty();
-    let sorts = sides.iter().any(|side| !side.only.is_empty());
+    let sorts = |side: &Sort| side.rank != Rank::Never && !side.only.is_empty();
+    let sorts = sides.iter().any(sorts);
     let text = match free {
+        _ if shut => "Open this side again to filter it",
         _ if comes => "Pick a side that leads out to filter it",
         false => "These only go here",
         true if sorts => "Anything no other side is for",
         true => "Takes anything. Pick what to filter.",
     };
     panel.text(x + EDGE + 1, y + LIST - 14, text, DIM);
-    if !free && !comes {
+    if !free && !comes && !shut {
         let at = [x + w - EDGE, y + LIST - 20];
         picker::anything(panel, touch, at, "Let everything through again");
     }
     let place = [x + EDGE, y + LIST, w - 2 * EDGE];
     shelf(panel, shown, touch, game, place, |one| {
-        let look = if comes {
+        let look = if comes || shut {
             Look::Faint
         } else {
             Look::of(game, &side.only, one)
@@ -246,7 +261,12 @@ fn plan(
             middle[1] + dy * OUT - SIDE / 2,
         ];
         let flow = [middle[0] + dx * FLOW, middle[1] + dy * FLOW];
+        let shut = side.rank == Rank::Never;
         match joint {
+            _ if shut => {
+                let [w, h] = if way.upright() { [9, 3] } else { [3, 9] };
+                panel.rect(flow[0] - w / 2, flow[1] - h / 2, w, h, SHUT[1]);
+            }
             Some(Joint::Out) => arrow(panel, flow, way, GOLD),
             Some(Joint::In) => arrow(panel, flow, way.back(), CREAM),
             Some(Joint::Both) => {
@@ -268,7 +288,13 @@ fn plan(
         let comes = joint == Some(Joint::In);
         let names: Vec<ItemId> = side.only.picked(&game.items).collect();
         let count = names.len();
-        if comes || count == 0 {
+        if shut {
+            let [x, y] = [at[0] + SIDE / 2, at[1] + SIDE / 2];
+            for i in -4..=4 {
+                panel.rect(x + i - 1, y + i - 1, 2, 2, SHUT[1]);
+                panel.rect(x + i - 1, y - i - 1, 2, 2, SHUT[1]);
+            }
+        } else if comes || count == 0 {
             let text = match joint {
                 Some(Joint::In) => "in",
                 Some(_) => "any",
@@ -284,7 +310,7 @@ fn plan(
                 panel.text_to(at[0] + SIDE - 2, at[1] + 15, &count.to_string(), CREAM);
             }
         }
-        if let Some(light) = light(side.rank) {
+        if let Some(light) = light(side.rank).filter(|_| !shut) {
             panel.lamp(at[0] + 1, at[1] + 1, light);
         }
         if picked {

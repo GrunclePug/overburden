@@ -25,7 +25,7 @@ Overburden is a 2D mining game for Linux in the spirit of Terraria. A robot land
 * **Loaders and splitters**: Loaders lift things between conveyors, machines and storage, so one line of coal can feed a row of furnaces. A splitter shares a conveyor out over several, or joins several into one.
 * **Hatches**: One part to get conveyors in and out of anything: the pod, furnaces and auto drills. Conveyors that end at a hatch go in, and each one that leads away or begins beside it is filled. Machines let out all that they made, and storage the things you line up, in that order. One loop past a row of furnaces and back feeds them all from storage.
 * **Ducts**: Later on, ducts take storage along to hatches anywhere, even down beside the elevator. They run behind everything else, need no power, and only work as long as they are joined to the pod.
-* **Sorting**: Each side of a splitter can go first, take turns or only take what is left over, and can be kept for the things you pick. Lights on the splitter show how it is set.
+* **Sorting**: Each side of a splitter can go first, take turns, only take what is left over or be shut, and can be kept for the things you pick. Lights on the splitter show how it is set.
 * **Groups in every filter**: Loaders, splitters, hatches and furnaces take single items or whole groups of them: ground, ore, fuel, bars and goods.
 * **Wrench**: Always at hand to take up what you built. What a click would take shines red, and with Shift held that is the whole line: every conveyor of it, but not the loaders beside it. Nothing is lost, and what doesn't fit in your hold goes to storage.
 * **Copied settings**: Copy how one loader, splitter or hatch is set up, place more like it, or paste it onto those that stand already.

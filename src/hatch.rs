@@ -200,7 +200,7 @@ fn begins(belts: &Belts<ItemId>, stations: &[Station], pos: TilePos) -> bool {
     let mut others = Way::ALL.into_iter().filter(|&other| other != lane.way);
     let joined = others.any(|other| {
         let mut lanes = belts.lanes(other.after(pos));
-        lanes.any(|from| from.splits || from.way == other.back())
+        lanes.any(|from| from.leads(other.back()))
     });
     let fills = |station: &Station| match station.machine {
         Machine::Loader => station.ends()[1] == pos,

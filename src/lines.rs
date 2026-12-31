@@ -103,7 +103,7 @@ fn opens(game: &Mine, pos: TilePos) -> bool {
 /// Whether something comes onto a tile this way.
 fn fed(belts: &Lanes, pos: TilePos, way: Way) -> bool {
     let mut lanes = belts.lanes(way.back().after(pos));
-    lanes.any(|lane| lane.splits || lane.way == way)
+    lanes.any(|lane| lane.leads(way))
 }
 
 /// The way things come onto a conveyor that turns a corner: from another one, or out
@@ -208,14 +208,14 @@ impl Lines {
         for &(pos, lane) in under.iter().filter(|(_, lane)| lane.splits) {
             frame.sprite(self.splitter, pos.center(), Sprite::default());
             if let Some(sides) = lane.sides() {
-                let leads = |way| belts.joint(pos, way) != Some(Joint::In);
+                let leads = |way| lane.leads(way) && belts.joint(pos, way) != Some(Joint::In);
                 self.marks(sides, leads, pos.center(), frame);
             }
         }
     }
 
     /// Lights on the sides of a splitter: the colours of what leaves only there,
-    /// and at the very edge whether that side goes first or last.
+    /// and at the very edge whether that side goes first or last or is shut.
     fn marks(
         &self,
         sides: &[Side<ItemId>; 4],

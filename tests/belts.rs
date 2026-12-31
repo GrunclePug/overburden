@@ -963,6 +963,45 @@ fn a_splitter_sorts_as_its_window_says() {
 }
 
 #[test]
+fn a_splitter_leaves_a_line_beside_it_alone() {
+    let mut runner = start();
+    let at = sky(&runner);
+    sorter(&mut runner, at);
+    // Another line runs up past its right side.
+    let coal = item(&runner, "coal");
+    let beside = at.offset(1, 0);
+    let past = |runner: &mut Runner| {
+        let mut on = 0;
+        for _ in 0..300 {
+            runner.game.base.belts.put(at.offset(-3, 0), coal);
+            step(runner, None);
+            on += u32::from(runner.game.base.belts.pick(beside, |_| true).is_some());
+        }
+        on
+    };
+    runner.game.base.belts.take_up(beside);
+    for y in -1..=1 {
+        assert!(runner.game.base.belts.lay(at.offset(1, y), Way::Up));
+    }
+    assert!(past(&mut runner) > 0);
+
+    hold(&mut runner, Held::Nothing);
+    point(&mut runner, at);
+    step(&mut runner, Some(Act::Dig));
+    for order in [Order::Side(Way::Right), Order::Rank(Rank::Never)] {
+        assert_eq!(click(&mut runner, order), [Noise::Move], "{order:?}");
+    }
+    past(&mut runner);
+    assert_eq!(past(&mut runner), 0);
+    // It stays that way in a save, and opens again.
+    let sides = runner.game.base.sides(at).unwrap();
+    let text = ron::to_string(&sides).unwrap();
+    assert_eq!(ron::from_str::<Sides>(&text).unwrap(), sides);
+    click(&mut runner, Order::Rank(Rank::Even));
+    assert!(past(&mut runner) > 0);
+}
+
+#[test]
 fn settings_go_from_one_to_another() {
     let mut runner = start();
     let at = sky(&runner);
