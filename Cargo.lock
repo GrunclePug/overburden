@@ -1524,7 +1524,7 @@ dependencies = [
 
 [[package]]
 name = "overburden"
-version = "0.34.1"
+version = "0.34.2"
 dependencies = [
  "anyhow",
  "oxel-2d",

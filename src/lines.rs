@@ -46,12 +46,12 @@ struct Track {
     bend: [SpriteId; 4],
     /// Arrows, by [`Way`].
     arrow: [SpriteId; 4],
-    /// The colours of its edge, of the belt itself and of the gap between them.
-    colors: [[f32; 4]; 3],
+    /// The colour of the edge.
+    rim: [f32; 4],
 }
 
 impl Track {
-    fn new(art: &Art, name: &str, colors: [u32; 3]) -> Result<Self, ArtError> {
+    fn new(art: &Art, name: &str, rim: u32) -> Result<Self, ArtError> {
         let get = |part: &str| art.sprite(&format!("{name}_{part}"));
         Ok(Self {
             belt: [get("0")?, get("1")?],
@@ -67,7 +67,7 @@ impl Track {
                 get("arrow_2")?,
                 get("arrow_3")?,
             ],
-            colors: colors.map(shade),
+            rim: shade(rim),
         })
     }
 }
@@ -164,8 +164,8 @@ impl Lines {
         };
         Ok(Self {
             tracks: [
-                Track::new(art, "belt", [0x767d8c, 0x333746, 0x12131a])?,
-                Track::new(art, "steel_belt", [0x3f8cff, 0x2c3d63, 0x0f1628])?,
+                Track::new(art, "belt", 0x767d8c)?,
+                Track::new(art, "steel_belt", 0x5f93d6)?,
             ],
             splitter: art.sprite("splitter")?,
             crossing: art.sprite("crossing")?,
@@ -288,7 +288,6 @@ impl Lines {
     fn belt(&self, game: &Mine, pos: TilePos, lane: &Lane<ItemId>, frame: &mut Frame<'_>) {
         let belts = &game.base.belts;
         let (mid, track) = (pos.center(), self.track(lane.grade));
-        let [rim, floor, dark] = track.colors;
         if let Some(from) = corner(game, pos) {
             frame.sprite(track.bend[bend(from, lane.way)], mid, Sprite::default());
             return;
@@ -309,7 +308,7 @@ impl Lines {
                     DVec2::new(0.25, 0.75)
                 };
                 let at = mid - step(side) * 0.375 - gap / 2.0;
-                frame.rect(at, gap, floor, 1.0);
+                frame.rect(at, gap, srgb_rgb(0x33, 0x37, 0x46), 1.0);
             }
         }
         // A roller closes a loose end.
@@ -321,7 +320,7 @@ impl Lines {
             if joined || lane.splits {
                 continue;
             }
-            for (out, color) in [(3.5, rim), (2.5, dark)] {
+            for (out, color) in [(3.5, track.rim), (2.5, srgb_rgb(0x12, 0x13, 0x1a))] {
                 let size = if end.upright() {
                     DVec2::new(0.75, PIXEL)
                 } else {
