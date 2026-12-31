@@ -76,6 +76,7 @@ An installed game starts with `overburden`.
 | Input | Action |
 | --- | --- |
 | A, D or the arrow keys | Move, and climb the wall you drive into |
+| Shift while moving | Sprint. It takes some of the battery, but less than the jets |
 | Space | Jump, also off a wall. Hold it to fly |
 | W, S | Climb up or down the wall beside you |
 | S on a platform | Drop through it. Hold it to go on through the ones below |
@@ -86,7 +87,7 @@ An installed game starts with `overburden`.
 | Shift with the wrench | Take the whole line: conveyors up to the next splitter, a duct up to its next branch, a row of platforms, or all the loaders along a conveyor |
 | Left button with an empty hand | Open the loader, splitter or hatch under the pointer |
 | Left button on the hold or the toolbar | Take that in hand |
-| Left button in storage | Take 10 of something, or one machine. Hold it to take more and more, or hold Shift to take all of it |
+| Left button in storage | Take 10 of something, or one machine. Hold it to take more and more. Shift takes up to 100, and Ctrl all of it |
 | Right button or F | Place a torch, or take up platforms, conveyors, loaders, hatches and ducts with one of those in hand |
 | 1, 2, 3, 4 or the wheel | Take the pickaxe, your best mining tool, the wrench or torches |
 | 5 or the wheel | Take blocks to build with: dirt, or what you last clicked in the hold |

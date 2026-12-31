@@ -283,7 +283,8 @@ impl MineScene {
         } else {
             body.vel.y != 0.0
         };
-        let step = if rolling { self.tick / 4 % 2 } else { 0 } as usize;
+        let each = if game.sprints { 2 } else { 4 };
+        let step = if rolling { self.tick / each % 2 } else { 0 } as usize;
         // On a wall it faces that, whichever way it looks.
         let (robot, flip) = if wall == 0 {
             (self.robot[step], game.left)
@@ -564,6 +565,22 @@ impl Scene for MineScene {
                 pos: game.body.feet() + DVec2::new(spread() * 0.35, 0.6),
                 vel: DVec2::new(spread() * 2.5, 9.0 + spread() * 2.0),
                 ticks: 14,
+                color,
+            });
+        }
+        if game.sprints && game.body.grounded && self.tick.is_multiple_of(2) {
+            // Dust flies up behind the treads.
+            let back = -game.body.vel.x.signum();
+            let mut some = || self.rng.unit_f64();
+            let color = if self.tick.is_multiple_of(4) {
+                srgb_rgb(0xc9, 0xb7, 0x9c)
+            } else {
+                srgb_rgb(0x8f, 0x7d, 0x68)
+            };
+            self.chips.push(Chip {
+                pos: game.body.feet() + DVec2::new(back * (0.45 + some() * 0.3), -0.1),
+                vel: DVec2::new(back * (2.0 + some() * 4.0), -3.0 - some() * 5.0),
+                ticks: 16,
                 color,
             });
         }

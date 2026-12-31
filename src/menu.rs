@@ -40,20 +40,21 @@ enum Noise {
 const SAMPLE: u32 = overburden::game::Noise::Break as u32;
 
 /// The actions in the order the player reads them.
-const ACTS: [(Act, &str); 27] = [
+const ACTS: [(Act, &str); 28] = [
     (Act::Left, "Move left"),
     (Act::Right, "Move right"),
     (Act::Up, "Climb up a wall"),
     (Act::Down, "Climb or drop down"),
     (Act::Jump, "Jump, hold to fly"),
+    (Act::Sprint, "Sprint"),
     (Act::Dig, "Dig or place"),
-    (Act::Precise, "Smart or precise digging"),
+    (Act::Precise, "Precise digging, or take all"),
     (Act::Torch, "Place a torch"),
     (Act::Dump, "Dump dirt"),
     (Act::Use, "Open, or the main button"),
     (Act::Other, "Turn, or the second button"),
     (Act::Page, "Next page of a window"),
-    (Act::Whole, "Whole line with the wrench"),
+    (Act::Whole, "Whole line, or take 100"),
     (Act::Copy, "Copy how it is set up"),
     (Act::Paste, "Paste onto another"),
     (Act::Pick, "Take the pickaxe"),
@@ -339,7 +340,12 @@ fn bind(shell: &mut Shell<'_>, act: Act, column: usize, input: Option<Input>) {
 
 /// What else `input` does, besides `act`.
 fn clash(shell: &Shell<'_>, act: Act, input: Input) -> Option<&'static str> {
-    let other = |(other, _): &&(Act, &str)| *other != act && shell.inputs(*other).contains(&input);
+    // The robot drives on while it takes up a whole line.
+    let friends = [Act::Sprint, Act::Whole];
+    let other = |(other, _): &&(Act, &str)| {
+        let both = friends.contains(&act) && friends.contains(other);
+        *other != act && !both && shell.inputs(*other).contains(&input)
+    };
     ACTS.iter().find(other).map(|&(_, name)| name)
 }
 

@@ -12,7 +12,7 @@ use overburden::game::{Act, Held, KIT, Mine};
 use overburden::heads;
 use overburden::items::{Group, Plan, Product, Recipe};
 use overburden::setup::Sorter;
-use overburden::stores::parts;
+use overburden::stores::{ARMFUL, parts};
 
 use crate::feeders::{self, Feeders};
 use crate::hud::ease;
@@ -277,10 +277,18 @@ pub fn take(game: &Mine, goods: &Goods, station: &Station, item: ItemId) -> Offe
                 _ => most,
             };
             let count = goods.number(handful);
-            let shift = goods.key(Act::Whole).filter(|_| handful < most);
-            let text = match shift {
-                Some(key) => format!("Take {count}, or all with {key}"),
-                None => format!("Take {}", count_of(&count, label(game, item))),
+            let some = goods.key(Act::Whole).filter(|_| handful < most.min(ARMFUL));
+            let all = goods
+                .key(Act::Precise)
+                .filter(|_| ARMFUL.max(handful) < most);
+            let text = match (some, all) {
+                (Some(some), Some(all)) => {
+                    format!("Take {count}, {ARMFUL} with {some}, or all with {all}")
+                }
+                (Some(key), None) | (None, Some(key)) => {
+                    format!("Take {count}, or all with {key}")
+                }
+                (None, None) => format!("Take {}", count_of(&count, label(game, item))),
             };
             let count = u32::try_from(handful).unwrap_or(u32::MAX);
             Ok((Order::Take(item, count), text))

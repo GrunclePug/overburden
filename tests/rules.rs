@@ -379,7 +379,11 @@ fn storage_takes_resources_first_and_gives_them_back_by_the_handful() {
     ask(&mut runner, Order::Take(brick, 10));
     assert_eq!(held(&runner), [10, 5, 30, 2, 0], "no more than there are");
     play(&mut runner, 1, "[(from: 0, to: 0, hold: [Whole])]");
+    assert_eq!(handful(&runner), [100; 3]);
+    let precise = runner.game.base.precise;
+    play(&mut runner, 1, "[(from: 0, to: 0, hold: [Precise])]");
     assert_eq!(handful(&runner), [u64::MAX; 3]);
+    assert_eq!(runner.game.base.precise, precise, "that is for digging");
 }
 
 #[test]
@@ -847,4 +851,36 @@ fn a_fire_waits_while_there_is_nothing_to_smelt() {
     assert!(left > 60);
     play(&mut runner, 600, "[]");
     assert_eq!(heat(&runner), left, "as warm as before");
+}
+
+#[test]
+fn a_sprint_is_fast_and_takes_less_than_the_jets() {
+    // How far it comes, and what the last tick takes.
+    let go = |ticks: u64, hold: &str| {
+        let mut runner = start();
+        let from = runner.game.body.pos.x;
+        let last = ticks - 1;
+        play(
+            &mut runner,
+            ticks,
+            &format!("[(from: 0, to: {last}, hold: {hold})]"),
+        );
+        let before = runner.game.power;
+        play(&mut runner, 1, &format!("[(from: 0, to: 0, hold: {hold})]"));
+        let game = &runner.game;
+        (game.body.pos.x - from, before - game.power, game.sprints)
+    };
+    let (walk, walked, _) = go(20, "[Right]");
+    let (dash, dashed, sprints) = go(20, "[Right, Sprint]");
+    assert!(sprints && dash > walk * 1.25, "{dash} against {walk}");
+    let (_, flown, _) = go(40, "[Jump]");
+    assert!(
+        walked <= 0.0 && dashed > 0.0 && dashed < flown,
+        "{dashed} {flown}"
+    );
+    let (still, idle, sprints) = go(20, "[Sprint]");
+    assert!(
+        !sprints && still == 0.0 && idle <= 0.0,
+        "it takes nothing to stand"
+    );
 }

@@ -30,6 +30,9 @@ impl Load {
 /// kilograms.
 const SMALL: u64 = 12;
 
+/// How many a click takes out of storage with [`Act::Whole`] held.
+pub const ARMFUL: u64 = 100;
+
 /// Whether one more of an item goes in the hold. As long as there is any room, a
 /// small one does, or else a kilogram could be left that nothing fits in.
 pub(crate) fn has_room(hold: &Container, items: &Items, item: ItemId) -> bool {
@@ -76,14 +79,16 @@ pub fn parts(items: &Items) -> impl Iterator<Item = ItemId> {
 
 impl Mine {
     /// How many of an item a click takes out of storage: a handful, or one if it is
-    /// something to be set up. With [`Act::Whole`] held it is all.
+    /// something to be set up. With [`Act::Whole`] held it is up to [`ARMFUL`], and
+    /// with [`Act::Precise`] all.
     pub fn handful(&self, item: ItemId) -> u64 {
         const HANDFUL: u64 = 10;
         let one = (self.items.get(item))
             .is_some_and(|item| item.kind.group.is_none() && item.weight >= HANDFUL / 2);
-        match (self.whole, one) {
+        match (self.all, self.whole) {
             (true, _) => u64::MAX,
-            (_, true) => 1,
+            (_, true) => ARMFUL,
+            _ if one => 1,
             _ => HANDFUL,
         }
     }

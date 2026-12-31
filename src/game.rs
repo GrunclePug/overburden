@@ -62,6 +62,10 @@ const LEGS: Legs = Legs {
 };
 /// The share of the battery that the jets use in a second with an empty hold.
 const JETS: f64 = 0.11;
+/// How many times as fast the robot goes in a sprint, and the share of the battery
+/// that takes in a second.
+const SPRINT: f64 = 1.6;
+const DASH: f64 = 0.06;
 /// The charge that ends low power: one of the battery's ten cells.
 const CELL: f64 = 0.1;
 
@@ -137,15 +141,18 @@ pub enum Act {
     /// Take the tenth.
     Tenth,
     /// Dig only what is under the pointer, or whatever is in the way there again:
-    /// see [`Base::precise`].
+    /// see [`Base::precise`]. In a window, take all there is: see [`Mine::handful`].
     Precise,
     /// Copy the settings of the loader or the splitter under the pointer, and take
     /// one like it in hand.
     Copy,
     /// Give those settings to what is under the pointer, for as long as it is held.
     Paste,
-    /// Take the whole line with the wrench: see [`crate::wrench`].
+    /// Take the whole line with the wrench: see [`crate::wrench`]. In a window, take
+    /// more at once: see [`Mine::handful`].
     Whole,
+    /// Go faster, for some of the battery.
+    Sprint,
 }
 
 /// What takes the things in [`Mine::bar`], from the left.
@@ -191,6 +198,7 @@ impl Action for Act {
         Self::Copy,
         Self::Paste,
         Self::Whole,
+        Self::Sprint,
     ];
 
     fn index(self) -> u32 {
@@ -383,6 +391,10 @@ pub struct Mine {
     pub marks: Vec<Part>,
     /// Whether [`Act::Whole`] is held.
     pub whole: bool,
+    /// Whether [`Act::Precise`] is held.
+    pub all: bool,
+    /// Whether the robot sprints.
+    pub sprints: bool,
     /// What the player did this tick with the settings of a loader or a splitter.
     pub passed: Option<Passed>,
     /// The deepest it has been, in tiles below the grass.
@@ -534,6 +546,11 @@ impl Mine {
             legs.speed *= perks.limp;
             legs.wall *= perks.limp;
         }
+        let dash = input.held(Act::Sprint) && !self.low && !rides && !self.base.has_window();
+        if dash {
+            legs.speed *= SPRINT;
+            legs.wall *= SPRINT;
+        }
         let jumped = self.stride.walk(
             &mut self.body,
             &legs,
@@ -546,7 +563,16 @@ impl Mine {
         if jumped {
             self.say(Noise::Jump, self.body.feet(), Kind::AIR);
         }
-        let used = if self.stride.flying { self.burn() } else { 0.0 };
+        // Only the treads take more for it. A jump just keeps its speed.
+        let rolls = match self.stride.wall {
+            0 => self.body.grounded && steer.x != 0.0 && self.body.vel.x != 0.0,
+            _ => self.body.vel.y != 0.0,
+        };
+        self.sprints = dash && rolls;
+        let mut used = if self.stride.flying { self.burn() } else { 0.0 };
+        if self.sprints {
+            used += DASH / perks.battery;
+        }
         let sun = if self.sunned() { perks.solar } else { 0.0 };
         self.power = (self.power + (perks.rtg + sun - used) * TICK_DT).clamp(0.0, 1.0);
         if self.power <= 0.0 && !self.low {
@@ -779,6 +805,8 @@ impl Game for Mine {
             full: false,
             marks: Vec::new(),
             whole: false,
+            all: false,
+            sprints: false,
             passed: None,
             deepest: 0,
             seen: Seen::default(),
@@ -831,7 +859,7 @@ impl Game for Mine {
             // dig up what they built.
             self.held = (0..TOOLS).rev().find(|&i| self.owns(i)).unwrap_or(0);
         }
-        if input.pressed(Act::Precise) {
+        if input.pressed(Act::Precise) && !self.base.has_window() {
             self.base.precise = !self.base.precise;
             self.say(Noise::Move, self.body.pos, Kind::AIR);
         }
@@ -880,6 +908,7 @@ impl Game for Mine {
         self.run_charges(sim.tick.0);
         self.collect();
         self.whole = input.held(Act::Whole);
+        self.all = input.held(Act::Precise);
         self.mark(input);
         self.grass.grow(&mut self.grid, &self.tiles, &mut sim.rng);
         Ok(())
@@ -897,7 +926,7 @@ impl Game for Mine {
         let falls = self.base.landing > IMPACT;
         for (sound, on) in [
             (BURN, self.stride.flying),
-            (TREADS, rolls),
+            (TREADS, rolls || self.sprints),
             (CHARGE, self.base.charging),
             (FALL, falls),
         ] {
