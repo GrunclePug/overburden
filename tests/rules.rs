@@ -527,6 +527,8 @@ fn every_order_survives_the_input() {
         Order::Twist,
         Order::Overview,
         Order::Mute(TilePos::new(104, 194)),
+        Order::Drain(true),
+        Order::Drain(false),
     ] {
         assert_eq!(Order::read(order.into()), Some(order));
     }

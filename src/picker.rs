@@ -207,6 +207,20 @@ pub fn anything(panel: &mut Panel<'_>, touch: &mut Touch, [x, y]: [i32; 2], hint
     panel.chip(x, y, text, false, near)
 }
 
+/// What a group has on the shelf. No machine makes most bricks, so they would only
+/// be in the way there. Those in the hold can still be picked with a click.
+fn shown(game: &Mine, group: Group) -> Vec<ItemId> {
+    let made = |item| game.recipes.iter().any(|recipe| recipe.makes.0 == item);
+    let all = members(&game.items, group).map(|(item, _)| item);
+    all.filter(|&item| group != Group::Brick || made(item))
+        .collect()
+}
+
+/// How wide so many items are.
+fn across(items: usize) -> i32 {
+    items as i32 * STEP - STEP + SIDE
+}
+
 /// Everything there is to pick, each group with its name above it. `look` says how
 /// something looks and what a click on it does.
 pub fn shelf(
@@ -219,15 +233,19 @@ pub fn shelf(
 ) {
     let [mut left, mut top] = [x, y];
     for group in Group::ALL {
-        let items: Vec<ItemId> = members(&game.items, group).map(|(item, _)| item).collect();
-        let wide = items.len() as i32 * STEP - STEP + SIDE;
+        let items = shown(game, group);
+        if items.is_empty() {
+            continue;
+        }
+        let row = across(items.len());
+        let wide = row.max(panel.canvas().width(group.label()));
         if left > x && left + wide > x + w {
             [left, top] = [x, top + DOWN];
         }
         let (how, offer) = look(Pick::Any(group));
         head(panel, touch, [left, top, wide], group.label(), how, offer);
         for (at, item) in (0..).zip(items) {
-            let place = [left + at * STEP, top + HEAD + 1];
+            let place = [left + (wide - row) / 2 + at * STEP, top + HEAD + 1];
             let (how, offer) = look(Pick::Item(item));
             chip(panel, goods, touch, place, game, (item, how), offer);
         }
@@ -285,5 +303,23 @@ fn chip(
         // The line of its group goes under them.
         Look::Within => panel.rect(x, y + SIDE - 2, SIDE, 2, GOLD),
         Look::Plain | Look::Faint => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use oxel_core::SimRunner;
+
+    #[test]
+    fn the_shelf_has_two_rows() {
+        let game = SimRunner::<Mine>::new(1).unwrap().game;
+        let wide = Group::ALL.map(|group| across(shown(&game, group).len()));
+        for row in [&wide[..3], &wide[3..]] {
+            let all = row.iter().sum::<i32>() + (row.len() as i32 - 1) * GAP;
+            assert!(all <= SIZE[0] - 2 * EDGE, "{wide:?}");
+        }
+        // They end above the buttons.
+        assert!(LIST + 2 * DOWN <= SIZE[1] - 28);
     }
 }

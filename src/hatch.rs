@@ -11,6 +11,8 @@
 //! A machine lets out all that it made, or only what the player lined up. Storage
 //! lets out nothing else.
 
+use std::collections::BTreeMap;
+
 use oxel_inventory::ItemId;
 use oxel_inventory::container::{Container, Rule, Slot, Stack};
 use oxel_tiles::{Belts, Kind, Lane, Net, TilePos, Way};
@@ -44,6 +46,10 @@ pub struct Outlet {
     /// In this order, and then from the start again. What storage has none of is
     /// left out.
     pub line: Vec<Pick>,
+    /// Whether it lets out all that storage has. Otherwise as many stay as the player
+    /// keeps when the rest is sold: see [`Base::keeps`].
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub drains: bool,
     /// How far each side is, in the order of [`Way::ALL`]. If they shared a turn,
     /// two conveyors side by side would each get only half of the line.
     #[serde(skip_serializing_if = "Outlet::is_new")]
@@ -78,6 +84,19 @@ impl Outlet {
         self.line.is_empty()
     }
 
+    /// Whether the player changed nothing about it.
+    pub(crate) fn is_plain(&self) -> bool {
+        self.line.is_empty() && !self.drains
+    }
+
+    /// How many of an item stay in storage.
+    pub fn least(&self, keeps: &BTreeMap<ItemId, u64>, item: ItemId) -> u64 {
+        match self.drains {
+            true => 0,
+            false => keeps.get(&item).copied().unwrap_or(0),
+        }
+    }
+
     fn is_new(turns: &[Turn; 4]) -> bool {
         turns.iter().all(|turn| *turn == Turn::default())
     }
@@ -95,10 +114,8 @@ impl Outlet {
     pub(crate) fn set(&mut self, line: Vec<Pick>) -> bool {
         let differs = self.line != line;
         if differs {
-            *self = Self {
-                line,
-                turns: Default::default(),
-            };
+            self.line = line;
+            self.turns = Default::default();
         }
         differs
     }
@@ -106,7 +123,7 @@ impl Outlet {
     /// Gives its items the numbers that they have now.
     pub(crate) fn renumber(&mut self, now: impl Fn(ItemId) -> Option<ItemId>) {
         let line = std::mem::take(&mut self.line).into_iter();
-        *self = Self::default();
+        self.turns = Default::default();
         self.line = renumbered(line, now);
     }
 
@@ -386,7 +403,9 @@ impl Mine {
                         next.map(|(at, item)| (Some(at), item))
                     }
                     None => {
-                        let next = line.next(way, &self.items, |&item| store.count(item) > 0);
+                        let keeps = &self.base.keeps;
+                        let there = |item: &ItemId| store.count(*item) > line.least(keeps, *item);
+                        let next = line.next(way, &self.items, there);
                         next.map(|(at, item)| (Some(at), item))
                     }
                 };
@@ -426,6 +445,7 @@ impl Mine {
                 outlet.set(line)
             }
             Order::Lock(None) => outlet.set(Vec::new()),
+            Order::Drain(drains) if pod => std::mem::replace(&mut outlet.drains, drains) != drains,
             // The robot can put things in as well.
             Order::Put(item) if pod => {
                 let load = self.load(0, item);
@@ -435,7 +455,9 @@ impl Mine {
                 let loads = self.filling(0).into_iter();
                 loads.map(|load| self.haul(0, load)).sum::<u64>() > 0
             }
-            Order::Put(_) | Order::PutAll | Order::Cut(_) | Order::Lock(_) => false,
+            Order::Put(_) | Order::PutAll | Order::Cut(_) | Order::Lock(_) | Order::Drain(_) => {
+                false
+            }
             _ => return None,
         })
     }

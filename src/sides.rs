@@ -251,16 +251,28 @@ pub fn draw(
 }
 
 /// The switch that keeps what a side is for off all the others, ending at `x`.
-fn alone(panel: &mut Panel<'_>, touch: &mut Touch, [x, y]: [i32; 2], on: bool) {
-    let text = "Only here";
-    let wide = panel.canvas().width(text) + 24;
+fn alone(panel: &mut Panel<'_>, touch: &mut Touch, at: [i32; 2], on: bool) {
     let hint = if on {
         "Let these out on other sides too"
     } else {
         "Send these nowhere else"
     };
+    let offer = (Order::Alone(!on), hint.to_owned());
+    switch(panel, touch, at, "Only here", on, offer);
+}
+
+/// A switch with a light that ends at `x`.
+pub fn switch(
+    panel: &mut Panel<'_>,
+    touch: &mut Touch,
+    [x, y]: [i32; 2],
+    text: &str,
+    on: bool,
+    offer: (Order, String),
+) {
+    let wide = panel.canvas().width(text) + 24;
     let rect = [x - wide, y, wide, 19];
-    let near = touch.take_up(rect, Ok((Order::Alone(!on), hint.to_owned())));
+    let near = touch.take_up(rect, Ok(offer));
     panel.page([rect[0], y, wide], "", on, near);
     let color = if on { WHITE } else { CREAM };
     panel.text_mid(rect[0] + wide / 2 + 5, y + 4, text, color);

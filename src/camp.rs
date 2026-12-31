@@ -224,8 +224,8 @@ impl Mine {
             }
             match stamp {
                 Some(Copied::Loader(filter)) => _ = station.set_filter(filter),
-                Some(Copied::Hatch(line)) => _ = station.outlet.set(line),
-                _ => {}
+                Some(copied) => _ = copied.set_hatch(&mut station),
+                None => {}
             }
             self.base.stations.push(station);
             self.settle(at);
@@ -559,9 +559,12 @@ impl Mine {
             | Order::Paste
             | Order::Overview
             | Order::Mute(_) => return,
-            Order::Side(_) | Order::Rank(_) | Order::Name(_) | Order::Alone(_) | Order::Cut(_) => {
-                None
-            }
+            Order::Side(_)
+            | Order::Rank(_)
+            | Order::Name(_)
+            | Order::Alone(_)
+            | Order::Cut(_)
+            | Order::Drain(_) => None,
         };
         if matches!(order, Order::Put(_) | Order::PutAll) && self.extend(desk.station) {
             return;

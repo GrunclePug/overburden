@@ -158,7 +158,7 @@ pub struct Station {
     #[serde(default)]
     pub way: Way,
     /// What a hatch lets out: see [`crate::hatch`].
-    #[serde(default, skip_serializing_if = "Outlet::is_empty")]
+    #[serde(default, skip_serializing_if = "Outlet::is_plain")]
     pub outlet: Outlet,
     /// What a loader took out of storage last, if it takes turns.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -520,6 +520,8 @@ pub enum Order {
     Group(Group),
     /// Take what is at this place out of a hatch's line.
     Cut(usize),
+    /// Say whether a hatch lets out all that storage has, also what is to stay there.
+    Drain(bool),
     /// Copy the settings of a loader, a splitter or a hatch.
     Copy,
     /// Give it those that were copied.
@@ -568,6 +570,7 @@ impl From<Order> for Command {
             Order::Group(group) => (24, group as u32),
             Order::Cut(at) => (25, small(at)),
             Order::Alone(alone) => (27, u32::from(alone)),
+            Order::Drain(drains) => (30, u32::from(drains)),
             Order::Keep(item, keep) => {
                 b = keep.map_or(0, |keep| keep.saturating_add(1));
                 (14, item.0)
@@ -619,6 +622,7 @@ impl Order {
             25 => Self::Cut(a as usize),
             26 => Self::More(a as usize),
             28 => Self::Overview,
+            30 => Self::Drain(a == 1),
             29 => Self::Mute(TilePos::new(a as i32, command.b as i32)),
             _ => return None,
         })

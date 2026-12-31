@@ -606,10 +606,8 @@ impl Lines {
             }
             Held::Machine(Machine::Hatch) => {
                 frame.sprite(self.hatch, mid, tinted(tint));
-                let line = match game.base.stamp(held) {
-                    Some(Copied::Hatch(line)) => &**line,
-                    _ => &[],
-                };
+                let line = game.base.stamp(held).and_then(Copied::line);
+                let line = line.unwrap_or_default();
                 self.lights(game, line, game.would_join(spot).is_some(), mid, frame);
             }
             Held::Machine(machine) => {

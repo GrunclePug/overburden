@@ -1,10 +1,10 @@
 //! Hatches, ducts and what filters pick, without a window.
 
-use overburden::base::{IN, LANDING, Machine, OUT, Order, Station};
+use overburden::base::{Desk, IN, LANDING, Machine, OUT, Order, Page, Station};
 use overburden::game::{Act, Held, KIT, Mine, Noise};
 use overburden::hatch::{LINE, Pick};
 use overburden::items::Group;
-use overburden::setup::{Sides, Sort, flip, flip_group};
+use overburden::setup::{Copied, Sides, Sort, flip, flip_group};
 use oxel_core::{InputFrame, SimRunner};
 use oxel_inventory::container::{Container, Stack};
 use oxel_inventory::{Filter, ItemId};
@@ -166,6 +166,49 @@ fn a_hatch_on_the_pod_fills_conveyors_in_its_order() {
     let right = collect(&mut runner, at.offset(4, 0), 200);
     assert!(right.len() > 9 && right.iter().all(|&item| item == copper));
     assert_eq!(runner.game.stored(iron), 50);
+}
+
+#[test]
+fn a_hatch_leaves_what_is_to_stay_in_storage() {
+    let mut runner = start();
+    let pod = runner.game.base.stations[0].at;
+    let [iron, coal] = ["iron_bar", "coal"].map(|name| item(&runner, name));
+    store(&mut runner, "iron_bar", 20);
+    store(&mut runner, "coal", 20);
+    runner.game.base.keeps.insert(iron, 15);
+    let at = pod.offset(6, 3);
+    let index = hatch(&mut runner, at, &[Order::Name(iron), Order::Name(coal)]);
+    lay(&mut runner, at.offset(1, 0), Way::Right, 6);
+    let end = at.offset(6, 0);
+    // Of coal nothing was said, so all of that goes.
+    let all = collect(&mut runner, end, 1200);
+    assert_eq!((count(&all, iron), count(&all, coal)), (5, 20));
+    assert_eq!(runner.game.stored(iron), 15);
+    // What comes in on top of that leaves again, and the rest once it is told to.
+    store(&mut runner, "iron_bar", 2);
+    assert_eq!(collect(&mut runner, end, 600), [iron; 2]);
+    runner.game.base.desk = Some(Desk {
+        station: index,
+        page: Page::Sell,
+        plan: 0,
+    });
+    assert_eq!(click(&mut runner, Order::Drain(true)), [Noise::Move]);
+    assert_eq!(click(&mut runner, Order::Drain(true)), [Noise::Refuse]);
+    // It stays that way after a save and when the line changes, and can be copied.
+    let mut runner = Runner::load(&runner.save().unwrap()).unwrap();
+    click(&mut runner, Order::Cut(1));
+    press(&mut runner, &[], &[Act::Copy]);
+    click(&mut runner, Order::Close);
+    assert!(runner.game.base.stations[index].outlet.drains);
+    assert_eq!(
+        runner.game.base.clip,
+        Some(Copied::Drain(vec![Pick::Item(iron)]))
+    );
+    assert_eq!(collect(&mut runner, end, 1200), [iron; 15]);
+    let other = hatch(&mut runner, pod.offset(6, 5), &[]);
+    point(&mut runner, pod.offset(6, 5));
+    press(&mut runner, &[], &[Act::Paste]);
+    assert!(runner.game.base.stations[other].outlet.drains);
 }
 
 #[test]

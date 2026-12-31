@@ -111,21 +111,21 @@ impl Mine {
         }
     }
 
-    /// The minutes until storage is out of coal, if more goes out than comes in.
+    /// The minutes until no more coal comes out of storage, if more goes out than comes
+    /// in.
     pub fn coal_lasts(&self) -> Option<f64> {
         let coal = self.items.find("coal")?;
         let [made, used] = self.base.flow.rate(coal, Span::Ten);
         let there = self.base.stations.first()?.store.count(coal);
+        let there = there.saturating_sub(self.coal_left(coal).unwrap_or(0));
         (used - made > LOSS).then_some(there as f64 / (used - made))
     }
 
-    /// Whether coal leaves storage by itself, and won't for much longer.
-    fn runs_low(&self) -> bool {
-        let Some(coal) = self.items.find("coal") else {
-            return false;
-        };
+    /// How much coal is still in storage when the first hatch or loader there runs dry.
+    /// `None` if none takes any.
+    fn coal_left(&self, coal: ItemId) -> Option<u64> {
         let stations = &self.base.stations;
-        let lets_out = |station: &Station| match station.machine {
+        let lets_out = |station: &&Station| match station.machine {
             Machine::Hatch if station.host == Some(0) => station.outlet.line.iter().any(|pick| {
                 matches!(pick, Pick::Item(item) if *item == coal) || *pick == Pick::Any(Group::Fuel)
             }),
@@ -137,10 +137,20 @@ impl Mine {
             }
             _ => false,
         };
+        let left = |station: &Station| match station.machine {
+            Machine::Hatch => station.outlet.least(&self.base.keeps, coal),
+            _ => 0,
+        };
+        stations.iter().filter(lets_out).map(left).max()
+    }
+
+    /// Whether coal leaves storage by itself, and won't for much longer.
+    fn runs_low(&self) -> bool {
+        let coal = self.items.find("coal");
         // A few minutes tell nothing yet.
         self.base.flow.ticks >= 3 * MINUTE
             && self.coal_lasts().is_some_and(|minutes| minutes < LOW)
-            && stations.iter().any(lets_out)
+            && coal.is_some_and(|coal| self.coal_left(coal).is_some())
     }
 
     /// Whether what is on a tile, or a machine there, ever takes an item from a

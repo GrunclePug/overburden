@@ -90,6 +90,8 @@ pub enum Copied {
     Splitter(Sides),
     /// What a hatch lets out.
     Hatch(Vec<Pick>),
+    /// What one lets out that also takes what is to stay in storage.
+    Drain(Vec<Pick>),
 }
 
 impl Copied {
@@ -98,8 +100,24 @@ impl Copied {
         held.is_like(match self {
             Self::Loader(_) => Held::Machine(Machine::Loader),
             Self::Splitter(_) => Held::Splitter,
-            Self::Hatch(_) => Held::Machine(Machine::Hatch),
+            Self::Hatch(_) | Self::Drain(_) => Held::Machine(Machine::Hatch),
         })
+    }
+
+    /// What a hatch lets out, if it is from one.
+    pub fn line(&self) -> Option<&[Pick]> {
+        match self {
+            Self::Hatch(line) | Self::Drain(line) => Some(line),
+            Self::Loader(_) | Self::Splitter(_) => None,
+        }
+    }
+
+    /// Sets a hatch up like that, if it is from one. Returns whether anything changed.
+    pub(crate) fn set_hatch(&self, hatch: &mut Station) -> Option<bool> {
+        let line = self.line()?;
+        let drains = matches!(self, Self::Drain(_));
+        let differs = std::mem::replace(&mut hatch.outlet.drains, drains) != drains;
+        Some(hatch.outlet.set(line.to_vec()) || differs)
     }
 
     /// Gives its items the numbers that they have now.
@@ -111,7 +129,7 @@ impl Copied {
                     side.only.renumber(&now);
                 }
             }
-            Self::Hatch(line) => *line = renumbered(line.drain(..), now),
+            Self::Hatch(line) | Self::Drain(line) => *line = renumbered(line.drain(..), now),
         }
     }
 }
@@ -388,7 +406,15 @@ impl Mine {
                 Copied::Loader(station.filter())
             }
             Fixture::Splitter(at) => Copied::Splitter(self.base.sides(at).unwrap_or_default()),
-            Fixture::Hatch(index) => Copied::Hatch(self.base.stations[index].outlet.line.clone()),
+            Fixture::Hatch(index) => {
+                let outlet = &self.base.stations[index].outlet;
+                let copied = if outlet.drains {
+                    Copied::Drain
+                } else {
+                    Copied::Hatch
+                };
+                copied(outlet.line.clone())
+            }
         };
         // One just like it, or else a better or a worse one.
         let same = |index: usize| match (fixture, KIT[index].1) {
@@ -428,9 +454,7 @@ impl Mine {
                 let differs = self.base.sides(at).is_some_and(|before| before != sides);
                 Some(differs && self.set_sides(at, sides))
             }
-            (Some(Fixture::Hatch(index)), Some(Copied::Hatch(line))) => {
-                Some(stations[index].outlet.set(line))
-            }
+            (Some(Fixture::Hatch(index)), Some(copied)) => copied.set_hatch(&mut stations[index]),
             _ => None,
         };
         let noise = match changed {

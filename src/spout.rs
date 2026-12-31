@@ -10,17 +10,17 @@ use overburden::setup::members;
 
 use crate::panel::{CREAM, GOLD, Panel, RED, WHITE};
 use crate::picker::{self, EDGE, Look, SIDE, called, shelf};
-use crate::sides::TURN;
+use crate::sides::{TURN, switch};
 use crate::stock::Goods;
 use crate::widgets::DIM;
 use crate::windows::{self, Half, Offer, Sight, Touch, Windows};
 
 /// The size that it wants.
-pub const SIZE: [i32; 2] = [290, 210];
+pub const SIZE: [i32; 2] = [290, 232];
 
 /// Where the line and the shelf begin.
 const TOP: i32 = 38;
-const LIST: i32 = 92;
+const LIST: i32 = 114;
 /// How far apart the places in the line are.
 const STEP: i32 = 34;
 
@@ -44,8 +44,9 @@ pub fn give(game: &Mine, goods: &Goods, hatch: &Station, item: ItemId) -> Offer 
     }
 }
 
-/// The items that a place in the line is about: those that storage has, if any.
-fn about(game: &Mine, pick: Pick) -> (Vec<ItemId>, bool) {
+/// The items that a place in the line of a hatch is about: those that it lets out of
+/// storage now, if any.
+fn about(game: &Mine, hatch: &Station, pick: Pick) -> (Vec<ItemId>, bool) {
     let all: Vec<ItemId> = match pick {
         Pick::Item(item) => vec![item],
         Pick::Any(group) => members(&game.items, group).map(|(item, _)| item).collect(),
@@ -53,7 +54,7 @@ fn about(game: &Mine, pick: Pick) -> (Vec<ItemId>, bool) {
     let there: Vec<ItemId> = all
         .iter()
         .copied()
-        .filter(|&item| game.stored(item) > 0)
+        .filter(|&item| game.stored(item) > hatch.outlet.least(&game.base.keeps, item))
         .collect();
     let some = !there.is_empty();
     (if some { there } else { all }, some)
@@ -87,9 +88,19 @@ pub fn state(game: &Mine, hatch: &Station) -> (String, bool) {
         };
         return (text, false);
     }
-    let none = line.iter().find(|&&pick| !about(game, pick).1);
-    match none {
-        Some(&pick) => (format!("Storage is out of {}", called(game, pick)), true),
+    let none = line.iter().map(|&pick| (pick, about(game, hatch, pick)));
+    let mut none = none.filter(|(_, (_, some))| !some);
+    match none.next() {
+        Some((pick, (items, _))) if items.iter().any(|&item| game.stored(item) > 0) => {
+            // One item has a number, and a group may have some.
+            let count = match pick {
+                Pick::Item(item) => format!("{} ", hatch.outlet.least(&game.base.keeps, item)),
+                Pick::Any(_) => String::new(),
+            };
+            let text = format!("Storage keeps the last {count}{}", called(game, pick));
+            (text, false)
+        }
+        Some((pick, _)) => (format!("Storage is out of {}", called(game, pick)), true),
         None => ("It lets these out in turn".to_owned(), false),
     }
 }
@@ -117,7 +128,7 @@ pub fn draw(panel: &mut Panel<'_>, sight: Sight<'_>, touch: &mut Touch, rect: [i
             panel.text_mid(px + SIDE / 2, py + 8, &number, 0x4d4458);
             continue;
         };
-        let (items, some) = about(game, pick);
+        let (items, some) = about(game, station, pick);
         let some = some || station.host != Some(0);
         panel.well(px, py, SIDE, SIDE, 0x4a3524);
         let item = items.get((age / TURN) as usize % items.len().max(1));
@@ -144,11 +155,25 @@ pub fn draw(panel: &mut Panel<'_>, sight: Sight<'_>, touch: &mut Touch, rect: [i
         false if line.is_empty() => CREAM,
         false => DIM,
     };
-    panel.text(x + EDGE + 1, y + LIST - 16, &text, color);
+    panel.text(x + EDGE + 1, y + LIST - 40, &text, color);
+    if station.host == Some(0) {
+        // For things that are never sold there is no such number.
+        let keeps = !station.outlet.drains;
+        let hint = if keeps {
+            "Let these out down to the last one"
+        } else {
+            "Leave as many in storage as you keep when you sell"
+        };
+        let text = "Keep the minimum";
+        let wide = panel.canvas().width(text) + 24;
+        let at = [x + EDGE + wide, y + LIST - 22];
+        let offer = (Order::Drain(keeps), hint.to_owned());
+        switch(panel, touch, at, text, keeps, offer);
+    }
     if !line.is_empty() {
         let text = "Clear";
         let wide = panel.canvas().width(text) + 14;
-        let at = [x + w - EDGE, y + LIST - 21];
+        let at = [x + w - EDGE, y + LIST - 22];
         let hint = if station.host == Some(0) {
             "Let nothing out"
         } else {
