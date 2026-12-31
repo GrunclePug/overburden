@@ -195,7 +195,8 @@ fn splits(belts: &Belts<ItemId>, pos: TilePos, side: Way) -> bool {
 /// side.
 fn begins_past(belts: &Belts<ItemId>, stations: &[Station], pos: TilePos, side: Way) -> bool {
     let mut lanes = belts.lanes(pos);
-    lanes.all(|lane| lane.way.upright() != side.upright()) && begins(belts, stations, pos)
+    let past = |lane: &Lane<ItemId>| !lane.closed && lane.way.upright() != side.upright();
+    lanes.all(past) && begins(belts, stations, pos)
 }
 
 /// Whether a line begins on a tile, and nothing fills it there.

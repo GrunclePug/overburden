@@ -176,7 +176,9 @@ impl Mine {
         let free = |pos: TilePos| {
             let empty = (self.grid.get(pos)).is_some_and(|cell| cell.front == Kind::AIR);
             let empty = empty || machine.is_small() && self.has_platform(pos);
-            empty && !self.base.stations.iter().any(|s| s.covers(pos)) && !self.base.belts.has(pos)
+            let clear = !self.base.belts.has(pos)
+                || machine == Machine::Loader && self.fits_over(pos, self.base.way);
+            empty && clear && !self.base.stations.iter().any(|s| s.covers(pos))
         };
         (0..w).all(|x| (0..h).all(|y| free(at.offset(x, y))))
     }
@@ -223,6 +225,7 @@ impl Mine {
                 _ => {}
             }
             self.base.stations.push(station);
+            self.settle(at);
             self.join();
         }
         let noise = if paid { Noise::Build } else { Noise::Refuse };
@@ -680,6 +683,7 @@ impl Mine {
         }
         let station = self.base.stations.remove(index);
         self.base.desk = None;
+        self.settle(station.at);
         self.join();
         // Those after it moved up by one.
         self.base.riding = self.base.riding.map(|i| i - usize::from(i > index));

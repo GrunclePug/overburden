@@ -483,6 +483,98 @@ fn lines_that_cross_dont_mix() {
 }
 
 #[test]
+fn a_line_goes_on_below_a_loader_and_they_dont_mix() {
+    let mut runner = start();
+    let at = sky(&runner);
+    // A loader lifts ore from one level line to the next.
+    line(&mut runner, at.offset(-6, 0), 6, &["copper"]);
+    line(&mut runner, at.offset(1, 0), 6, &[]);
+    let loader = load(&mut runner, at, Way::Right, None);
+    give(&mut runner, "belt", 10);
+    hold(&mut runner, Held::Belt);
+    runner.game.base.way = Way::Down;
+    point(&mut runner, at);
+    assert_eq!(runner.game.belt_spot(), Some((at, true)));
+    drag(&mut runner, Act::Dig, &[at.offset(0, -3), at.offset(0, 3)]);
+    for y in -3..4 {
+        assert_eq!(ways(&runner, at.offset(0, y)), [Way::Down], "{y}");
+    }
+    assert_eq!(count(&runner, "belt"), 3);
+    let coal = item(&runner, "coal");
+    let copper = item(&runner, "copper");
+    for y in [-3, -2, -1] {
+        assert!(runner.game.base.belts.put(at.offset(0, y), coal));
+    }
+    play(&mut runner, 1200, "[]");
+    let on = |pos: TilePos| {
+        let mut lanes = runner.game.base.belts.lanes(pos);
+        lanes.find_map(|lane| Some(lane.ride?.item))
+    };
+    assert_eq!([1, 2, 3].map(|y| on(at.offset(0, y))), [Some(coal); 3]);
+    assert_eq!([4, 5, 6].map(|x| on(at.offset(x, 0))), [Some(copper); 3]);
+
+    // A line along the arm still ends at the loader.
+    runner.game.base.belts.take_up(at.offset(-1, 0));
+    runner.game.base.way = Way::Right;
+    drag(&mut runner, Act::Dig, &[at.offset(-1, 0), at.offset(3, 0)]);
+    assert_eq!(ways(&runner, at), [Way::Down]);
+    assert_eq!(count(&runner, "belt"), 2);
+
+    // Turning the loader keeps it across, and there are no corners below it.
+    point(&mut runner, at);
+    step(&mut runner, Some(Act::Other));
+    step(&mut runner, None);
+    assert_eq!(runner.game.base.stations[loader].way, Way::Left);
+    assert_eq!(ways(&runner, at), [Way::Down]);
+    hold(&mut runner, Held::Splitter);
+    assert_eq!(runner.game.belt_spot(), Some((at, false)));
+
+    // With either in hand, the button takes up that one.
+    hold(&mut runner, Held::Belt);
+    drag(&mut runner, Act::Torch, &[at]);
+    assert!(ways(&runner, at).is_empty());
+    assert_eq!(runner.game.base.stations[loader].machine, Machine::Loader);
+    runner.game.base.way = Way::Up;
+    drag(&mut runner, Act::Dig, &[at]);
+    assert_eq!(ways(&runner, at), [Way::Up]);
+    give(&mut runner, "loader", 1);
+    hold(&mut runner, Held::Machine(Machine::Loader));
+    drag(&mut runner, Act::Torch, &[at]);
+    assert_eq!(ways(&runner, at), [Way::Up]);
+    assert_eq!(count(&runner, "loader"), 2);
+    // Without it the line from the side joins again.
+    assert!(runner.game.base.belts.lanes(at).all(|lane| !lane.closed));
+}
+
+#[test]
+fn a_loader_goes_on_a_line_that_runs_across() {
+    let mut runner = start();
+    let at = sky(&runner);
+    give(&mut runner, "loader", 3);
+    hold(&mut runner, Held::Machine(Machine::Loader));
+    line(&mut runner, at, 5, &[]);
+    runner.game.base.belts.lay(at.offset(5, 0), Way::Down);
+    runner.game.base.belts.split(at.offset(3, 0));
+    for (x, way, fits) in [
+        (1, Way::Right, false),
+        (1, Way::Down, true),
+        // A splitter and a corner need all of their tile.
+        (3, Way::Down, false),
+        (5, Way::Down, false),
+        (5, Way::Right, false),
+    ] {
+        runner.game.base.way = way;
+        let spot = at.offset(x, 0);
+        let noises = drag(&mut runner, Act::Dig, &[spot]);
+        assert_eq!(noises.contains(&Noise::Build), fits, "{x} {way:?}");
+        let stations = &runner.game.base.stations;
+        assert_eq!(stations.iter().any(|s| s.at == spot), fits, "{x} {way:?}");
+    }
+    let mut lanes = runner.game.base.belts.lanes(at.offset(1, 0));
+    assert!(lanes.all(|lane| lane.closed));
+}
+
+#[test]
 fn a_furnace_is_fed_from_below_through_the_ground_under_its_middle() {
     let mut runner = start();
     let feet = TilePos::at(runner.game.body.feet());

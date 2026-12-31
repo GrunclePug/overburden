@@ -538,7 +538,7 @@ impl Lines {
             },
         };
         let tint = if fits { YES } else { NO };
-        if Self::points_at(game, spot) {
+        if Self::points_at(game, spot, fits) {
             return;
         }
         let mid = spot.center();
@@ -589,13 +589,13 @@ impl Lines {
         }
     }
 
-    /// Whether the one in hand is there already, or a loader.
-    fn points_at(game: &Mine, spot: TilePos) -> bool {
+    /// Whether the one in hand is there already, or a loader that it doesn't pass.
+    fn points_at(game: &Mine, spot: TilePos, fits: bool) -> bool {
         let held = KIT[game.held].1;
         let same = |station: &Station| match held {
             Held::Duct | Held::Platform => false,
             Held::Machine(machine) => station.machine == machine,
-            _ => station.machine == Machine::Loader,
+            _ => station.machine == Machine::Loader && !fits,
         };
         let mut stations = game.base.stations.iter();
         stations.any(|station| same(station) && station.at == spot)

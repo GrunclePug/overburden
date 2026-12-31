@@ -160,19 +160,49 @@ impl Mine {
         self.small().filter(loader)
     }
 
-    /// Whether there is room for a conveyor. It passes behind torches and platforms.
-    fn is_clear(&self, pos: TilePos) -> bool {
-        self.lets_through(pos) && on(&self.base.stations, pos).is_none()
+    /// The station on a tile that a conveyor which runs this way can't pass. Straight
+    /// across a loader it goes on below it.
+    fn bars(&self, pos: TilePos, way: Way) -> Option<usize> {
+        let stations = &self.base.stations;
+        on(stations, pos).filter(|&i| {
+            let station = &stations[i];
+            station.machine != Machine::Loader || station.way.upright() == way.upright()
+        })
+    }
+
+    /// Whether there is room for a conveyor that runs this way. It passes behind
+    /// torches and platforms.
+    fn is_clear(&self, pos: TilePos, way: Way) -> bool {
+        self.lets_through(pos) && self.bars(pos, way).is_none()
+    }
+
+    /// Whether a conveyor passes under the loader on a tile.
+    fn is_under(&self, pos: TilePos) -> bool {
+        self.base.belts.has(pos) && on(&self.base.stations, pos).is_some()
+    }
+
+    /// Whether a loader with its arm this way fits over the conveyor on a tile, which
+    /// has to run straight across.
+    pub(crate) fn fits_over(&self, pos: TilePos, way: Way) -> bool {
+        let across = |lane: &Lane<ItemId>| !lane.splits && lane.way.upright() != way.upright();
+        self.alone(pos).is_some_and(across) && self.base.belts.bend(pos).is_none()
+    }
+
+    /// Keeps what a loader works on apart from the conveyor below it, if there is one.
+    pub(crate) fn settle(&mut self, pos: TilePos) {
+        let covered = on(&self.base.stations, pos).is_some();
+        self.base.belts.close(pos, covered);
     }
 
     /// Where the conveyor or the splitter in hand would go, and whether it can.
     pub fn belt_spot(&self) -> Option<(TilePos, bool)> {
         let pos = self.touched()?;
         let splits = KIT[self.held].1 == Held::Splitter;
+        let free = on(&self.base.stations, pos).is_none();
         let fits = if self.base.belts.has(pos) {
-            splits && self.alone(pos).is_some_and(|lane| !lane.splits)
+            splits && free && self.alone(pos).is_some_and(|lane| !lane.splits)
         } else {
-            self.is_clear(pos)
+            self.is_clear(pos, self.base.way) && (free || !splits)
         };
         Some((pos, fits))
     }
@@ -267,7 +297,12 @@ impl Mine {
         let line = pos.map_or(0, |pos| self.base.belts.line(pos).len());
         let way = if let Some(loader) = self.loader() {
             let station = &mut self.base.stations[loader];
-            station.way = station.way.turned();
+            station.way = if self.base.belts.has(station.at) {
+                // It stays across the conveyor below it.
+                station.way.back()
+            } else {
+                station.way.turned()
+            };
             station.way
         } else if let Some(pos) = pos.filter(|_| line > 0) {
             if line > 1 {
@@ -295,6 +330,11 @@ impl Mine {
         let Some(last) = path.last_mut() else {
             return;
         };
+        if self.is_under(last.pos) {
+            // There it only goes straight on.
+            self.say(Noise::Refuse, self.body.pos, Kind::AIR);
+            return;
+        }
         let way = self.base.way;
         self.base.way = match last.from {
             Some(from) if from.upright() != way.upright() => way.back(),
@@ -311,11 +351,10 @@ impl Mine {
 
     /// Begins a drag where the pointer is. On a machine it lays nothing yet.
     fn begin(&mut self) {
-        let spot = self.touched();
-        let has = spot
-            .is_some_and(|pos| self.base.belts.has(pos) || on(&self.base.stations, pos).is_some());
+        let (spot, way) = (self.touched(), self.base.way);
+        let has = spot.is_some_and(|pos| self.base.belts.has(pos) || self.bars(pos, way).is_some());
         let new = !has
-            && spot.is_some_and(|pos| self.is_clear(pos))
+            && spot.is_some_and(|pos| self.is_clear(pos, way))
             && self.hold.take(self.belt, 1).is_ok();
         let Some(pos) = spot.filter(|_| has || new) else {
             self.stroke = Stroke::Spent;
@@ -323,13 +362,14 @@ impl Mine {
             return;
         };
         if new {
-            self.base.belts.lay(pos, self.base.way);
+            self.base.belts.lay(pos, way);
+            self.settle(pos);
             self.say(Noise::Place, pos.center(), Kind::AIR);
         }
         self.stroke = Stroke::Lay(vec![Laid {
             pos,
             from: None,
-            way: self.base.way,
+            way,
             new,
             was: None,
         }]);
@@ -427,10 +467,10 @@ impl Mine {
                 // What comes from there would be cut off.
                 break;
             }
-            let [here, goal, next] = [last.pos, to, pos].map(|pos| on(&self.base.stations, pos));
+            let [here, goal, next] = [last.pos, to, pos].map(|pos| self.bars(pos, way));
             // Out of a machine that it began at, and into the one it goes to.
             let into = next.is_some() && (next == here || next == goal);
-            if !self.base.belts.has(pos) && !self.is_clear(pos) && !into {
+            if !self.base.belts.has(pos) && !self.is_clear(pos, way) && !into {
                 break;
             }
             if !self.lead(path.last_mut(), step) {
@@ -450,6 +490,7 @@ impl Mine {
                     return;
                 }
                 self.base.belts.lay(pos, way);
+                self.settle(pos);
                 self.say(Noise::Place, pos.center(), Kind::AIR);
             }
             path.push(Laid {
@@ -480,6 +521,9 @@ impl Mine {
             return true;
         };
         last.was = last.was.or(self.set(last.pos));
+        if self.is_under(last.pos) {
+            return true;
+        }
         let way = self.base.way;
         let Some(lane) = self.alone(last.pos).filter(|lane| !lane.splits) else {
             return true;
@@ -550,9 +594,11 @@ impl Mine {
     }
 
     /// Takes up what is on a tile: belts, a splitter, a loader or a hatch. With ducts
-    /// or platforms in hand only those go.
+    /// or platforms in hand only those go. Of a loader and the conveyor below it only
+    /// the one goes that is in hand.
     fn strip(&mut self, pos: TilePos) {
-        match KIT[self.held].1 {
+        let held = KIT[self.held].1;
+        match held {
             Held::Duct => {
                 self.take_duct(pos);
                 return;
@@ -567,7 +613,13 @@ impl Mine {
         }
         let index = on(&self.base.stations, pos);
         let small = index.filter(|&i| self.base.stations[i].machine.is_small());
-        let lanes = self.base.belts.take_up(pos);
+        let (both, lifts) = (self.is_under(pos), matches!(held, Held::Machine(_)));
+        let small = small.filter(|_| !both || lifts);
+        let lanes = if both && lifts {
+            Vec::new()
+        } else {
+            self.base.belts.take_up(pos)
+        };
         let some = small.is_some() || !lanes.is_empty();
         self.base.sorts.remove(&pos);
         for lane in lanes {
