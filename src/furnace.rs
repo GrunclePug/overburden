@@ -8,6 +8,8 @@ use oxel_tiles::Lamp;
 use overburden::base::{Machine, Station};
 use overburden::game::{Mine, Noise};
 
+use crate::alerts::{NEEDS, WAITS, WORKS};
+use crate::panel::ink;
 use crate::smoke::{PIXEL, Smoke, Stuff};
 
 /// How bright the fire must be to show flames instead of embers.
@@ -27,6 +29,9 @@ pub struct Furnaces {
     fire: [SpriteId; 4],
     /// The one the robot carries.
     small: SpriteId,
+    /// A light that says how each station does, and in which colour.
+    sign: SpriteId,
+    signs: Vec<[f32; 4]>,
     /// How brightly each station burns, from 0 to 1. It dies down slowly.
     glow: Vec<f64>,
     tick: u64,
@@ -46,6 +51,8 @@ impl Furnaces {
                 art.sprite("fire_d")?,
             ],
             small: art.sprite("furnace_small")?,
+            sign: art.sprite("rig_beacon")?,
+            signs: Vec::new(),
             glow: Vec::new(),
             tick: 0,
         })
@@ -54,6 +61,16 @@ impl Furnaces {
     pub fn tick(&mut self, game: &Mine, smoke: &mut Smoke) {
         self.tick += 1;
         let stations = &game.base.stations;
+        let reports = game.reports();
+        let sign = |station: &Station| {
+            let report = reports.iter().find(|report| report.at == station.at);
+            ink(match report {
+                None => WORKS,
+                Some(report) if report.urgent && !report.muted => NEEDS,
+                Some(_) => WAITS,
+            })
+        };
+        self.signs = stations.iter().map(sign).collect();
         let known = self.glow.len();
         self.glow.resize(stations.len(), 0.0);
         for ((station, glow), index) in stations.iter().zip(&mut self.glow).zip(0..) {
@@ -163,6 +180,10 @@ impl Furnaces {
             frame.sprite(self.embers, mouth, how);
         } else {
             frame.sprite(self.cold, mid, Sprite::default());
+        }
+        if let Some(&tint) = self.signs.get(index) {
+            let how = Sprite { tint, ..shines };
+            frame.sprite(self.sign, mid + part(10.0, 5.0), how);
         }
     }
 

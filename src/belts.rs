@@ -83,6 +83,11 @@ impl Station {
         slots.find(|&slot| self.store.slots()[slot].takes(items, item))
     }
 
+    /// Whether it ever takes an item from a conveyor or a loader, once it has room.
+    pub(crate) fn would_take(&self, items: &Items, item: ItemId) -> bool {
+        self.machine == Machine::Pod || self.inlet(items, item).is_some()
+    }
+
     /// Puts one of an item in, if it goes there and there are fewer than `few`.
     fn feed(&mut self, items: &Items, item: ItemId, few: u64) -> bool {
         self.wants(items, item, few) && self.store.put(items, Stack::new(item, 1)).is_ok()

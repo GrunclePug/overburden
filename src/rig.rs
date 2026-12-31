@@ -7,6 +7,7 @@ use oxel_inventory::container::{Container, Rule, Slot, Stack};
 use oxel_tiles::Kind;
 
 use crate::base::{BURN, Machine, Station};
+use crate::flow::Flow;
 use crate::game::Mine;
 use crate::items::Items;
 
@@ -70,14 +71,17 @@ impl Station {
     }
 
     /// Whether there is coal in it, or some still burns.
-    fn has_coal(&self) -> bool {
+    pub(crate) fn has_coal(&self) -> bool {
         self.heat > 0 || self.store.get(TANK).is_some()
     }
 
     /// Burns coal for a tick. Returns whether there was any.
-    fn stoke(&mut self, lasts: u32, by: u32) -> bool {
-        if self.heat == 0 && self.store.take_from(TANK, 1).is_some() {
+    fn stoke(&mut self, lasts: u32, by: u32, flow: &mut Flow) -> bool {
+        if self.heat == 0
+            && let Some(coal) = self.store.take_from(TANK, 1)
+        {
             self.heat = lasts;
+            flow.used(coal.item, coal.count);
         }
         let hot = self.heat > 0;
         self.heat = self.heat.saturating_sub(by);
@@ -115,12 +119,13 @@ impl Mine {
     pub(crate) fn run_rig(&mut self, index: usize) {
         let station = &self.base.stations[index];
         let ready = (self.yields(station)).filter(|&(item, _)| self.stows(station, item));
+        let flow = &mut self.base.flow;
         let station = &mut self.base.stations[index];
         let Some((item, ticks)) = ready else {
             station.done = 0;
             return;
         };
-        if !station.stoke(LASTS, 1) {
+        if !station.stoke(LASTS, 1, flow) {
             return;
         }
         station.done += 1;
@@ -128,6 +133,7 @@ impl Mine {
             station.done = 1;
             let kept = station.stash(&self.items, item);
             debug_assert!(kept, "there was room for it");
+            flow.made(item, 1);
         }
     }
 
@@ -154,9 +160,10 @@ impl Mine {
     /// if so.
     pub(crate) fn run_posts(&mut self, near: impl Fn(&Station) -> bool) -> bool {
         let mut charges = false;
+        let flow = &mut self.base.flow;
         for station in &mut self.base.stations {
             if station.machine == Machine::Post {
-                let on = !charges && near(station) && station.stoke(BURN, HUNGRY);
+                let on = !charges && near(station) && station.stoke(BURN, HUNGRY, flow);
                 station.done = u32::from(on);
                 charges |= on;
             }

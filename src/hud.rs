@@ -15,6 +15,7 @@ use overburden::node::{self, Node};
 use overburden::setup::{Fixture, Passed};
 use overburden::world::HEIGHT;
 
+use crate::alerts::{Room, alarm};
 use crate::feeders::{rate, soft, title};
 use crate::options::Options;
 use crate::panel::{CREAM, GOLD, LOOKS, Panel, RED, ROW, Slot, Stuff, WHITE, places, rows_height};
@@ -307,6 +308,13 @@ pub fn ease(part: f32) -> f32 {
     part * part * (3.0 - 2.0 * part)
 }
 
+/// The room of a line around `x`, with what is around it: from where to where, and its
+/// top.
+fn around(panel: &Panel<'_>, x: i32, text: &str, y: i32) -> [i32; 3] {
+    let half = panel.canvas().width(text) / 2 + 18;
+    [x - half, x + half, y]
+}
+
 /// How many of the layers a depth reaches.
 fn reached(game: &Mine) -> usize {
     let above = |from: i32| game.deepest >= from;
@@ -382,7 +390,7 @@ impl Board {
                 self.aside.saturating_sub(1)
             };
         }
-        self.windows.tick(game);
+        self.windows.tick(game, &self.goods);
         self.purse.follow(game.money);
         let by = if self.windows.sells() { 0.125 } else { -0.125 };
         self.prices = (self.prices + by).clamp(0.0, 1.0);
@@ -574,12 +582,30 @@ impl Board {
             let room = spot.filter(|_| !alone).map_or(width, |spot| spot.x);
             self.strip(&mut panel, game, -slide(230), room);
         }
+        let warns = self.goods.options.warnings && !self.windows.is_open();
         if !self.windows.is_open() {
             self.node_tag(&mut panel, game, view);
-            self.prompt(&mut panel, game, view);
+            let sign = self.prompt(&mut panel, game, view);
+            if warns {
+                let alerts = &self.windows.alerts;
+                alerts.over(&mut panel, &self.goods, game, view, sign);
+            }
         }
         let (places, low) = self.hold(&mut panel, game, &mut touch, slide(200));
-        self.hotbar(&mut panel, game, &mut touch, slide(70), low);
+        let (bar, said) = self.hotbar(&mut panel, game, &mut touch, slide(70), low);
+        if warns {
+            let room = Room {
+                bar,
+                said,
+                hold: [width - self.hold_width(0.0) - 12, low],
+                away,
+            };
+            let alerts = &self.windows.alerts;
+            let picked = alerts.draw(&mut panel, &self.goods, game, &mut touch, view, room);
+            if let Some(at) = picked {
+                self.windows.overview.lead(at);
+            }
+        }
         let numbers = (&*self.lines, &self.purse);
         self.windows
             .draw(&mut panel, &self.goods, numbers, game, &mut touch, hold);
@@ -660,11 +686,12 @@ impl Board {
         }
     }
 
-    /// What Use does here.
-    fn prompt(&self, panel: &mut Panel<'_>, game: &Mine, view: View) {
+    /// What Use does here. Returns the room that this takes over a machine.
+    fn prompt(&self, panel: &mut Panel<'_>, game: &Mine, view: View) -> Option<[i32; 4]> {
         self.drive_keys(panel, game, view);
         let sign = self.near_tag(panel, game, view);
         self.fixture_tag(panel, game, view, sign);
+        sign
     }
 
     /// What Use does with what is near, and the room that this takes.
@@ -917,6 +944,11 @@ impl Board {
                 }
             }
         }
+        if self.goods.options.warnings {
+            for depth in self.windows.alerts.depths(game) {
+                alarm(panel, x + 6, place(depth) - 4, RED);
+            }
+        }
         panel.sprite(self.mini, x + 1, here - 3);
         let text = format!("{depth} m");
         if x + 41 + panel.canvas().width(&text) < room {
@@ -1019,8 +1051,17 @@ impl Board {
     }
 
     /// What the robot has at hand, along the bottom. `low` is how far down the
-    /// hold reaches.
-    fn hotbar(&self, panel: &mut Panel<'_>, game: &Mine, touch: &mut Touch, slide: i32, low: i32) {
+    /// hold reaches. Returns where it is when it isn't out of the way, and where it
+    /// says something above it: from where to where, and the top of that.
+    fn hotbar(
+        &self,
+        panel: &mut Panel<'_>,
+        game: &Mine,
+        touch: &mut Touch,
+        slide: i32,
+        low: i32,
+    ) -> ([i32; 4], Vec<[i32; 3]>) {
+        let mut said = Vec::new();
         let [width, height] = panel.canvas().size();
         let bar = game.bar();
         let steps: f32 = self.places.iter().map(|place| ease(place.open)).sum();
@@ -1089,7 +1130,9 @@ impl Board {
                 // Beside a long hold, too.
                 let half = panel.canvas().width(&name) / 2 + 9;
                 let most = if low > y - 21 { hold - half } else { width };
-                panel.tag((left + 13).min(most), y - 19, &name);
+                let middle = (left + 13).min(most);
+                panel.tag(middle, y - 19, &name);
+                said.push([middle - half, middle + half, y - 19]);
             }
             at += STEP as f32 * ease(place.open);
         }
@@ -1104,9 +1147,11 @@ impl Board {
                 None => "Hold is full.".to_owned(),
             };
             panel.warning(width / 2, y - 30, &text);
+            said.push(around(panel, width / 2, &text, y - 30));
         } else if game.low && !open {
             let text = "Battery is empty. Slow until it has charged a cell.";
             panel.warning(width / 2, y - 30, text);
+            said.push(around(panel, width / 2, text, y - 30));
         } else if !open {
             // The name of what it just took is in the way of a tip.
             let named = self.held.1 < NAMED || passed.is_some();
@@ -1114,6 +1159,7 @@ impl Board {
             let tips = self.goods.options.tips && (!named || wrench);
             if let Some(text) = &passed {
                 panel.tag(x + wide / 2, y - 19, text);
+                said.push(around(panel, x + wide / 2, text, y - 19));
             }
             let (text, color) = match trouble(game) {
                 Some(text) => (Some(text.to_owned()), GOLD),
@@ -1139,8 +1185,10 @@ impl Board {
             let first = end - 14 * lines.len() as i32;
             for (i, line) in (0..).zip(&lines) {
                 panel.text_mid(width / 2, first + 14 * i, line, color);
+                said.push(around(panel, width / 2, line, first + 14 * i));
             }
         }
+        ([x, y - slide, wide, 44], said)
     }
 
     /// What the player could do now, if they haven't yet.

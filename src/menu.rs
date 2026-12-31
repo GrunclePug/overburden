@@ -40,7 +40,7 @@ enum Noise {
 const SAMPLE: u32 = overburden::game::Noise::Break as u32;
 
 /// The actions in the order the player reads them.
-const ACTS: [(Act, &str); 28] = [
+const ACTS: [(Act, &str); 29] = [
     (Act::Left, "Move left"),
     (Act::Right, "Move right"),
     (Act::Up, "Climb up a wall"),
@@ -54,6 +54,7 @@ const ACTS: [(Act, &str); 28] = [
     (Act::Use, "Open, or the main button"),
     (Act::Other, "Turn, or the second button"),
     (Act::Page, "Next page of a window"),
+    (Act::Overview, "Overview of the mine"),
     (Act::Whole, "Whole line, or take 100"),
     (Act::Copy, "Copy how it is set up"),
     (Act::Paste, "Paste onto another"),
@@ -93,7 +94,13 @@ impl Page {
     fn sets(self) -> &'static [Set] {
         match self {
             Self::Pause | Self::Controls => &[],
-            Self::Game => &[Set::Click, Set::Tips, Set::PauseAway, Set::Autosave],
+            Self::Game => &[
+                Set::Click,
+                Set::Tips,
+                Set::Warnings,
+                Set::PauseAway,
+                Set::Autosave,
+            ],
             Self::Interface => &[
                 Set::Frame,
                 Set::Size,
@@ -113,6 +120,7 @@ impl Page {
 enum Set {
     Click,
     Tips,
+    Warnings,
     PauseAway,
     Autosave,
     Frame,
@@ -156,6 +164,7 @@ impl Set {
         match self {
             Self::Click => "Dig button",
             Self::Tips => "Tips",
+            Self::Warnings => "Warnings",
             Self::PauseAway => "Pause when I switch windows",
             Self::Autosave => "Autosave",
             Self::Frame => "Frame",
@@ -179,6 +188,7 @@ impl Set {
         match self {
             Self::Click => "Click once to start digging and again to stop. Easier on your hand.",
             Self::Tips => "A line above the hotbar on how to get going.",
+            Self::Warnings => "Signs by the hotbar and on machines that stopped.",
             Self::PauseAway => "The mine waits while you are somewhere else.",
             Self::Autosave => "It also saves whenever you pause or quit.",
             Self::Frame => "The frame around every panel, and this menu too.",
@@ -213,6 +223,7 @@ impl Set {
         match self {
             Self::Click => pick(if game.click { "Click on, off" } else { "Hold" }),
             Self::Tips => Widget::Switch(game.tips),
+            Self::Warnings => Widget::Switch(game.warnings),
             Self::PauseAway => Widget::Switch(runner.pause_away),
             Self::Autosave => match runner.autosave {
                 0 => pick("Off"),
@@ -252,6 +263,7 @@ impl Set {
         match self {
             Self::Click => game.click = !game.click,
             Self::Tips => game.tips = !game.tips,
+            Self::Warnings => game.warnings = !game.warnings,
             Self::PauseAway => runner.pause_away = !runner.pause_away,
             Self::Autosave => {
                 let at = AUTOSAVES.iter().rposition(|&n| n <= runner.autosave);
@@ -297,6 +309,7 @@ impl Set {
         match self {
             Self::Click => game.click = fresh.click,
             Self::Tips => game.tips = fresh.tips,
+            Self::Warnings => game.warnings = fresh.warnings,
             Self::PauseAway => runner.pause_away = plain.pause_away,
             Self::Autosave => runner.autosave = plain.autosave,
             Self::Frame => game.frame = fresh.frame,

@@ -172,7 +172,7 @@ pub enum Passed {
 impl Base {
     /// Whether any window is open.
     pub fn has_window(&self) -> bool {
-        self.desk.is_some() || self.sorter.is_some()
+        self.desk.is_some() || self.sorter.is_some() || self.overview
     }
 
     /// What a splitter's sides are set to, if there is one.
@@ -332,7 +332,7 @@ impl Mine {
                 return;
             }
             // Those are done already.
-            Order::Wield(_) | Order::Hand(_) => return,
+            Order::Wield(_) | Order::Hand(_) | Order::Overview | Order::Mute(_) => return,
             Order::Side(side) => {
                 self.base.sorter = Some(Sorter { side, ..sorter });
                 true

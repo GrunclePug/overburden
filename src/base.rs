@@ -9,6 +9,7 @@ use oxel_tiles::glam::DVec2;
 use oxel_tiles::{Belts, Net, Rank, TilePos, Way};
 use serde::{Deserialize, Serialize};
 
+use crate::flow::Flow;
 use crate::hatch::Outlet;
 use crate::items::{Group, Items, Recipe};
 use crate::lift::Lift;
@@ -317,6 +318,10 @@ pub struct Base {
     pub clip: Option<Copied>,
     /// Whether the one in hand gets that when it is placed.
     pub stamps: bool,
+    /// What the machines make and use, and what is wrong with them.
+    pub flow: Flow,
+    /// Whether the window with all of that is open.
+    pub overview: bool,
 }
 
 impl Base {
@@ -406,6 +411,10 @@ pub enum Order {
     Copy,
     /// Give it those that were copied.
     Paste,
+    /// Open the overview of the mine. Needs no window.
+    Overview,
+    /// Mute the trouble at this tile and all that is like it, or no longer.
+    Mute(TilePos),
 }
 
 impl From<Order> for Command {
@@ -438,6 +447,11 @@ impl From<Order> for Command {
             Order::Name(item) => (21, item.0),
             Order::Copy => (22, 0),
             Order::Paste => (23, 0),
+            Order::Overview => (28, 0),
+            Order::Mute(at) => {
+                b = at.y as u32;
+                (29, at.x as u32)
+            }
             Order::Group(group) => (24, group as u32),
             Order::Cut(at) => (25, small(at)),
             Order::Alone(alone) => (27, u32::from(alone)),
@@ -491,6 +505,8 @@ impl Order {
             24 => Self::Group(*Group::ALL.get(a as usize)?),
             25 => Self::Cut(a as usize),
             26 => Self::More(a as usize),
+            28 => Self::Overview,
+            29 => Self::Mute(TilePos::new(a as i32, command.b as i32)),
             _ => return None,
         })
     }

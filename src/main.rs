@@ -1,14 +1,17 @@
 //! The game's window, controls and sounds.
 
+mod alerts;
 mod chart;
 mod elevator;
 mod feeders;
 mod furnace;
+mod graph;
 mod hud;
 mod lines;
 mod menu;
 mod necks;
 mod options;
+mod overview;
 mod panel;
 mod picker;
 mod pod;
@@ -66,13 +69,14 @@ const BINDINGS: &[(Input, Act)] = &[
     (Input::Key(KeyCode::ShiftRight), Act::Sprint),
     (Input::Key(KeyCode::KeyC), Act::Copy),
     (Input::Key(KeyCode::KeyV), Act::Paste),
+    (Input::Key(KeyCode::KeyM), Act::Overview),
     (Input::Wheel(false), Act::Next),
     (Input::Wheel(true), Act::Back),
 ];
 
 /// Sounds as recipes: those of [`overburden::game::Noise`], the loops that
 /// follow them there, and the menu's.
-const SOUNDS: [&str; 32] = [
+const SOUNDS: [&str; 33] = [
     // Hit
     "Synth(seconds: 0.07, gain: 0.35, layers: [
         Layer(source: Noise(seed: 3), envelope: Envelope(attack: 0.001, hold: 0.0, release: 0.06), lowpass: Some(1500.0)),
@@ -184,6 +188,12 @@ const SOUNDS: [&str; 32] = [
         Layer(source: Noise(seed: 81), envelope: Envelope(attack: 0.001, hold: 0.09, release: 1.5), lowpass: Some(520.0)),
         Layer(source: Sine(hz: 96.0, end_hz: Some(24.0)), envelope: Envelope(attack: 0.001, hold: 0.12, release: 1.0), gain: 1.0),
         Layer(source: Noise(seed: 82), envelope: Envelope(attack: 0.001, hold: 0.03, release: 0.32), gain: 0.55, lowpass: Some(3600.0)),
+    ])",
+    // Alarm
+    "Synth(seconds: 0.62, gain: 0.26, layers: [
+        Layer(source: Sine(hz: 988.0), envelope: Envelope(attack: 0.003, hold: 0.05, release: 0.2)),
+        Layer(source: Sine(hz: 740.0), envelope: Envelope(attack: 0.16, hold: 0.05, release: 0.36), gain: 0.9),
+        Layer(source: Sine(hz: 1976.0), envelope: Envelope(attack: 0.003, hold: 0.01, release: 0.1), gain: 0.2),
     ])",
     // The jets, for as long as they burn
     "Synth(seconds: 1.6, loop_fade: 0.3, gain: 0.42, layers: [

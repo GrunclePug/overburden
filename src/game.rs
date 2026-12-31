@@ -71,21 +71,21 @@ const CELL: f64 = 0.1;
 
 /// The sound of the jets, which goes on for as long as they burn. It and the
 /// next follow those of [`Noise`] in the sound bank.
-pub const BURN: SoundId = SoundId(21);
+pub const BURN: SoundId = SoundId(22);
 /// The sound of the treads on a wall.
-pub const TREADS: SoundId = SoundId(22);
+pub const TREADS: SoundId = SoundId(23);
 /// The sound of a furnace at work.
-pub const FIRE: SoundId = SoundId(23);
+pub const FIRE: SoundId = SoundId(24);
 /// The sound of the pod or a post charging the battery.
-pub const CHARGE: SoundId = SoundId(24);
+pub const CHARGE: SoundId = SoundId(25);
 /// The sound of the pod falling from the sky.
-pub const FALL: SoundId = SoundId(25);
+pub const FALL: SoundId = SoundId(26);
 /// The sound of a winch at work.
-pub const WINCH: SoundId = SoundId(26);
+pub const WINCH: SoundId = SoundId(27);
 /// The sound of an auto drill at work.
-pub const BORE: SoundId = SoundId(27);
+pub const BORE: SoundId = SoundId(28);
 /// The sound of a burning fuse.
-pub const HISS: SoundId = SoundId(28);
+pub const HISS: SoundId = SoundId(29);
 
 /// What the player can do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -153,6 +153,8 @@ pub enum Act {
     Whole,
     /// Go faster, for some of the battery.
     Sprint,
+    /// Open the overview of the mine, or close it.
+    Overview,
 }
 
 /// What takes the things in [`Mine::bar`], from the left.
@@ -199,6 +201,7 @@ impl Action for Act {
         Self::Paste,
         Self::Whole,
         Self::Sprint,
+        Self::Overview,
     ];
 
     fn index(self) -> u32 {
@@ -321,6 +324,8 @@ pub enum Noise {
     Study,
     /// A blasting charge went off.
     Blast,
+    /// Something needs the player.
+    Alarm,
 }
 
 /// An item on the ground or on its way to the robot.
@@ -1053,6 +1058,7 @@ impl Game for Mine {
             }
         }
         game.base.belts.renumber(item);
+        game.base.flow.renumber(item);
         for sides in game.base.sorts.values_mut() {
             for side in sides {
                 side.only.renumber(item);

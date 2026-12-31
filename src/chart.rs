@@ -1,5 +1,6 @@
-//! The mine so far, as a small picture in the pause menu.
+//! The mine so far as a small picture, for the pause menu and the overview.
 
+use oxel_tiles::glam::DVec2;
 use oxel_tiles::{Kind, Noise, Shape, TilePos};
 
 use overburden::base::Machine;
@@ -70,6 +71,10 @@ fn ink(ink: char) -> Option<u32> {
 /// The picture, worked out once for as long as the game is paused.
 pub struct Chart {
     size: [i32; 2],
+    /// How many tiles go into a pixel.
+    scale: f64,
+    /// The row of tiles at the top.
+    first: i32,
     /// Pieces of one colour, a pixel high.
     runs: Vec<([i32; 3], u32)>,
     /// Where the robot is.
@@ -98,12 +103,17 @@ fn pale(color: u32, share: f32) -> u32 {
 impl Chart {
     /// Draws the part of the world around the robot at `size` pixels.
     pub fn new(game: &Mine, size: [i32; 2]) -> Self {
+        Self::around(game, size, TilePos::at(game.body.pos).y)
+    }
+
+    /// The same with this row of tiles in its middle.
+    pub fn around(game: &Mine, size: [i32; 2], row: i32) -> Self {
         let [w, h] = size;
         let scale = f64::from(WIDTH) / f64::from(w);
         let tall = (f64::from(h) * scale) as i32;
         let at = TilePos::at(game.body.pos);
         let lowest = i32::from(HEIGHT) - tall;
-        let first = (at.y - tall / 2).clamp(SURFACE - SKY, lowest.max(SURFACE - SKY));
+        let first = (row - tall / 2).clamp(SURFACE - SKY, lowest.max(SURFACE - SKY));
         let tile = |x: i32, y: i32| {
             let place = |i: i32| (f64::from(i) * scale) as i32;
             TilePos::new(place(x), first + place(y))
@@ -221,6 +231,8 @@ impl Chart {
         let next = game.strata.iter().find(|layer| layer.from > game.deepest);
         Self {
             size,
+            scale,
+            first,
             runs,
             robot: [(f64::from(at.x) / scale) as i32, pixel(at.y)],
             next: next
@@ -231,6 +243,12 @@ impl Chart {
 
     pub fn size(&self) -> [i32; 2] {
         self.size
+    }
+
+    /// Where a place in the mine is, which may be above or below what it shows.
+    pub fn place(&self, at: DVec2) -> [i32; 2] {
+        let down = at.y - f64::from(self.first);
+        [at.x, down].map(|part| (part / self.scale) as i32)
     }
 
     pub fn runs(&self) -> &[([i32; 3], u32)] {

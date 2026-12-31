@@ -30,6 +30,8 @@ Overburden is a 2D mining game for Linux in the spirit of Terraria. A robot land
 * **Wrench**: Always at hand to take up what you built. What a click would take shines red, and with Shift held that is the whole line: every conveyor of it, but not the loaders beside it. Nothing is lost, and what doesn't fit in your hold goes to storage.
 * **Copied settings**: Copy how one loader, splitter or hatch is set up, place more like it, or paste it onto those that stand already.
 * **Charging posts**: Burn coal underground to charge the battery far from the pod.
+* **Mine overview**: One window with a map of all your machines and a light on each, a graph of what they make, and how much of everything comes and goes in a minute. It also lists what needs you and how much that costs.
+* **Warnings**: When a machine runs dry, fills up or something gets stuck on a conveyor, a sign beside the toolbar says so, an arrow leads there, and the machine shows what is missing. Mute those you don't care about.
 * **Blasting charges**: Place one, light it and get away. It breaks everything within a few tiles.
 * **Hold**: Everything you dig up has a weight, and what doesn't fit stays on the ground. Dump your dirt to make room.
 * **Interface in pixel art**: The hold lists items on the ground they come from, a strip shows how deep you are, and new finds fly to their row.
@@ -100,6 +102,7 @@ An installed game starts with `overburden`.
 | C | Copy how the loader, splitter or hatch under the pointer is set up, and take one like it in hand if you have any |
 | V | Paste that onto the one of its kind under the pointer. Hold it to go over many |
 | Tab | The pod's next page |
+| M | Open the overview of the mine, anywhere |
 | X | Dump all the dirt you carry |
 | -, = | Zoom |
 | Escape | Close a window, pause, and go back in the menu |

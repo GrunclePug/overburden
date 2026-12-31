@@ -14,9 +14,11 @@ use overburden::items::{Group, Plan, Product, Recipe};
 use overburden::setup::Sorter;
 use overburden::stores::{ARMFUL, parts};
 
+use crate::alerts::Alerts;
 use crate::feeders::{self, Feeders};
 use crate::hud::ease;
 use crate::options::{short, tight};
+use crate::overview::Overview;
 use crate::panel::{CREAM, GOLD, Panel, RED, ROW, Row, WHITE, ink, over, places};
 use crate::picker;
 use crate::sides;
@@ -494,6 +496,8 @@ impl Shelf {
 enum Open {
     Station(usize, Machine),
     Splitter(TilePos),
+    /// The overview of the mine.
+    Overview,
 }
 
 /// The windows, and what moves in them.
@@ -506,6 +510,9 @@ pub struct Windows {
     loader: SpriteId,
     splitter: SpriteId,
     hatch: SpriteId,
+    pub overview: Overview,
+    /// What is wrong in the mine.
+    pub alerts: Alerts,
     shelf: Shelf,
     /// Whose window is open.
     open: Option<Open>,
@@ -539,6 +546,8 @@ impl Windows {
             loader: art.sprite("icon_loader")?,
             splitter: art.sprite("icon_splitter")?,
             hatch: art.sprite("icon_hatch")?,
+            overview: Overview::new(art)?,
+            alerts: Alerts::default(),
             shelf: Shelf::new(game),
             open: None,
             age: 0,
@@ -554,12 +563,25 @@ impl Windows {
     }
 
     /// Follows the game, once after every tick.
-    pub fn tick(&mut self, game: &Mine) {
+    pub fn tick(&mut self, game: &Mine, goods: &Goods) {
+        self.alerts.tick(game, goods);
         let station = game.base.opened();
         let desk = game.base.desk.filter(|desk| desk.page == Page::Build);
         let pod = station.is_some_and(|station| station.machine == Machine::Pod);
         let picked = desk.filter(|_| pod).map(|desk| desk.plan);
         self.shelf.follow(game, picked);
+        if game.base.overview {
+            if self.open == Some(Open::Overview) {
+                self.age = self.age.saturating_add(1);
+            } else {
+                self.open = Some(Open::Overview);
+                self.age = 0;
+                self.list = None;
+                self.overview.open(game, self.alerts.all());
+            }
+            self.overview.tick(self.alerts.all());
+            return;
+        }
         if let Some(sorter) = game.base.sorter {
             let open = Some(Open::Splitter(sorter.at));
             let stays = self.open == open;
@@ -616,7 +638,10 @@ impl Windows {
 
     /// Whether the window takes all the room there is.
     pub fn is_alone(&self) -> bool {
-        matches!(self.open, Some(Open::Station(_, Machine::Lab)))
+        matches!(
+            self.open,
+            Some(Open::Station(_, Machine::Lab) | Open::Overview)
+        )
     }
 
     /// Whether the hold shows prices.
@@ -643,6 +668,10 @@ impl Windows {
     /// Moves the list with the wheel, by a row for each notch. A pixel of the
     /// canvas is `scale` on the screen.
     pub fn wheel(&mut self, hud: &mut Hud<'_>, scale: u32) {
+        if self.open == Some(Open::Overview) {
+            self.overview.wheel(hud, scale);
+            return;
+        }
         let Some((rect, hidden)) = self.list else {
             return;
         };
@@ -656,6 +685,7 @@ impl Windows {
     pub fn spot(&self, canvas: [i32; 2], hold: i32) -> Option<Spot> {
         let machine = match self.open? {
             Open::Splitter(_) => return Some(place(canvas, sides::SIZE, sides::SIZE[1], hold)),
+            Open::Overview => return Some(alone(canvas, tree::SIZE)),
             Open::Station(_, machine) => machine,
         };
         Some(match machine {
@@ -692,6 +722,10 @@ impl Windows {
         hold: i32,
     ) {
         self.list = None;
+        if game.base.overview {
+            self.mine(panel, goods, game, touch, hold);
+            return;
+        }
         if let Some(sorter) = game.base.sorter {
             self.sorter(panel, goods, game, touch, sorter, hold);
             return;
@@ -815,6 +849,30 @@ impl Windows {
         panel.text(x + 31, y + 12, title, CREAM);
         panel.groove(x + 8, y + 28, w - 16);
         esc
+    }
+
+    /// The overview of the mine.
+    fn mine(
+        &mut self,
+        panel: &mut Panel<'_>,
+        goods: &Goods,
+        game: &Mine,
+        touch: &mut Touch,
+        hold: i32,
+    ) {
+        if self.open != Some(Open::Overview) {
+            return;
+        }
+        let Some(spot) = self.spot(panel.canvas().size(), hold) else {
+            return;
+        };
+        let rect = [spot.x, self.drop(spot.y), spot.w, spot.h];
+        let icon = self.feeders.icon(Machine::Rig);
+        let esc = Self::head(panel, touch, rect, icon, "Mine overview");
+        let alerts = self.alerts.all();
+        let end = rect[0] + rect[2] - 30 - esc;
+        self.overview
+            .draw(panel, goods, (game, alerts), touch, rect, end);
     }
 
     /// The window of a splitter.

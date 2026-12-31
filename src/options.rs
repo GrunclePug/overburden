@@ -40,6 +40,8 @@ pub struct Options {
     pub pickups: bool,
     /// Whether tips show.
     pub tips: bool,
+    /// Whether machines that stop show around the screen.
+    pub warnings: bool,
     /// Whether one click starts digging and another stops it.
     pub click: bool,
     /// Whether blasts shake the picture and light it up.
@@ -58,6 +60,7 @@ impl Default for Options {
             strip: true,
             pickups: true,
             tips: true,
+            warnings: true,
             click: false,
             jolts: true,
             bright: 0.5,

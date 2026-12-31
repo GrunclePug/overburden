@@ -4,6 +4,7 @@ use overburden::base::{FLIGHT, FUEL, IN, LANDING, Machine, Order, Page, Station}
 use overburden::game::{Act, EMPTY, Held, KIT, Mine, Noise, TOOLS};
 use overburden::heads::{self, HEADS};
 use overburden::items::Product;
+use overburden::trouble::Trouble;
 use oxel_core::{Command, InputScript, SimRunner};
 use oxel_inventory::ItemId;
 use oxel_inventory::container::Stack;
@@ -162,7 +163,12 @@ fn a_world_from_before_the_pod_gets_one() {
 fn a_world_from_before_the_winches_loads() {
     let runner = start();
     let mut text = runner.save().unwrap();
-    // What version 3 wrote.
+    // What version 3 wrote, which didn't count what machines make.
+    let (from, to) = (
+        text.find(", flow: (").unwrap(),
+        text.find(", overview: ").unwrap(),
+    );
+    text.replace_range(from..to, "");
     for (new, old) in [
         ("version: 7", "version: 3"),
         ("(\"heads\", [\"plain\", \"plain\", \"plain\"]),", ""),
@@ -172,14 +178,15 @@ fn a_world_from_before_the_winches_loads() {
         (", sorter: None", ""),
         (
             ", riding: None, keeps: {}, belts: [], way: Right, block: None, precise: false, \
-             sorts: {}, ducts: [], clip: None, stamps: false)",
+             sorts: {}, ducts: [], clip: None, stamps: false, overview: false)",
             ")",
         ),
     ] {
         assert!(text.contains(new), "{new}");
         text = text.replace(new, old);
     }
-    let old = Runner::load(&text).unwrap();
+    let mut old = Runner::load(&text).unwrap();
+    old.game.base.flow = runner.game.base.flow.clone();
     assert_eq!(old.game.base, runner.game.base);
 }
 
@@ -518,6 +525,8 @@ fn every_order_survives_the_input() {
         Order::Lock(Some(item)),
         Order::Lock(None),
         Order::Twist,
+        Order::Overview,
+        Order::Mute(TilePos::new(104, 194)),
     ] {
         assert_eq!(Order::read(order.into()), Some(order));
     }
@@ -883,4 +892,93 @@ fn a_sprint_is_fast_and_takes_less_than_the_jets() {
         !sprints && still == 0.0 && idle <= 0.0,
         "it takes nothing to stand"
     );
+}
+
+/// Puts an auto drill with some coal on the first node of an ore.
+fn drill(runner: &mut Runner, ore: &str, coal: u64) -> TilePos {
+    let fuel = item(runner, "coal");
+    let game = &mut runner.game;
+    let kind = game.tiles.find(ore).unwrap();
+    let node = game.nodes.iter().find(|node| node.ore == kind).unwrap();
+    let mut rig = Station::new(Machine::Rig, node.seat(), &game.items, &game.recipes);
+    if coal > 0 {
+        let stack = Stack::new(fuel, coal);
+        rig.store.put(&game.items, stack).unwrap();
+    }
+    game.base.stations.push(rig);
+    node.seat()
+}
+
+#[test]
+fn a_drill_that_stops_sounds_an_alarm_and_says_what_it_costs() {
+    let mut runner = start();
+    let at = drill(&mut runner, "copper", 1);
+    let noises = play(&mut runner, 1200, "[]");
+    assert!(!noises.contains(&Noise::Alarm) && runner.game.reports().is_empty());
+    let [copper, coal] = ["copper", "coal"].map(|name| item(&runner, name));
+    let flow = &runner.game.base.flow;
+    assert!(flow.total(copper)[0] > 0);
+    assert_eq!(flow.total(coal), [0, 1]);
+    let noises = play(&mut runner, 3000, "[]");
+    let alarms = noises.iter().filter(|&&noise| noise == Noise::Alarm);
+    assert_eq!(alarms.count(), 1, "it says so once");
+    let [report] = runner.game.reports()[..] else {
+        panic!("one drill has stopped");
+    };
+    assert_eq!((report.at, report.what), (at, Trouble::Cold));
+    assert!(report.urgent && !report.muted);
+    assert!(
+        report
+            .cost
+            .is_some_and(|(item, rate)| item == copper && rate > 1.0)
+    );
+    assert_eq!(runner.game.base.flow.breaks[0].item, copper);
+
+    // Muted, it stays quiet, also after a save.
+    assert_eq!(ask(&mut runner, Order::Mute(at)), [], "no window is open");
+    assert_eq!(press(&mut runner, "Overview"), [Noise::Open]);
+    assert_eq!(ask(&mut runner, Order::Mute(at)), [Noise::Move]);
+    assert!(runner.game.reports()[0].muted);
+    let saved = runner.save().unwrap();
+    let mut runner = Runner::load(&saved).unwrap();
+    assert!(runner.game.reports()[0].muted);
+    // With coal it is over.
+    let fuel = Stack::new(coal, 5);
+    let game = &mut runner.game;
+    let rig = game.base.stations.last_mut().unwrap();
+    rig.store.put(&game.items, fuel).unwrap();
+    play(&mut runner, 60, "[]");
+    assert!(runner.game.reports().is_empty());
+}
+
+#[test]
+fn a_furnace_without_ore_only_waits() {
+    let mut runner = start();
+    let game = &mut runner.game;
+    let at = game.base.stations[0].at.offset(-8, 0);
+    let furnace = Station::new(Machine::Furnace, at, &game.items, &game.recipes);
+    game.base.stations.push(furnace);
+    let noises = play(&mut runner, 3700, "[]");
+    assert!(!noises.contains(&Noise::Alarm));
+    let [report] = runner.game.reports()[..] else {
+        panic!("one furnace has nothing to do");
+    };
+    assert_eq!((report.what, report.urgent), (Trouble::Idle, false));
+}
+
+#[test]
+fn the_overview_opens_anywhere_and_closes_like_any_window() {
+    let mut runner = start();
+    for close in ["Overview", "Use"] {
+        assert_eq!(press(&mut runner, "Overview"), [Noise::Open]);
+        assert!(runner.game.base.overview && runner.game.base.has_window());
+        assert_eq!(press(&mut runner, close), [Noise::Close]);
+        assert!(!runner.game.base.has_window(), "{close}");
+    }
+    assert_eq!(ask(&mut runner, Order::Overview), [Noise::Open]);
+    assert_eq!(ask(&mut runner, Order::Close), [Noise::Close]);
+    // It takes the place of the pod's window.
+    let mut runner = at_the_pod();
+    press(&mut runner, "Overview");
+    assert!(runner.game.base.overview && runner.game.base.desk.is_none());
 }

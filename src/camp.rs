@@ -243,7 +243,12 @@ impl Mine {
                 self.order(Order::Close);
             }
         }
+        if input.pressed(Act::Overview) {
+            let open = self.base.overview;
+            self.show_overview(!open);
+        }
         let order = match self.base.desk {
+            None if self.base.overview => input.pressed(Act::Use).then_some(Order::Close),
             None if self.base.sorter.is_some() => {
                 let keys = [(Act::Use, Order::Close), (Act::Other, Order::Twist)];
                 let mut keys = keys.into_iter();
@@ -299,6 +304,7 @@ impl Mine {
         match said {
             Some(Order::Wield(item)) => self.wield(item),
             Some(Order::Hand(at)) => self.take_in_hand(at),
+            Some(Order::Overview) => self.show_overview(true),
             Some(Order::Copy) => self.copy(),
             Some(Order::Paste) => self.paste(true),
             _ => {}
@@ -340,10 +346,34 @@ impl Mine {
         }
     }
 
+    /// Opens the overview of the mine in the place of any other window, or closes it.
+    fn show_overview(&mut self, open: bool) {
+        if self.base.overview == open {
+            return;
+        }
+        self.base.overview = open;
+        self.base.desk = None;
+        self.base.sorter = None;
+        let noise = if open { Noise::Open } else { Noise::Close };
+        self.say(noise, self.body.pos, Kind::AIR);
+    }
+
     /// Follows an order in the window that is open.
     fn order(&mut self, order: Order) {
         if matches!(order, Order::Copy | Order::Paste) {
             // Those need no window, and are done already.
+            return;
+        }
+        if self.base.overview {
+            match order {
+                Order::Close => self.show_overview(false),
+                Order::Mute(at) => {
+                    let done = self.mute(at);
+                    let noise = if done { Noise::Move } else { Noise::Refuse };
+                    self.say(noise, self.body.pos, Kind::AIR);
+                }
+                _ => {}
+            }
             return;
         }
         if let Some(sorter) = self.base.sorter {
@@ -509,7 +539,12 @@ impl Mine {
                 None
             }
             // Those are done already.
-            Order::Wield(_) | Order::Hand(_) | Order::Copy | Order::Paste => return,
+            Order::Wield(_)
+            | Order::Hand(_)
+            | Order::Copy
+            | Order::Paste
+            | Order::Overview
+            | Order::Mute(_) => return,
             Order::Side(_) | Order::Rank(_) | Order::Name(_) | Order::Alone(_) | Order::Cut(_) => {
                 None
             }
@@ -721,6 +756,7 @@ impl Mine {
             }
         }
         let mut made = Vec::new();
+        let flow = &mut self.base.flow;
         for station in &mut self.base.stations {
             if station.machine != Machine::Furnace {
                 continue;
@@ -733,8 +769,12 @@ impl Mine {
                 station.melted(recipe) + 1 < recipe.takes.1
                     || station.store.can_make(&self.items, &[batch])
             });
-            if ready.is_some() && station.heat == 0 && station.store.take_from(FUEL, 1).is_some() {
+            if ready.is_some()
+                && station.heat == 0
+                && let Some(coal) = station.store.take_from(FUEL, 1)
+            {
                 station.heat = BURN;
+                flow.used(coal.item, coal.count);
             }
             let hot = station.heat > 0;
             // The fire waits for more, so that little by little takes no more coal.
@@ -757,10 +797,14 @@ impl Mine {
                         } else {
                             let makes = station.store.make(&self.items, batch).is_ok()
                                 && station.melt.take(ore, melted).is_ok();
-                            made.extend(makes.then(|| (station.middle(), batch.item)));
+                            if makes {
+                                made.push((station.middle(), batch.item));
+                                flow.made(batch.item, batch.count);
+                            }
                             makes
                         };
                         if goes {
+                            flow.used(ore, 1);
                             station.store.take_from(IN, 1);
                         }
                     }
@@ -775,6 +819,8 @@ impl Mine {
         self.run_belts();
         self.charge();
         self.fly_rocket();
+        self.look_for_trouble();
+        self.base.flow.tick();
     }
 
     fn charge(&mut self) {
