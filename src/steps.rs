@@ -9,7 +9,7 @@ use overburden::items::Product;
 use overburden::node::Node;
 use overburden::rig::{Bore, STASH};
 
-use crate::feeders::metal;
+use crate::feeders::title;
 use crate::stock::{Goods, label};
 use crate::windows::{State, count_of, lacks};
 
@@ -234,7 +234,8 @@ pub fn next(game: &Mine, known: Known) -> Option<Step> {
         }
         _ => {}
     }
-    if let Some(node) = node_near(game).filter(|_| !known.nodes) {
+    let shown = |&node: &usize| !known.nodes && shows(game, &game.nodes[node]);
+    if let Some(node) = node_near(game).filter(shown) {
         return Some(Step::Node(node));
     }
     let mut plans = game.plans.iter();
@@ -469,8 +470,12 @@ impl Step {
                 format!("{copy} copies how it is set up. {paste} over another sets that up the same.")
             }
             Self::Node(node) => {
-                let name = metal(game, game.nodes.get(node)?).to_lowercase();
-                format!("This is a {name} node. It never runs out, but only an auto drill digs it.")
+                let name = title(game, game.nodes.get(node)?).to_lowercase();
+                let gives = match &*name {
+                    "clay bed" => "It gives dirt and never runs out",
+                    _ => "It never runs out",
+                };
+                format!("This is a {name}. {gives}, but only an auto drill digs it.")
             }
             Self::Seek if game.nodes.iter().any(|node| shows(game, node)) => {
                 "Take the auto drill to a node. The map in the pause menu shows them.".to_owned()

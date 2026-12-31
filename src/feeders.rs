@@ -10,6 +10,7 @@ use overburden::game::{Act, Mine};
 use overburden::node::Node;
 use overburden::research::Gift;
 use overburden::rig::{Bore, HUNGRY, KEEP, LASTS, STASH, TANK};
+use overburden::world::Stratum;
 
 use crate::panel::{CREAM, GOLD, Panel, RED, WHITE, over};
 use crate::stock::{Line, label, short};
@@ -64,6 +65,15 @@ pub fn piece(game: &Mine, ore: Kind) -> Option<ItemId> {
 /// The name of a node's ore, without the word.
 pub fn metal(game: &Mine, node: &Node) -> String {
     piece(game, node.ore).map_or_else(String::new, |item| short(label(game, item)))
+}
+
+/// What a node is called.
+pub fn title(game: &Mine, node: &Node) -> String {
+    match &*game.tiles.get(node.ore).name {
+        "dirt" => "Clay bed".to_owned(),
+        _ if game.is_ore(node.ore) => format!("{} node", metal(game, node)),
+        _ => format!("{} bed", metal(game, node)),
+    }
 }
 
 /// Whether auto drills are good enough for some ore.
@@ -224,7 +234,7 @@ pub struct Feeders {
 impl Feeders {
     pub fn new(art: &Art, game: &Mine) -> Result<Self, ArtError> {
         let mut nodes = Vec::new();
-        for &ore in game.strata.iter().flat_map(|layer| &layer.ores) {
+        for ore in game.strata.iter().flat_map(Stratum::endless) {
             let name = format!("node_{}", game.tiles.get(ore).name);
             nodes.push((ore, art.sprite(&name)?));
         }
@@ -335,7 +345,7 @@ impl Feeders {
     ) {
         let Sight { goods, game, .. } = sight;
         let mut strata = game.strata.iter();
-        let layer = strata.position(|layer| layer.ores.contains(&ore));
+        let layer = strata.position(|layer| layer.endless().any(|kind| kind == ore));
         let rock = goods.grounds[layer.unwrap_or(0)];
         let [w, h] = PICTURE;
         let (middle, floor) = (x + w / 2, y + FLOOR);

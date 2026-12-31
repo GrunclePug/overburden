@@ -1,10 +1,10 @@
 // The ground from the top down. A layer begins `from` tiles below the grass,
 // give or take a few. Its ores grow in veins about `vein` tiles wide, and the
 // closer `cutoff` is to 1, the rarer they are. The richest veins have `nodes`,
-// which never run out.
+// which never run out, and so do the `beds` of the rock itself.
 [
-    (rock: "dirt", from: 0),
-    (rock: "stone", from: 26, ores: [
+    (rock: "dirt", from: 0, beds: 4),
+    (rock: "stone", from: 26, beds: 4, ores: [
         (tile: "coal", vein: 5.0, cutoff: 0.735, nodes: 3),
         (tile: "copper", vein: 4.0, cutoff: 0.755, nodes: 3),
     ]),

@@ -1,4 +1,4 @@
-//! Nodes: the thick of a vein, where an ore never runs out.
+//! Nodes: the thick of a vein or a bed, which never runs out.
 
 use oxel_2d::glam::{DVec2, Vec2};
 use oxel_2d::{Art, Frame, Sprite, SpriteId};
@@ -6,6 +6,7 @@ use oxel_tiles::Kind;
 
 use overburden::game::Mine;
 use overburden::node::{Node, SIZE};
+use overburden::world::Stratum;
 
 use crate::smoke::{PIXEL, dot};
 
@@ -18,9 +19,9 @@ pub struct Hearts {
 impl Hearts {
     pub fn new(art: &Art, game: &Mine) -> anyhow::Result<Self> {
         let mut looks = Vec::new();
-        for ore in game.strata.iter().flat_map(|layer| &layer.ores) {
-            let name = &game.tiles.get(*ore).name;
-            looks.push((*ore, art.sprite(&format!("node_{name}"))?));
+        for ore in game.strata.iter().flat_map(Stratum::endless) {
+            let name = &game.tiles.get(ore).name;
+            looks.push((ore, art.sprite(&format!("node_{name}"))?));
         }
         Ok(Self { looks })
     }

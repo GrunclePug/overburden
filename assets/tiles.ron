@@ -13,6 +13,8 @@
     (name: "iron", hardness: 7.5, tier: 1),
     (name: "gold", hardness: 9.0, tier: 1),
     (name: "crystal", hardness: 26.0, tier: 2, glow: (0.25, 0.1, 0.42)),
+    (name: "dirt_node", hardness: 60.0, tier: 9),
+    (name: "stone_node", hardness: 60.0, tier: 9),
     (name: "coal_node", hardness: 60.0, tier: 9),
     (name: "copper_node", hardness: 60.0, tier: 9),
     (name: "iron_node", hardness: 60.0, tier: 9),

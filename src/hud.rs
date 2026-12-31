@@ -14,7 +14,7 @@ use overburden::node::{self, Node};
 use overburden::setup::{Fixture, Passed};
 use overburden::world::HEIGHT;
 
-use crate::feeders::{metal, soft};
+use crate::feeders::{soft, title};
 use crate::options::Options;
 use crate::panel::{CREAM, GOLD, LOOKS, Panel, RED, ROW, Slot, Stuff, WHITE, places, rows_height};
 use crate::scene::MineScene;
@@ -153,7 +153,7 @@ fn trouble(game: &Mine) -> Option<&'static str> {
     let mut nodes = game.nodes.iter();
     let node = nodes.find(|node| node.seat() == at);
     let Some(node) = node else {
-        return Some("An auto drill goes on a node");
+        return Some("An auto drill goes on a node or a bed");
     };
     let [w, h] = Machine::Rig.size();
     let tiles = || (0..h).flat_map(|y| (0..w).map(move |x| at.offset(x, y)));
@@ -613,7 +613,7 @@ impl Board {
         let Some(node) = game.nodes.get(node) else {
             return;
         };
-        let name = format!("{} node", metal(game, node));
+        let name = title(game, node);
         let more = if taken(game, node) || KIT[game.held].1 == Held::Machine(Machine::Rig) {
             None
         } else if soft(game, node.ore) {
@@ -1299,7 +1299,7 @@ mod tests {
         let hand = KIT.iter().position(|kit| kit.1 == rig).unwrap();
         assert_eq!(trouble(game), None, "it holds something else");
         game.held = hand;
-        let goes = Some("An auto drill goes on a node");
+        let goes = Some("An auto drill goes on a node or a bed");
         assert_eq!(trouble(game), goes);
         let node = game.nodes[0];
         let foot = DVec2::new(node.middle().x - 4.0, f64::from(node.at.y));

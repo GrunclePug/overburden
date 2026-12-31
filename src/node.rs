@@ -1,5 +1,6 @@
-//! Nodes: hearts of rich veins where the ore never runs out. Nothing breaks
-//! them, and only an auto drill that stands on one gets anything out of it.
+//! Nodes: hearts of rich veins where the ore never runs out, and beds of the rock
+//! itself. Nothing breaks them, and only an auto drill that stands on one gets
+//! anything out of it.
 
 use oxel_tiles::glam::DVec2;
 use oxel_tiles::{Kind, TilePos};

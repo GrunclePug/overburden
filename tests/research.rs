@@ -523,6 +523,26 @@ fn an_auto_drill_on_coal_feeds_itself() {
 }
 
 #[test]
+fn beds_give_dirt_and_stone_without_end() {
+    for (rock, least) in [("dirt", 50), ("stone", 15)] {
+        let (mut runner, node) = at_a_node(rock);
+        let game = &mut runner.game;
+        let mut rig = Station::new(Machine::Rig, node.seat(), &game.items, &game.recipes);
+        let coal = Stack::new(game.items.find("coal").unwrap(), 3);
+        assert_eq!(rig.store.put_in(&game.items, TANK, coal), 3);
+        game.base.stations.push(rig);
+        let last = game.base.stations.len() - 1;
+        // For a minute.
+        play(&mut runner, 60 * 60, "[]");
+        let game = &runner.game;
+        let stash = game.base.stations[last].store.get(STASH).unwrap();
+        assert_eq!(stash.item, game.items.find(rock).unwrap());
+        assert!(stash.count >= least, "{} {rock}", stash.count);
+        assert!(node.tiles().all(|pos| game.node_at(pos).is_some()));
+    }
+}
+
+#[test]
 fn crystal_nodes_take_better_drills() {
     let (mut runner, node) = at_a_node("crystal");
     drill_at(&mut runner, node);
