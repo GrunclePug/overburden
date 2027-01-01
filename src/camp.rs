@@ -451,7 +451,8 @@ impl Mine {
             Order::Twist => {
                 let loader = machine.is_loader();
                 if loader {
-                    station.way = station.way.turned();
+                    let way = station.way.turned();
+                    self.turn_loader(desk.station, way);
                 }
                 loader.then_some(Noise::Move)
             }

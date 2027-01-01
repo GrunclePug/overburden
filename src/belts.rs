@@ -348,14 +348,15 @@ impl Mine {
         let splitter = pos.filter(|&pos| self.base.belts.sides(pos).is_some());
         let line = pos.map_or(0, |pos| self.base.belts.line(pos).len());
         let way = if let Some(loader) = self.loader() {
-            let station = &mut self.base.stations[loader];
-            station.way = if self.base.belts.has(station.at) {
+            let station = &self.base.stations[loader];
+            let way = if self.base.belts.has(station.at) {
                 // It stays across the conveyor below it.
                 station.way.back()
             } else {
                 station.way.turned()
             };
-            station.way
+            self.turn_loader(loader, way);
+            way
         } else if let Some(pos) = pos.filter(|_| line > 0) {
             if line > 1 {
                 self.base.belts.reverse(pos);
@@ -374,6 +375,17 @@ impl Mine {
             self.base.way = way;
         }
         self.say(Noise::Move, self.body.pos, Kind::AIR);
+    }
+
+    /// Turns a loader that way. There may be no use for what it holds on its new side, so
+    /// the robot gets that.
+    pub(crate) fn turn_loader(&mut self, loader: usize, way: Way) {
+        let station = &mut self.base.stations[loader];
+        station.way = way;
+        station.done = 0;
+        if let Some(stack) = station.store.take_from(0, 1) {
+            self.give(stack.item);
+        }
     }
 
     /// Turns a corner in the middle of a drag, to the side that the pointer goes

@@ -1121,6 +1121,33 @@ fn a_click_with_an_empty_hand_opens_loaders_and_splitters() {
 }
 
 #[test]
+fn a_loader_lets_go_when_it_is_turned() {
+    let mut runner = start();
+    let at = sky(&runner);
+    let loader = load(&mut runner, at, Way::Up, None);
+    let steel = item(&runner, "steel");
+    let has = |runner: &Runner| runner.game.hold.count(steel);
+    // In its window, and then with the key outside.
+    for (turn, want) in [(Some(Order::Twist), 1), (None, 2)] {
+        let game = &mut runner.game;
+        let store = &mut game.base.stations[loader].store;
+        store.put(&game.items, Stack::new(steel, 1)).unwrap();
+        let way = game.base.stations[loader].way;
+        if let Some(turn) = turn {
+            ask(&mut runner, loader, turn);
+        } else {
+            runner.game.base.desk = None;
+            hold(&mut runner, Held::Nothing);
+            point(&mut runner, at);
+            step(&mut runner, Some(Act::Other));
+        }
+        let station = &runner.game.base.stations[loader];
+        assert!(station.way != way && station.grips().is_none(), "{want}");
+        assert_eq!(has(&runner), want);
+    }
+}
+
+#[test]
 fn a_splitter_sorts_as_its_window_says() {
     let mut runner = start();
     let at = sky(&runner);
